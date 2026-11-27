@@ -30,6 +30,8 @@ paths:
       responses:
         "200":
           description: List of venues
+          headers:
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Venue" } }
@@ -59,8 +61,11 @@ paths:
       responses:
         "201":
           description: Venue created
-          headers: { Location: { description: Relative URI of the created venue,
-                    required: true, schema: { type: string } } }
+          headers:
+            Location: { description: Relative URI of the created venue,
+                        required: true, schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
@@ -89,6 +94,8 @@ paths:
       responses:
         "200":
           description: A page of published events
+          headers:
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventPage" }
@@ -124,7 +131,11 @@ paths:
       responses:
         "201":
           description: Event created
-          headers: { Location: { description: Relative URI of the created event, required: true, schema: { type: string } } }
+          headers:
+            Location: { description: Relative URI of the created event,
+                        required: true, schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
@@ -156,6 +167,8 @@ paths:
       responses:
         "200":
           description: A page of sessions
+          headers:
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionPage" }
@@ -212,10 +225,10 @@ paths:
         "201":
           description: Session created
           headers:
-            Location: {
-              description: Relative URI of the created session,
-              required: true, schema: { type: string }
-                }
+            Location: { description: Relative URI of the created session,
+                        required: true, schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -261,6 +274,8 @@ paths:
       responses:
         "200":
           description: List of seating plans
+          headers:
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/SeatingPlan" } }
@@ -304,6 +319,8 @@ paths:
           headers:
             Location: { description: Relative URI of the created seating plan,
                         required: true, schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
@@ -337,8 +354,8 @@ paths:
         "200":
           description: Venue details
           headers:
-            ETag: { description: Strong ETag of the venue representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
@@ -348,8 +365,7 @@ paths:
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the venue representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -377,8 +393,8 @@ paths:
         "200":
           description: Updated venue details
           headers:
-            ETag: { description: Strong ETag of the updated venue representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
@@ -412,8 +428,8 @@ paths:
         "200":
           description: Seating plan details
           headers:
-            ETag: { description: Strong ETag of the seating plan representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
@@ -425,8 +441,7 @@ paths:
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the seating plan representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -450,10 +465,8 @@ paths:
         "200":
           description: Event details
           headers:
-            ETag: { description: Strong ETag of the event representation,
-                    schema: { type: string } }
-            Cache-Control: { description: Cache directives. Private event responses use no-store.,
-                             schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
@@ -464,8 +477,7 @@ paths:
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the event representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -497,8 +509,8 @@ paths:
         "200":
           description: Updated event details
           headers:
-            ETag: { description: Strong ETag of the updated event representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
@@ -535,10 +547,8 @@ paths:
         "200":
           description: Session details
           headers:
-            ETag: { description: Strong ETag of the session representation,
-                    schema: { type: string } }
-            Cache-Control: { description: Private session responses use no-store.,
-                             schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlPublic" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -558,8 +568,7 @@ paths:
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the session representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -597,8 +606,8 @@ paths:
         "200":
           description: Updated draft session
           headers:
-            ETag: { description: Strong ETag of the updated session representation,
-                    schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -655,6 +664,8 @@ paths:
           headers:
             Location: { description: Relative URI of the session,
                         required: true, schema: { type: string } }
+            ETag: { $ref: "#/components/headers/ETag" }
+            Cache-Control: { $ref: "#/components/headers/CacheControlNoStore" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
@@ -687,7 +698,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: JWT access token issued by Keycloak.
+      description: JWT access token issued by Keycloak for a user or a service.
 
   parameters:
     ApiVersion:
@@ -995,57 +1006,82 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/unsupported-api-version", title: "Unsupported API version", status: 400, detail: "API version 2.0 is not supported", instance: "/sessions/ses_1", code: unsupported_api_version }
 
     Unauthorized:
       description: A supplied token is invalid, or a protected operation has no valid token.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/unauthorized", title: "Unauthorized", status: 401, detail: "A valid bearer token is required", instance: "/sessions/ses_1", code: unauthorized }
 
     Forbidden:
       description: The authenticated caller lacks the required role or ownership.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/forbidden", title: "Forbidden", status: 403, detail: "The caller lacks the required role", instance: "/sessions/ses_1", code: forbidden }
 
     NotFound:
       description: The resource does not exist or is not visible to the caller.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/session-not-found", title: "Session not found", status: 404, detail: "Session ses_1 not found", instance: "/sessions/ses_1", code: session_not_found }
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/invalid-state-transition", title: "Invalid session state transition", status: 409, detail: "Session ses_1 cannot move from READY to PROVISIONING", instance: "/sessions/ses_1", code: invalid_state_transition }
 
     PreconditionFailed:
       description: If-Match does not match the current resource version.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/precondition-failed", title: "Precondition failed", status: 412, detail: "If-Match does not match the current ETag", instance: "/sessions/ses_1", code: precondition_failed }
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/unsupported-media-type", title: "Unsupported Media Type", status: 415, detail: "Content-Type text/plain is not supported", instance: "/sessions/ses_1", code: unsupported_media_type }
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/validation-failed", title: "Validation failed", status: 422, detail: "The request contains invalid fields", instance: "/sessions/ses_1", code: validation_failed, errors: [{ field: limit, code: out_of_range, detail: "must be at least 1" }] }
 
     PreconditionRequired:
       description: The required If-Match header is absent.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/precondition-required", title: "Precondition required", status: 428, detail: "The If-Match header is required", instance: "/sessions/ses_1", code: precondition_required }
 
     UnexpectedError:
       description: Other errors use the same Problem format.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example: { type: "https://api.example.com/problems/internal-error", title: "Internal server error", status: 500, detail: "An unexpected internal error occurred", instance: "/sessions/ses_1", code: internal_error }
+
+  headers:
+    ETag:
+      description: Strong ETag of the returned representation, usable in If-Match and If-None-Match.
+      schema: { type: string, examples: ['"1"'] }
+
+    CacheControlPublic:
+      description: >-
+        Public catalogue responses may be stored by shared caches for a short time
+        (60 seconds, 30 seconds for session lists). Non-public responses use no-store.
+      schema: { type: string, examples: ["max-age=60, public"] }
+
+    CacheControlNoStore:
+      description: Responses to write operations and non-public resources use no-store.
+      schema: { type: string, examples: [no-store] }
