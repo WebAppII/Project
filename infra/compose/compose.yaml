@@ -1,0 +1,134 @@
+services:
+
+  # DATABASE CATALOGUE
+  catalogue-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${CATALOGUE_DB_NAME:-catalogue_db}
+      POSTGRES_USER: ${CATALOGUE_DB_USER:-catalogue}
+      POSTGRES_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
+    ports:
+      - "127.0.0.1:${CATALOGUE_DB_HOST_PORT:-5433}:5432"
+    volumes:
+      - catalogue_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ticketing-network
+
+  # DATABASE INVENTORY & ORDERS
+  inventory-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${INVENTORY_DB_NAME:-inventory_db}
+      POSTGRES_USER: ${INVENTORY_DB_USER:-inventory}
+      POSTGRES_PASSWORD: ${INVENTORY_DB_PASSWORD:-password}
+    ports:
+      - "127.0.0.1:${INVENTORY_DB_HOST_PORT:-5434}:5432"
+    volumes:
+      - inventory_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ticketing-network
+
+  # KEYCLOAK
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-password}
+      KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    networks:
+      - ticketing-network
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9000'"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  inventory-orders:
+    build:
+      context: ../../services/inventory-orders
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: 8082
+      DATABASE_URL: postgres://${INVENTORY_DB_USER:-inventory}:${INVENTORY_DB_PASSWORD:-password}@inventory-db:5432/${INVENTORY_DB_NAME:-inventory_db}
+      KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
+      KEYCLOAK_AUDIENCE: inventory-orders
+    ports:
+      - "127.0.0.1:${INVENTORY_ORDERS_HOST_PORT:-8082}:8082"
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks:
+      - ticketing-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  catalogue:
+    build:
+      context: ../../services/catalogue
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: 8081
+      SPRING_DATASOURCE_URL: jdbc:postgresql://catalogue-db:5432/${CATALOGUE_DB_NAME:-catalogue_db}
+      SPRING_DATASOURCE_USERNAME: ${CATALOGUE_DB_USER:-catalogue}
+      SPRING_DATASOURCE_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
+      KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
+      KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/token
+      KEYCLOAK_CATALOGUE_AUDIENCE: catalogue-api
+      CATALOGUE_CLIENT_ID: catalogue-service
+      CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:-password}
+      INVENTORY_ORDERS_BASE_URL: http://inventory-orders:8082
+    ports:
+      - "127.0.0.1:${CATALOGUE_HOST_PORT:-8081}:8081"
+    depends_on:
+      catalogue-db:
+        condition: service_healthy
+      inventory-orders:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    networks:
+      - ticketing-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  catalogue_data:
+  inventory_data:
+
+networks:
+  ticketing-network:
+    driver: bridge
