@@ -3,6 +3,8 @@ package it.polito.wa2.catalogue.adapters.inbound.web.sessions
 import it.polito.wa2.catalogue.adapters.inbound.web.common.ApiHeaders
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.PageResponseDto
+import it.polito.wa2.catalogue.adapters.inbound.web.common.Pagination
 import it.polito.wa2.catalogue.adapters.inbound.web.common.callerIdOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.sessions.SessionCommandService
@@ -10,6 +12,7 @@ import it.polito.wa2.catalogue.application.sessions.SessionPublicationService
 import it.polito.wa2.catalogue.application.sessions.SessionQueryService
 import it.polito.wa2.catalogue.domain.sessions.EventId
 import it.polito.wa2.catalogue.domain.sessions.SessionId
+import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -21,9 +24,12 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
+import java.time.Duration
+import java.time.Instant
 
 /**
  * REST controller exposing endpoints for catalogue sessions.
@@ -36,7 +42,8 @@ class SessionController(
 ) {
     /**
      * Retrieves a single session by its identifier, validating the API version header
-     * and supporting conditional GET via `If-None-Match` / `ETag`.
+     * and supporting conditional GET via `If-None-Match` / `ETag`. A public session (`READY`, of a
+     * `PUBLISHED` event) may be cached for [SESSION_MAX_AGE]; any other session uses `no-store`.
      */
     @GetMapping("/sessions/{sessionId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getSessionById(
@@ -47,19 +54,58 @@ class SessionController(
         ApiHeaders.validateVersion(apiVersion)
         val session = sessionQueryService.getSession(parseSessionId(sessionId))
         val etagValue = etagOf(session.version)
+        val cacheControl = if (sessionQueryService.isPublic(session)) {
+            CacheControl.maxAge(SESSION_MAX_AGE).cachePublic()
+        } else {
+            CacheControl.noStore()
+        }
 
         if (HttpPreconditions.matchesIfNoneMatch(ifNoneMatch, etagValue)) {
             return ResponseEntity
                 .status(HttpStatus.NOT_MODIFIED)
                 .eTag(etagValue)
+                .cacheControl(cacheControl)
                 .build()
         }
 
         return ResponseEntity
             .ok()
             .eTag(etagValue)
-            .cacheControl(CacheControl.noStore())
+            .cacheControl(cacheControl)
             .body(session.toDto())
+    }
+
+    /**
+     * Lists the `READY` sessions of a `PUBLISHED` event ordered by `(startsAt, sessionId)`, one keyset page at
+     * a time; any other event is a 404. Public, but cached only briefly: a session becomes `READY`
+     * asynchronously when Inventory & Orders confirms its provisioning.
+     */
+    @GetMapping("/events/{eventId}/sessions", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun listEventSessions(
+        @PathVariable eventId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestParam(name = "cursor", required = false) cursor: String?,
+        @RequestParam(name = "limit", required = false) limit: String?
+    ): ResponseEntity<PageResponseDto<SessionResponseDto>> {
+        ApiHeaders.validateVersion(apiVersion)
+        val event = parseParameter("eventId") { EventId(eventId) }
+        val pageLimit = Pagination.limit(limit)
+        val after = Pagination.decodeCursor(cursor, SESSION_CURSOR, arity = 2) { (startsAt, sessionId) ->
+            SessionPageKey(Instant.parse(startsAt), SessionId(sessionId))
+        }
+        val page = sessionQueryService.listPublicSessions(event, after, pageLimit)
+        return ResponseEntity
+            .ok()
+            .cacheControl(CacheControl.maxAge(SESSION_LIST_MAX_AGE).cachePublic())
+            .body(
+                PageResponseDto(
+                    items = page.items.map { it.toDto() },
+                    nextCursor = page.nextKey?.let {
+                        Pagination.encodeCursor(SESSION_CURSOR, it.startsAt.toString(), it.sessionId.value)
+                    },
+                    limit = pageLimit
+                )
+            )
     }
 
     /**
@@ -147,8 +193,20 @@ class SessionController(
             .status(HttpStatus.ACCEPTED)
             .location(URI.create("/sessions/${session.sessionId.value}"))
             .eTag(etagOf(session.version))
+            .cacheControl(CacheControl.noStore())
             .body(session.toDto())
     }
 
     private fun parseSessionId(raw: String) = parseParameter("sessionId") { SessionId(raw) }
+
+    private companion object {
+        /** Tag of the cursors of `GET /events/{eventId}/sessions`; the cursor carries `(startsAt, sessionId)`. */
+        const val SESSION_CURSOR = "ses1"
+
+        /** Freshness of the public session list, shorter than the event's since sessions turn `READY` later. */
+        val SESSION_LIST_MAX_AGE: Duration = Duration.ofSeconds(30)
+
+        /** Freshness of a public session: its published configuration is immutable, like an event's details. */
+        val SESSION_MAX_AGE: Duration = Duration.ofSeconds(60)
+    }
 }

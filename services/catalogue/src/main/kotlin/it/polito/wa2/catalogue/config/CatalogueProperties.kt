@@ -18,8 +18,19 @@ import java.time.temporal.ChronoUnit
 data class CatalogueProperties(
     @field:Valid val inventoryOrders: InventoryOrders,
     @field:Valid val provisioningWorker: ProvisioningWorker = ProvisioningWorker(),
-    @field:Valid val idempotency: Idempotency = Idempotency()
+    @field:Valid val idempotency: Idempotency = Idempotency(),
+    @field:Valid val cors: Cors = Cors()
 ) {
+    /**
+     * Browser origins allowed to call the API cross-origin (e.g. the web frontend during development).
+     * Patterns such as `http://localhost:*` are accepted. Empty disables CORS: behind the API gateway
+     * the frontend and the API share one origin and no CORS is needed.
+     */
+    data class Cors(
+        val allowedOriginPatterns: List<String> = emptyList(),
+        @DurationUnit(ChronoUnit.SECONDS) val maxAge: Duration = Duration.ofHours(1)
+    )
+
     /** Outbound client towards Inventory & Orders. Plain numbers are read as milliseconds. */
     data class InventoryOrders(
         @field:NotBlank val baseUrl: String,

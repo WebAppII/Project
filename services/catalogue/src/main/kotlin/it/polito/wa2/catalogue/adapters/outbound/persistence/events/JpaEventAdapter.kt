@@ -7,6 +7,7 @@ import it.polito.wa2.catalogue.domain.events.EventNotFoundException
 import it.polito.wa2.catalogue.domain.events.EventPublicationState
 import it.polito.wa2.catalogue.domain.sessions.EventId
 import jakarta.persistence.EntityManager
+import org.springframework.data.domain.Limit
 import org.springframework.orm.ObjectOptimisticLockingFailureException
 import org.springframework.stereotype.Repository
 
@@ -25,6 +26,15 @@ class JpaEventAdapter(
 
     override fun findById(eventId: EventId): Event? =
         eventRepository.findById(eventId.value).orElse(null)?.toDomain()
+
+    override fun findPublishedAfter(after: EventId?, limit: Int): List<Event> {
+        val rows = if (after == null) {
+            eventRepository.findFirstPage(EventPublicationState.PUBLISHED, Limit.of(limit))
+        } else {
+            eventRepository.findPageAfter(EventPublicationState.PUBLISHED, after.value, Limit.of(limit))
+        }
+        return rows.map { it.toDomain() }
+    }
 
     override fun create(event: Event): Event {
         // persist() forces an INSERT; merge() would first look for an existing row with the assigned id

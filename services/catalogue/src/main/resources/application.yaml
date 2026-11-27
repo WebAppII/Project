@@ -82,6 +82,9 @@ catalogue:
     # Lease of a claimed task; must exceed the Inventory & Orders connect + read timeouts
     lease: ${CATALOGUE_PROVISIONING_LEASE_MS:30000}
     max-backoff: ${CATALOGUE_PROVISIONING_MAX_BACKOFF_MS:60000}
+  cors:
+    # Comma-separated origin patterns of the browser frontend; set to empty behind the API gateway
+    allowed-origin-patterns: ${CATALOGUE_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   idempotency:
     retention: ${CATALOGUE_IDEMPOTENCY_RETENTION:PT24H}
     purge-fixed-delay-ms: ${CATALOGUE_IDEMPOTENCY_PURGE_MS:3600000}
