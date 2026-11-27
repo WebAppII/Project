@@ -10,6 +10,10 @@ import it.polito.wa2.catalogue.domain.sessions.SeatPrice
 import it.polito.wa2.catalogue.domain.sessions.Session
 import it.polito.wa2.catalogue.domain.sessions.SessionConfiguration
 import it.polito.wa2.catalogue.domain.sessions.VenueId
+import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotEmpty
+import jakarta.validation.constraints.Pattern
 import java.time.Instant
 
 /**
@@ -110,20 +114,31 @@ fun Session.toDto(): SessionResponseDto =
 
 /** Money in a request body (`Money`). */
 data class MoneyRequestDto(
+    @field:Pattern(regexp = MONEY_AMOUNT_PATTERN, message = "must be a decimal with two fractional digits, e.g. 24.00")
     val amount: String,
+    @field:Pattern(regexp = "EUR", message = "must be EUR")
     val currency: String
 )
 
+/** Amount format of `Money`, as in the contract. */
+private const val MONEY_AMOUNT_PATTERN = "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
+
+
 /** Price tier in a request body (`PriceTier`). */
 data class PriceTierRequestDto(
+    @field:NotBlank
     val priceTierId: String,
+    @field:NotBlank
     val name: String,
+    @field:Valid
     val price: MoneyRequestDto
 )
 
 /** Seat-to-tier assignment in a request body (`SeatPriceAssignment`). */
 data class SeatPriceRequestDto(
+    @field:NotBlank
     val seatId: String,
+    @field:NotBlank
     val priceTierId: String
 )
 
@@ -133,13 +148,20 @@ data class SeatPriceRequestDto(
  * reaches the domain exactly as the client sent it.
  */
 data class SessionWriteRequestDto(
+    @field:NotBlank
     val venueId: String,
+    @field:NotBlank
     val planId: String,
+    @field:NotBlank
     val startsAt: String,
     val endsAt: String? = null,
+    @field:NotBlank
     val salesOpenAt: String,
+    @field:NotBlank
     val salesCloseAt: String,
+    @field:NotEmpty @field:Valid
     val priceTiers: List<PriceTierRequestDto>,
+    @field:NotEmpty @field:Valid
     val seatPrices: List<SeatPriceRequestDto>
 ) {
     fun toDomain(): SessionConfiguration =

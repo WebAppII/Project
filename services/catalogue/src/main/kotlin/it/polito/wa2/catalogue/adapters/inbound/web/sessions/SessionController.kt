@@ -5,7 +5,7 @@ import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.PageResponseDto
 import it.polito.wa2.catalogue.adapters.inbound.web.common.Pagination
-import it.polito.wa2.catalogue.adapters.inbound.web.common.callerIdOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.sessions.SessionCommandService
 import it.polito.wa2.catalogue.application.sessions.SessionPublicationService
@@ -13,6 +13,7 @@ import it.polito.wa2.catalogue.application.sessions.SessionQueryService
 import it.polito.wa2.catalogue.domain.sessions.EventId
 import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
+import jakarta.validation.Valid
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -121,12 +122,12 @@ class SessionController(
         @PathVariable eventId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
-        @RequestBody body: SessionWriteRequestDto,
+        @Valid @RequestBody body: SessionWriteRequestDto,
         principal: Principal?
     ): ResponseEntity<SessionResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
         val session = sessionCommandService.createSession(
-            callerId = callerIdOf(principal),
+            caller = callerOf(principal),
             eventId = parseParameter("eventId") { EventId(eventId) },
             rawIdempotencyKey = idempotencyKey,
             configuration = body.toDomain()
@@ -150,11 +151,13 @@ class SessionController(
         @PathVariable sessionId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
-        @RequestBody body: SessionWriteRequestDto
+        @Valid @RequestBody body: SessionWriteRequestDto,
+        principal: Principal?
     ): ResponseEntity<SessionResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
         val expectedVersion = HttpPreconditions.expectedVersion(ifMatch)
         val session = sessionCommandService.replaceSession(
+            caller = callerOf(principal),
             sessionId = parseSessionId(sessionId),
             expectedVersion = expectedVersion,
             configuration = body.toDomain()
@@ -182,7 +185,7 @@ class SessionController(
         val expectedVersion = HttpPreconditions.expectedVersion(ifMatch)
 
         val session = sessionPublicationService.publishSession(
-            callerId = callerIdOf(principal),
+            caller = callerOf(principal),
             sessionId = parseSessionId(sessionId),
             rawIdempotencyKey = idempotencyKey,
             expectedVersion = expectedVersion

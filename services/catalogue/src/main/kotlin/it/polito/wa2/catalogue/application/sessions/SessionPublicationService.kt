@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.application.sessions
 
+import it.polito.wa2.catalogue.application.access.Caller
 import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyInProgressException
 import it.polito.wa2.catalogue.application.idempotency.IdempotencyRetentionService
 import it.polito.wa2.catalogue.application.idempotency.IdempotentCommandRunner
@@ -38,19 +39,21 @@ class SessionPublicationService(
      * Validates `Idempotency-Key`, replays the prior outcome when present, or atomically transitions
      * the session to `PROVISIONING`, enqueues an outbox task, and records the outcome under the key.
      *
-     * @param callerId identity of the caller; idempotency keys are scoped to it.
+     * Only the session owner or an administrator may publish; otherwise `ForbiddenOperationException`.
+     *
+     * @param caller identity of the caller; idempotency keys are scoped to it.
      * @param expectedVersion the version the client expects (from `If-Match`); a mismatch throws
      * [ConcurrentModificationException].
      */
     @Transactional
     fun publishSession(
-        callerId: String,
+        caller: Caller,
         sessionId: SessionId,
         rawIdempotencyKey: String?,
         expectedVersion: Long
     ): IdempotentResult<Session> {
         val scope = idempotentCommands.scope(
-            callerId = callerId,
+            callerId = caller.id,
             operation = "POST:/sessions/${sessionId.value}/publication",
             rawKey = rawIdempotencyKey
         )
@@ -64,6 +67,7 @@ class SessionPublicationService(
 
         val current = sessionPort.findById(sessionId)
             ?: throw SessionNotFoundException(sessionId)
+        caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
 
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(

@@ -1,9 +1,11 @@
 package it.polito.wa2.catalogue.adapters.inbound.web.common
 
+import it.polito.wa2.catalogue.application.exceptions.ForbiddenOperationException
 import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyInProgressException
 import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyReusedException
 import it.polito.wa2.catalogue.application.exceptions.MissingOrInvalidIdempotencyKeyException
 import it.polito.wa2.catalogue.domain.events.EventNotPublishedException
+import it.polito.wa2.catalogue.domain.events.InvalidEventStateTransitionException
 import it.polito.wa2.catalogue.domain.common.ConcurrentModificationException
 import it.polito.wa2.catalogue.domain.common.DomainValidationException
 import it.polito.wa2.catalogue.domain.common.ResourceConflictException
@@ -18,8 +20,11 @@ import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.net.URI
@@ -34,15 +39,6 @@ import java.net.URI
 class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
 
     private val log = LoggerFactory.getLogger(ProblemDetailsHandler::class.java)
-
-    /** A failure class: its status, documented type, title, stable code and log level. */
-    private data class ProblemClass(
-        val status: HttpStatus,
-        val type: String,
-        val title: String,
-        val code: String,
-        val level: Level
-    )
 
     // ---- client-owned failures -------------------------------------------------------------
 
@@ -85,10 +81,71 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     fun preconditionRequired(ex: MissingPreconditionException, request: HttpServletRequest) =
         problem(PRECONDITION_REQUIRED, ex, request)
 
+    @ExceptionHandler(AuthenticationRequiredException::class)
+    fun unauthenticated(ex: AuthenticationRequiredException, request: HttpServletRequest) =
+        problem(ProblemTypes.UNAUTHORIZED, ex, request)
+
+    /** The caller is authenticated but neither owns the resource nor is an administrator. */
+    @ExceptionHandler(ForbiddenOperationException::class)
+    fun forbidden(ex: ForbiddenOperationException, request: HttpServletRequest) =
+        problem(ProblemTypes.FORBIDDEN, ex, request)
+
+    /**
+     * Bean Validation failures of a `@Valid` request body (L16): every violation is reported at once in the
+     * `errors[]` extension as `{field, code, detail}`, in a single 422.
+     */
+    override fun handleMethodArgumentNotValid(
+        ex: MethodArgumentNotValidException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        request: WebRequest
+    ): ResponseEntity<Any>? {
+        val errors = ex.bindingResult.fieldErrors.map { fieldError ->
+            mapOf(
+                "field" to fieldError.field,
+                "code" to validationCode(fieldError.code),
+                "detail" to (fieldError.defaultMessage ?: "is invalid")
+            )
+        }
+        val servletRequest = (request as ServletWebRequest).request
+        val response = problem(
+            VALIDATION_FAILED,
+            ex,
+            servletRequest,
+            detail = "The request body has ${errors.size} invalid field(s)"
+        )
+        response.body?.setProperty(ERRORS, errors)
+        @Suppress("UNCHECKED_CAST")
+        return response as ResponseEntity<Any>
+    }
+
+    /**
+     * An unreadable body is a 400, except when [RequestBodyLimitFilter] stopped reading it because it exceeded
+     * the size limit: that is a 413 (L12).
+     */
+    override fun handleHttpMessageNotReadable(
+        ex: HttpMessageNotReadableException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        request: WebRequest
+    ): ResponseEntity<Any>? {
+        val tooLarge = generateSequence<Throwable>(ex) { it.cause }
+            .filterIsInstance<RequestBodyTooLargeException>()
+            .firstOrNull()
+            ?: return super.handleHttpMessageNotReadable(ex, headers, status, request)
+        val servletRequest = (request as ServletWebRequest).request
+        @Suppress("UNCHECKED_CAST")
+        return problem(ProblemTypes.CONTENT_TOO_LARGE, tooLarge, servletRequest) as ResponseEntity<Any>
+    }
+
     // ---- contention ------------------------------------------------------------------------
 
     @ExceptionHandler(InvalidSessionStateTransitionException::class)
     fun invalidTransition(ex: InvalidSessionStateTransitionException, request: HttpServletRequest) =
+        problem(INVALID_STATE_TRANSITION, ex, request)
+
+    @ExceptionHandler(InvalidEventStateTransitionException::class)
+    fun invalidEventTransition(ex: InvalidEventStateTransitionException, request: HttpServletRequest) =
         problem(INVALID_STATE_TRANSITION, ex, request)
 
     @ExceptionHandler(ResourceConflictException::class)
@@ -162,11 +219,20 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
             .body(body)
     }
 
-    private fun problemType(slug: String) = URI.create("$PROBLEM_BASE_URI/$slug")
+    private fun problemType(slug: String) = ProblemTypes.typeUri(slug)
+
+    /** Stable API code of a Bean Validation constraint (`NotBlank` -> `required`, `Pattern` -> `invalid_format`). */
+    private fun validationCode(constraint: String?): String = when (constraint) {
+        "NotBlank", "NotEmpty", "NotNull" -> "required"
+        "Pattern" -> "invalid_format"
+        "Size" -> "invalid_size"
+        null -> "invalid"
+        else -> constraint.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase()
+    }
 
     private companion object {
-        const val PROBLEM_BASE_URI = "https://api.example.com/problems"
         const val CODE = "code"
+        const val ERRORS = "errors"
 
         val UNSUPPORTED_API_VERSION = ProblemClass(HttpStatus.BAD_REQUEST, "unsupported-api-version", "Unsupported API version", "unsupported_api_version", Level.DEBUG)
         val INVALID_IDEMPOTENCY_KEY = ProblemClass(HttpStatus.BAD_REQUEST, "invalid-idempotency-key", "Invalid Idempotency-Key", "invalid_idempotency_key", Level.DEBUG)
@@ -174,7 +240,7 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         val VALIDATION_FAILED = ProblemClass(HttpStatus.UNPROCESSABLE_ENTITY, "validation-failed", "Validation failed", "validation_failed", Level.DEBUG)
         val IDEMPOTENCY_KEY_REUSED = ProblemClass(HttpStatus.UNPROCESSABLE_ENTITY, "idempotency-key-reused", "Idempotency-Key reused", "idempotency_key_reused", Level.DEBUG)
         val PRECONDITION_REQUIRED = ProblemClass(HttpStatus.PRECONDITION_REQUIRED, "precondition-required", "Precondition required", "precondition_required", Level.DEBUG)
-        val INVALID_STATE_TRANSITION = ProblemClass(HttpStatus.CONFLICT, "invalid-state-transition", "Invalid session state transition", "invalid_state_transition", Level.INFO)
+        val INVALID_STATE_TRANSITION = ProblemClass(HttpStatus.CONFLICT, "invalid-state-transition", "Invalid state transition", "invalid_state_transition", Level.INFO)
         val CONFLICT = ProblemClass(HttpStatus.CONFLICT, "conflict", "Conflict with the current state", "conflict", Level.INFO)
         val EVENT_NOT_PUBLISHED = ProblemClass(HttpStatus.CONFLICT, "event-not-published", "Event not published", "event_not_published", Level.INFO)
         val IDEMPOTENCY_KEY_IN_PROGRESS = ProblemClass(HttpStatus.CONFLICT, "idempotency-key-in-progress", "Request in progress", "idempotency_key_in_progress", Level.INFO)

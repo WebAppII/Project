@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.application.sessions
 
+import it.polito.wa2.catalogue.application.access.Caller
+import it.polito.wa2.catalogue.application.exceptions.ForbiddenOperationException
 import it.polito.wa2.catalogue.application.idempotency.IdempotentCommandRunner
 import it.polito.wa2.catalogue.application.idempotency.IdempotentResult
 import it.polito.wa2.catalogue.application.ports.outbound.EventPort
@@ -12,6 +14,7 @@ import it.polito.wa2.catalogue.domain.common.DomainValidationException
 import it.polito.wa2.catalogue.domain.events.EventNotFoundException
 import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
 import it.polito.wa2.catalogue.domain.sessions.EventId
+import it.polito.wa2.catalogue.domain.sessions.OrganiserId
 import it.polito.wa2.catalogue.domain.sessions.Session
 import it.polito.wa2.catalogue.domain.sessions.SessionConfiguration
 import it.polito.wa2.catalogue.domain.sessions.SessionId
@@ -37,21 +40,24 @@ class SessionCommandService(
 
     /**
      * Creates a `DRAFT` session of [eventId], idempotently under [rawIdempotencyKey].
-     * The session belongs to the event's organiser. Throws [EventNotFoundException] if the event does not
-     * exist, and `DomainValidationException` if the venue, plan, schedule or pricing are invalid.
+     * Only the event owner or an administrator may do it, and the event's organiser must be allowed to use
+     * the selected venue. The session belongs to the event's organiser. Throws [EventNotFoundException] if
+     * the event does not exist, and `DomainValidationException` if the venue, plan, schedule or pricing are invalid.
      */
     @Transactional
     fun createSession(
-        callerId: String,
+        caller: Caller,
         eventId: EventId,
         rawIdempotencyKey: String?,
         configuration: SessionConfiguration
     ): IdempotentResult<Session> {
-        val scope = idempotentCommands.scope(callerId, "POST:/events/${eventId.value}/sessions", rawIdempotencyKey)
+        val scope = idempotentCommands.scope(caller.id, "POST:/events/${eventId.value}/sessions", rawIdempotencyKey)
         val requestHash = idempotentCommands.fingerprint(eventId.value, configuration)
         return idempotentCommands.run(scope, requestHash, Session::class) {
             val event = eventPort.findById(eventId) ?: throw EventNotFoundException(eventId)
+            caller.ensureCanManage(event.organiserId) { "event '${eventId.value}'" }
             val (venue, plan) = loadReferences(configuration)
+            ensureVenueUsable(caller, event.organiserId, venue)
             sessionPort.create(
                 Session.createDraft(
                     sessionId = SessionId(idGenerator.newId("ses")),
@@ -66,13 +72,20 @@ class SessionCommandService(
     }
 
     /**
-     * Replaces the configuration of the `DRAFT` session [sessionId] if it is still at [expectedVersion]
-     * (from `If-Match`). Throws [ConcurrentModificationException] on a version mismatch and
+     * Replaces the configuration of the `DRAFT` session [sessionId] if [caller] owns it (or is an
+     * administrator) and it is still at [expectedVersion] (from `If-Match`). Throws
+     * `ForbiddenOperationException`, [ConcurrentModificationException] on a version mismatch and
      * `SessionNotEditableException` if the session is no longer a draft.
      */
     @Transactional
-    fun replaceSession(sessionId: SessionId, expectedVersion: Long, configuration: SessionConfiguration): Session {
+    fun replaceSession(
+        caller: Caller,
+        sessionId: SessionId,
+        expectedVersion: Long,
+        configuration: SessionConfiguration
+    ): Session {
         val current = sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
+        caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
                 "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion"
@@ -83,6 +96,7 @@ class SessionCommandService(
             throw SessionNotEditableException(sessionId, current.state)
         }
         val (venue, plan) = loadReferences(configuration)
+        ensureVenueUsable(caller, current.organiserId, venue)
         return sessionPort.save(current.reconfigure(configuration, venue, plan))
     }
 
@@ -93,5 +107,17 @@ class SessionCommandService(
         val plan = seatingPlanPort.findById(configuration.planId)
             ?: throw DomainValidationException("Seating plan '${configuration.planId.value}' does not exist")
         return venue to plan
+    }
+
+    /**
+     * A session may only take place in a venue of the session's organiser; an administrator may
+     * configure any venue. Otherwise throws [ForbiddenOperationException] (HTTP 403).
+     */
+    private fun ensureVenueUsable(caller: Caller, organiserId: OrganiserId, venue: Venue) {
+        if (!caller.isAdmin && venue.organiserId != organiserId) {
+            throw ForbiddenOperationException(
+                "Organiser '${organiserId.value}' has no permission to use venue '${venue.venueId.value}'"
+            )
+        }
     }
 }

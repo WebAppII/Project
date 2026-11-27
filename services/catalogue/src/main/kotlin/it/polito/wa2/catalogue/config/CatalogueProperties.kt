@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Positive
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.convert.DurationUnit
+import org.springframework.util.unit.DataSize
 import org.springframework.validation.annotation.Validated
 import java.time.Duration
 import java.time.temporal.ChronoUnit
@@ -19,8 +20,17 @@ data class CatalogueProperties(
     @field:Valid val inventoryOrders: InventoryOrders,
     @field:Valid val provisioningWorker: ProvisioningWorker = ProvisioningWorker(),
     @field:Valid val idempotency: Idempotency = Idempotency(),
-    @field:Valid val cors: Cors = Cors()
+    @field:Valid val cors: Cors = Cors(),
+    @field:Valid val http: Http = Http()
 ) {
+    /**
+     * Limits of the HTTP boundary. The API only accepts JSON commands; the largest is a seating plan
+     * with all its seats, so the default leaves room for a few thousand seats (L12).
+     */
+    data class Http(
+        val maxRequestBody: DataSize = DataSize.ofMegabytes(1)
+    )
+
     /**
      * Browser origins allowed to call the API cross-origin (e.g. the web frontend during development).
      * Patterns such as `http://localhost:*` are accepted. Empty disables CORS: behind the API gateway

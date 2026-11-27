@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.application.venues
 
+import it.polito.wa2.catalogue.application.access.Caller
 import it.polito.wa2.catalogue.application.idempotency.IdempotentCommandRunner
 import it.polito.wa2.catalogue.application.idempotency.IdempotentResult
 import it.polito.wa2.catalogue.application.ports.outbound.IdGenerator
@@ -22,17 +23,17 @@ class VenueCommandService(
 ) {
 
     /**
-     * Creates a venue owned by [callerId], idempotently under [rawIdempotencyKey].
+     * Creates a venue owned by [caller], idempotently under [rawIdempotencyKey].
      * The organiser is derived from the caller, never from the request body.
      */
     @Transactional
-    fun createVenue(callerId: String, rawIdempotencyKey: String?, details: VenueDetails): IdempotentResult<Venue> {
-        val scope = idempotentCommands.scope(callerId, "POST:/venues", rawIdempotencyKey)
+    fun createVenue(caller: Caller, rawIdempotencyKey: String?, details: VenueDetails): IdempotentResult<Venue> {
+        val scope = idempotentCommands.scope(caller.id, "POST:/venues", rawIdempotencyKey)
         return idempotentCommands.run(scope, idempotentCommands.fingerprint(details), Venue::class) {
             venuePort.create(
                 Venue.create(
                     venueId = VenueId(idGenerator.newId("ven")),
-                    organiserId = OrganiserId(callerId),
+                    organiserId = OrganiserId(caller.id),
                     details = details
                 )
             )

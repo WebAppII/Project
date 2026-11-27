@@ -2,10 +2,12 @@ package it.polito.wa2.catalogue.adapters.inbound.web.venues
 
 import it.polito.wa2.catalogue.adapters.inbound.web.common.ApiHeaders
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
-import it.polito.wa2.catalogue.adapters.inbound.web.common.callerIdOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
 import it.polito.wa2.catalogue.application.venues.VenueCommandService
 import it.polito.wa2.catalogue.domain.venues.Venue
 import it.polito.wa2.catalogue.domain.venues.VenueDetails
+import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
 import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -18,8 +20,11 @@ import java.security.Principal
 
 /** Request body of `POST /venues` (`VenueWriteRequest`). */
 data class VenueWriteRequestDto(
+    @field:NotBlank
     val name: String,
+    @field:NotBlank
     val address: String,
+    @field:NotBlank
     val timeZone: String
 ) {
     fun toDomain() = VenueDetails(name = name, address = address, timeZone = timeZone)
@@ -60,11 +65,11 @@ class VenueController(
     fun createVenue(
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
-        @RequestBody body: VenueWriteRequestDto,
+        @Valid @RequestBody body: VenueWriteRequestDto,
         principal: Principal?
     ): ResponseEntity<VenueResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val venue = venueCommandService.createVenue(callerIdOf(principal), idempotencyKey, body.toDomain()).value
+        val venue = venueCommandService.createVenue(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/venues/${venue.venueId.value}"))
             .eTag(etagOf(venue.version))

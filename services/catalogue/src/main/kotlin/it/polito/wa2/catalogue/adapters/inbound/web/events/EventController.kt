@@ -5,7 +5,8 @@ import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.PageResponseDto
 import it.polito.wa2.catalogue.adapters.inbound.web.common.Pagination
-import it.polito.wa2.catalogue.adapters.inbound.web.common.callerIdOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.optionalCallerOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseEnum
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.events.EventCommandService
@@ -14,6 +15,9 @@ import it.polito.wa2.catalogue.domain.events.Event
 import it.polito.wa2.catalogue.domain.events.EventDetails
 import it.polito.wa2.catalogue.domain.events.EventPublicationState
 import it.polito.wa2.catalogue.domain.sessions.EventId
+import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Pattern
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -33,8 +37,10 @@ import java.time.Duration
 
 /** Request body of `POST /events` and `PUT /events/{eventId}` (`EventWriteRequest`). */
 data class EventWriteRequestDto(
+    @field:NotBlank
     val title: String,
     val description: String,
+    @field:Pattern(regexp = "DRAFT|PUBLISHED|ARCHIVED", message = "must be one of DRAFT, PUBLISHED, ARCHIVED")
     val publicationState: String
 ) {
     fun toDomain() = EventDetails(
@@ -112,7 +118,7 @@ class EventController(
         ApiHeaders.validateVersion(apiVersion)
         val event = eventQueryService.getVisibleEvent(
             eventId = parseParameter("eventId") { EventId(eventId) },
-            callerId = principal?.name?.takeIf { it.isNotBlank() }
+            caller = optionalCallerOf(principal)
         )
         val etag = etagOf(event.version)
         val cacheControl = if (event.details.publicationState == EventPublicationState.PUBLISHED) {
@@ -134,11 +140,11 @@ class EventController(
     fun createEvent(
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
-        @RequestBody body: EventWriteRequestDto,
+        @Valid @RequestBody body: EventWriteRequestDto,
         principal: Principal?
     ): ResponseEntity<EventResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val event = eventCommandService.createEvent(callerIdOf(principal), idempotencyKey, body.toDomain()).value
+        val event = eventCommandService.createEvent(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/events/${event.eventId.value}"))
             .eTag(etagOf(event.version))
@@ -149,6 +155,7 @@ class EventController(
     /**
      * Replaces the details and publication state of an event. Requires `If-Match` with the current ETag.
      * Setting `publicationState` to `PUBLISHED` is what allows the event's sessions to be published.
+     * Only the event owner or an administrator may replace it.
      */
     @PutMapping(
         "/events/{eventId}",
@@ -159,11 +166,13 @@ class EventController(
         @PathVariable eventId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
-        @RequestBody body: EventWriteRequestDto
+        @Valid @RequestBody body: EventWriteRequestDto,
+        principal: Principal?
     ): ResponseEntity<EventResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
         val expectedVersion = HttpPreconditions.expectedVersion(ifMatch)
         val event = eventCommandService.replaceEvent(
+            caller = callerOf(principal),
             eventId = parseParameter("eventId") { EventId(eventId) },
             expectedVersion = expectedVersion,
             details = body.toDomain()

@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue
 
+import it.polito.wa2.catalogue.adapters.inbound.web.common.ADMIN_ROLE
+import it.polito.wa2.catalogue.adapters.inbound.web.common.ProblemResponseWriter
+import it.polito.wa2.catalogue.adapters.inbound.web.common.ProblemTypes
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -23,6 +26,8 @@ import org.springframework.security.oauth2.core.OAuth2Error
 import org.springframework.security.oauth2.core.OAuth2TokenValidator
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint
+import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler
 import org.springframework.security.web.SecurityFilterChain
 
 @Configuration
@@ -62,7 +67,11 @@ class Keycloak(
     fun securityFilterChain(
         http: HttpSecurity,
         jwtAuthenticationConverter: JwtAuthenticationConverter,
+        problems: ProblemResponseWriter,
     ): SecurityFilterChain {
+        // The bearer handlers set the status and WWW-Authenticate header; the body is our RFC 9457 document (L13)
+        val bearerEntryPoint = BearerTokenAuthenticationEntryPoint()
+        val bearerAccessDenied = BearerTokenAccessDeniedHandler()
         http
             .csrf { it.disable() }
             // Applies CorsConfig to the security chain, so browser preflights are answered before authorization
@@ -72,16 +81,31 @@ class Keycloak(
                 authorize
                     .requestMatchers("/actuator/health", "/actuator/health/**", "/health").permitAll()
                     .requestMatchers(HttpMethod.GET, "/**").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/sessions/*/publication").hasRole("ORGANIZER")
-                    .requestMatchers(HttpMethod.POST, "/**").hasRole("ORGANIZER")
-                    .requestMatchers(HttpMethod.PUT, "/**").hasRole("ORGANIZER")
-                    .requestMatchers(HttpMethod.PATCH, "/**").hasRole("ORGANIZER")
-                    .requestMatchers(HttpMethod.DELETE, "/**").hasRole("ORGANIZER")
+                    .requestMatchers(HttpMethod.POST, "/sessions/*/publication").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
+                    .requestMatchers(HttpMethod.POST, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
+                    .requestMatchers(HttpMethod.PUT, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
+                    .requestMatchers(HttpMethod.PATCH, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
+                    .requestMatchers(HttpMethod.DELETE, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
                     .anyRequest().authenticated()
+            }
+            .exceptionHandling { handling ->
+                handling.authenticationEntryPoint { request, response, ex ->
+                    bearerEntryPoint.commence(request, response, ex)
+                    problems.write(request, response, ProblemTypes.UNAUTHORIZED, "A valid bearer token is required")
+                }
+                handling.accessDeniedHandler { request, response, ex ->
+                    bearerAccessDenied.handle(request, response, ex)
+                    problems.write(request, response, ProblemTypes.FORBIDDEN, "The caller lacks the required role")
+                }
             }
             .oauth2ResourceServer { resourceServer ->
                 resourceServer.jwt { jwt ->
                     jwt.jwtAuthenticationConverter(jwtAuthenticationConverter)
+                }
+                // An invalid token on any request is answered with the same problem document
+                resourceServer.authenticationEntryPoint { request, response, ex ->
+                    bearerEntryPoint.commence(request, response, ex)
+                    problems.write(request, response, ProblemTypes.UNAUTHORIZED, "The bearer token is invalid or expired")
                 }
             }
         return http.build()
@@ -115,3 +139,6 @@ private class AudienceValidator(private val requiredAudience: String) : OAuth2To
             )
         }
 }
+
+/** Realm role of the organisers, who manage their own venues, events and sessions. */
+private const val ORGANIZER_ROLE = "ORGANIZER"

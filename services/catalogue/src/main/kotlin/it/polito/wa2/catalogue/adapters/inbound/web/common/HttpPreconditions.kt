@@ -2,7 +2,6 @@ package it.polito.wa2.catalogue.adapters.inbound.web.common
 
 import it.polito.wa2.catalogue.domain.common.ConcurrentModificationException
 import org.springframework.http.HttpHeaders
-import java.security.Principal
 
 /**
  * Helpers for version-based strong ETags (`"<version>"`) and the conditional headers built on them.
@@ -34,13 +33,3 @@ object HttpPreconditions {
     private fun parseVersionEtag(etag: String): Long? =
         etag.trim().removePrefix("W/").removeSurrounding("\"").toLongOrNull()
 }
-
-/**
- * Identity of the caller, used to scope idempotency keys and as organiser of the resources it creates:
- * the authenticated principal's name (the JWT subject once Keycloak is configured), or a shared
- * anonymous identity while authentication is not yet in place.
- */
-fun callerIdOf(principal: Principal?): String =
-    principal?.name?.takeIf { it.isNotBlank() } ?: ANONYMOUS_CALLER
-
-private const val ANONYMOUS_CALLER = "anonymous"

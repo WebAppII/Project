@@ -2,12 +2,15 @@ package it.polito.wa2.catalogue.adapters.inbound.web.seatingplans
 
 import it.polito.wa2.catalogue.adapters.inbound.web.common.ApiHeaders
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
-import it.polito.wa2.catalogue.adapters.inbound.web.common.callerIdOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.seatingplans.SeatingPlanCommandService
 import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
 import it.polito.wa2.catalogue.domain.sessions.PlanSeat
 import it.polito.wa2.catalogue.domain.sessions.VenueId
+import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotEmpty
 import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -21,15 +24,21 @@ import java.security.Principal
 
 /** A numbered seat (`Seat`), used both in requests and in responses. */
 data class SeatDto(
+    @field:NotBlank
     val seatId: String,
+    @field:NotBlank
     val sector: String,
+    @field:NotBlank
     val row: String,
+    @field:NotBlank
     val number: String
 )
 
 /** Request body of `POST /venues/{venueId}/seating-plans` (`SeatingPlanCreateRequest`). */
 data class SeatingPlanCreateRequestDto(
+    @field:NotBlank
     val name: String,
+    @field:NotEmpty @field:Valid
     val seats: List<SeatDto>
 )
 
@@ -60,6 +69,7 @@ class SeatingPlanController(
 
     /**
      * Creates an immutable seating plan for the venue, with the next version of that venue.
+     * Only the venue owner or an administrator may do it.
      * Requires `Idempotency-Key`; a retry of a completed identical request returns the stored `201` response.
      */
     @PostMapping(
@@ -71,12 +81,12 @@ class SeatingPlanController(
         @PathVariable venueId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
-        @RequestBody body: SeatingPlanCreateRequestDto,
+        @Valid @RequestBody body: SeatingPlanCreateRequestDto,
         principal: Principal?
     ): ResponseEntity<SeatingPlanResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
         val plan = seatingPlanCommandService.createSeatingPlan(
-            callerId = callerIdOf(principal),
+            caller = callerOf(principal),
             venueId = parseParameter("venueId") { VenueId(venueId) },
             rawIdempotencyKey = idempotencyKey,
             name = body.name,

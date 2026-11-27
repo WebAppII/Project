@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.application.seatingplans
 
+import it.polito.wa2.catalogue.application.access.Caller
 import it.polito.wa2.catalogue.application.idempotency.IdempotentCommandRunner
 import it.polito.wa2.catalogue.application.idempotency.IdempotentResult
 import it.polito.wa2.catalogue.application.ports.outbound.IdGenerator
@@ -26,20 +27,22 @@ class SeatingPlanCommandService(
 
     /**
      * Creates an immutable seating plan for [venueId] with the next version of that venue,
-     * idempotently under [rawIdempotencyKey]. Throws [VenueNotFoundException] if the venue does not exist.
+     * idempotently under [rawIdempotencyKey]. Only the venue owner or an administrator may do it.
+     * Throws [VenueNotFoundException] if the venue does not exist.
      */
     @Transactional
     fun createSeatingPlan(
-        callerId: String,
+        caller: Caller,
         venueId: VenueId,
         rawIdempotencyKey: String?,
         name: String,
         seats: List<PlanSeat>
     ): IdempotentResult<SeatingPlan> {
-        val scope = idempotentCommands.scope(callerId, "POST:/venues/${venueId.value}/seating-plans", rawIdempotencyKey)
+        val scope = idempotentCommands.scope(caller.id, "POST:/venues/${venueId.value}/seating-plans", rawIdempotencyKey)
         val requestHash = idempotentCommands.fingerprint(venueId.value, name, seats)
         return idempotentCommands.run(scope, requestHash, SeatingPlan::class) {
-            venuePort.findById(venueId) ?: throw VenueNotFoundException(venueId)
+            val venue = venuePort.findById(venueId) ?: throw VenueNotFoundException(venueId)
+            caller.ensureCanManage(venue.organiserId) { "venue '${venueId.value}'" }
             seatingPlanPort.create(
                 SeatingPlan.create(
                     planId = PlanId(idGenerator.newId("plan")),

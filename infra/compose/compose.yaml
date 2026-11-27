@@ -97,10 +97,11 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      SERVER_PORT: 8081
-      SPRING_DATASOURCE_URL: jdbc:postgresql://catalogue-db:5432/${CATALOGUE_DB_NAME:-catalogue_db}
-      SPRING_DATASOURCE_USERNAME: ${CATALOGUE_DB_USER:-catalogue}
-      SPRING_DATASOURCE_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
+      # Same variable names that services/catalogue/src/main/resources/application.yaml reads
+      CATALOGUE_SERVER_PORT: 8081
+      CATALOGUE_DB_URL: jdbc:postgresql://catalogue-db:5432/${CATALOGUE_DB_NAME:-catalogue_db}
+      CATALOGUE_DB_USERNAME: ${CATALOGUE_DB_USER:-catalogue}
+      CATALOGUE_DB_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/token

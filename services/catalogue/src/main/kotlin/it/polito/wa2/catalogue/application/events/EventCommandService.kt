@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.application.events
 
+import it.polito.wa2.catalogue.application.access.Caller
 import it.polito.wa2.catalogue.application.idempotency.IdempotentCommandRunner
 import it.polito.wa2.catalogue.application.idempotency.IdempotentResult
 import it.polito.wa2.catalogue.application.ports.outbound.EventPort
@@ -24,16 +25,16 @@ class EventCommandService(
 ) {
 
     /**
-     * Creates an event owned by [callerId], idempotently under [rawIdempotencyKey].
+     * Creates an event owned by [caller], idempotently under [rawIdempotencyKey].
      */
     @Transactional
-    fun createEvent(callerId: String, rawIdempotencyKey: String?, details: EventDetails): IdempotentResult<Event> {
-        val scope = idempotentCommands.scope(callerId, "POST:/events", rawIdempotencyKey)
+    fun createEvent(caller: Caller, rawIdempotencyKey: String?, details: EventDetails): IdempotentResult<Event> {
+        val scope = idempotentCommands.scope(caller.id, "POST:/events", rawIdempotencyKey)
         return idempotentCommands.run(scope, idempotentCommands.fingerprint(details), Event::class) {
             eventPort.create(
                 Event.create(
                     eventId = EventId(idGenerator.newId("evt")),
-                    organiserId = OrganiserId(callerId),
+                    organiserId = OrganiserId(caller.id),
                     details = details
                 )
             )
@@ -41,17 +42,21 @@ class EventCommandService(
     }
 
     /**
-     * Replaces the details and publication state of [eventId] if it is still at [expectedVersion]
-     * (from `If-Match`); otherwise throws [ConcurrentModificationException].
+     * Replaces the details and publication state of [eventId] if [caller] owns it (or is an administrator)
+     * and it is still at [expectedVersion] (from `If-Match`); otherwise throws `ForbiddenOperationException`
+     * or [ConcurrentModificationException]. Illegal publication transitions are rejected by the domain.
      */
     @Transactional
-    fun replaceEvent(eventId: EventId, expectedVersion: Long, details: EventDetails): Event {
+    fun replaceEvent(caller: Caller, eventId: EventId, expectedVersion: Long, details: EventDetails): Event {
         val current = eventPort.findById(eventId) ?: throw EventNotFoundException(eventId)
+        caller.ensureCanManage(current.organiserId) { "event '${eventId.value}'" }
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
                 "Event '${eventId.value}' is at version ${current.version}, but If-Match expected $expectedVersion"
             )
         }
-        return eventPort.save(current.replaceDetails(details))
+        val updated = current.replaceDetails(details)
+        // An unchanged representation keeps its version and ETag
+        return if (updated == current) current else eventPort.save(updated)
     }
 }
