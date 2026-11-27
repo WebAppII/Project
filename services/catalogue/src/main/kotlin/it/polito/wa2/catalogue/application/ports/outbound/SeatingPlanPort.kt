@@ -16,6 +16,12 @@ interface SeatingPlanPort {
     /** Finds a seating plan with its seats, or returns `null` if it does not exist. */
     fun findById(planId: PlanId): SeatingPlan?
 
+    /**
+     * Returns all seating plans of [venueId] with their seats, ordered by version and then plan id.
+     * Seats are loaded with one query for all plans, not one per plan (no N+1, L18).
+     */
+    fun findByVenue(venueId: VenueId): List<SeatingPlan>
+
     /** Returns the version the next plan of [venueId] must take (1 for the first plan). */
     fun nextVersion(venueId: VenueId): Long
 

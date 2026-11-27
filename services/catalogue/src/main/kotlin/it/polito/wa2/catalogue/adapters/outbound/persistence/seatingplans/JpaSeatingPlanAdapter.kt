@@ -26,14 +26,24 @@ class JpaSeatingPlanAdapter(
 
     override fun findById(planId: PlanId): SeatingPlan? {
         val plan = seatingPlanRepository.findById(planId.value).orElse(null) ?: return null
-        return SeatingPlan(
-            planId = PlanId(plan.planId),
-            venueId = VenueId(plan.venueId),
-            version = plan.version,
-            name = plan.name,
-            seats = findSeats(planId)
-        )
+        return plan.toDomain(findSeats(planId))
     }
+
+    override fun findByVenue(venueId: VenueId): List<SeatingPlan> {
+        val plans = seatingPlanRepository.findByVenueIdOrderByVersionAscPlanIdAsc(venueId.value)
+        if (plans.isEmpty()) return emptyList()
+        val seatsByPlan = planSeatRepository.findByPlanIdInOrderByPlanIdAscSeatIdAsc(plans.map { it.planId })
+            .groupBy({ it.planId }, { it.toDomain() })
+        return plans.map { it.toDomain(seatsByPlan[it.planId].orEmpty()) }
+    }
+
+    private fun SeatingPlanEntity.toDomain(seats: List<PlanSeat>) = SeatingPlan(
+        planId = PlanId(planId),
+        venueId = VenueId(venueId),
+        version = version,
+        name = name,
+        seats = seats
+    )
 
     override fun nextVersion(venueId: VenueId): Long =
         seatingPlanRepository.findMaxVersion(venueId.value) + 1

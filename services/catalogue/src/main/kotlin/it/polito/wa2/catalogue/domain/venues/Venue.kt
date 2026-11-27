@@ -7,7 +7,7 @@ import it.polito.wa2.catalogue.domain.sessions.VenueId
 import java.time.DateTimeException
 import java.time.ZoneId
 
-/** Editable details of a venue, as supplied on creation. */
+/** Editable details of a venue, as supplied on creation and replacement. */
 data class VenueDetails(
     val name: String,
     val address: String,
@@ -42,6 +42,12 @@ data class Venue(
     }
 
     val zoneId: ZoneId get() = ZoneId.of(details.timeZone)
+
+    /**
+     * Replaces the editable details; the version is advanced by persistence. Sessions keep the time zone
+     * they were configured with, so published session snapshots are unaffected.
+     */
+    fun replaceDetails(newDetails: VenueDetails): Venue = copy(details = newDetails)
 
     companion object {
         /** Creates a new venue at version 1. */
