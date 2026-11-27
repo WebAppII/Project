@@ -1,0 +1,65 @@
+name: M3 integration
+
+on:
+  push:
+    branches: [main, catalogue, inventory-orders, tests]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CATALOGUE_URL: http://localhost:8081
+      INVENTORY_URL: http://localhost:8082
+      KEYCLOAK_URL: http://localhost:8080
+      KEYCLOAK_REALM: ticketing
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Locate Docker Compose file
+        id: compose
+        run: |
+          if [ -f "compose.yaml" ]; then
+            echo "file=compose.yaml" >> "$GITHUB_OUTPUT"
+          elif [ -f "docker-compose.yml" ]; then
+            echo "file=docker-compose.yml" >> "$GITHUB_OUTPUT"
+          elif [ -f "infra/compose/compose.yaml" ]; then
+            echo "file=infra/compose/compose.yaml" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No compose.yaml found (expected compose.yaml or infra/compose/compose.yaml)"
+            exit 1
+          fi
+
+      - name: Start stack with Docker Compose (DBs + Keycloak + Catalogue + Inventory)
+        run: docker compose -f "${{ steps.compose.outputs.file }}" up -d --build
+
+      - name: Run E2E tests (1 customer + 50 concurrent attempts on same seat)
+        run: bash tests/run-e2e.sh
+
+      - name: Collect Docker Compose logs on failure
+        if: failure()
+        run: |
+          mkdir -p logs
+          docker compose -f "${{ steps.compose.outputs.file }}" logs --no-color > logs/compose.log || true
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m3-integration-logs
+          path: logs/
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose -f "${{ steps.compose.outputs.file }}" down -v
