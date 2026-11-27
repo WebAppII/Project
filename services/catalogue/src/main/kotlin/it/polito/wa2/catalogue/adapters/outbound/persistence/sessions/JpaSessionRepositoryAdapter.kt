@@ -3,9 +3,13 @@ package it.polito.wa2.catalogue.adapters.outbound.persistence.sessions
 import it.polito.wa2.catalogue.application.ports.outbound.SessionPort
 import it.polito.wa2.catalogue.domain.common.ConcurrentModificationException
 import it.polito.wa2.catalogue.domain.sessions.Session
+import it.polito.wa2.catalogue.domain.sessions.EventId
 import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.SessionNotFoundException
+import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
+import it.polito.wa2.catalogue.domain.sessions.SessionStatus
 import jakarta.persistence.EntityManager
+import org.springframework.data.domain.Limit
 import org.springframework.orm.ObjectOptimisticLockingFailureException
 import org.springframework.stereotype.Repository
 import java.time.Clock
@@ -38,6 +42,32 @@ class JpaSessionRepositoryAdapter(
         // Populate the second collection in the persistence context to avoid a Cartesian product
         jpaRepository.findWithSeatPricesById(sessionId.value)
         return sessionWithTiers.toDomain()
+    }
+
+    /**
+     * Loads one page of sessions with three queries whatever the page size: the keyset query for the page,
+     * then one fetch join per collection for all of its sessions (two collections in one join would
+     * multiply their rows). Must run inside a transaction, like [findById].
+     */
+    override fun findByEventAndStateAfter(
+        eventId: EventId,
+        state: SessionStatus,
+        after: SessionPageKey?,
+        limit: Int
+    ): List<Session> {
+        val page = if (after == null) {
+            jpaRepository.findFirstPageByEvent(eventId.value, state, Limit.of(limit))
+        } else {
+            jpaRepository.findPageByEventAfter(
+                eventId.value, state, after.startsAt, after.sessionId.value, Limit.of(limit)
+            )
+        }
+        if (page.isEmpty()) return emptyList()
+        val ids = page.map { it.sessionId }
+        // Both queries populate the collections of the entities already in the persistence context
+        jpaRepository.fetchPriceTiers(ids)
+        jpaRepository.fetchSeatPrices(ids)
+        return page.map { it.toDomain() }
     }
 
     override fun create(session: Session): Session {

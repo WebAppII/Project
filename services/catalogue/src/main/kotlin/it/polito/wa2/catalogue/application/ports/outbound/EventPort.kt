@@ -15,6 +15,12 @@ interface EventPort {
     /** Finds an event by [eventId], or returns `null` if it does not exist. */
     fun findById(eventId: EventId): Event?
 
+    /**
+     * Returns at most [limit] `PUBLISHED` events ordered by event id, starting strictly after [after]
+     * (from the first one when `null`).
+     */
+    fun findPublishedAfter(after: EventId?, limit: Int): List<Event>
+
     /** Inserts a new event and returns it as stored. */
     fun create(event: Event): Event
 
