@@ -10,9 +10,7 @@
 <header>
   <div class="bar">
     <a class="brand" href="#/">Tickets</a>
-    <nav>
-      <a href="#/" class="active">Events</a>
-    </nav>
+    <nav id="nav"></nav>
   </div>
 </header>
 <main id="app"></main>
@@ -21,23 +19,112 @@
 /*
  * Service endpoints. In production both are reached through the same origin (an API gateway),
  * so these become relative paths such as "/api/catalogue".
+ * The page must be served from http://localhost:3000, the redirect URI registered for "ticketing-web".
  */
 const CONFIG = {
   catalogue: "http://localhost:8081",
   inventory: "http://localhost:8082",
+  keycloak: "http://localhost:8080/realms/ticketing/protocol/openid-connect",
+  clientId: "ticketing-web",
 };
-
-/** Access token of the signed-in user (Keycloak). Not wired yet: requests go out unauthenticated. */
-function accessToken() { return null; }
 
 const app = document.getElementById("app");
 const store = { holdTimer: null, pollTimer: null, pendingKeys: {} };
+
+// ---- Sign-in (Keycloak, authorization code + PKCE) -------------------------------------------
+
+const redirectUri = () => location.origin + location.pathname;
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const readJson = (storage, key) => { try { return JSON.parse(storage.getItem(key)); } catch { return null; } };
+const writeJson = (storage, key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* optional */ } };
+
+let tokens = readJson(sessionStorage, "tokens");
+
+/** Claims of the access token: who the user is and which roles they hold. */
+function user() {
+  if (!tokens) return null;
+  try { return JSON.parse(atob(tokens.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch { return null; }
+}
+const roles = () => user()?.realm_access?.roles ?? [];
+const isOrganiser = () => roles().includes("ORGANIZER") || roles().includes("ADMIN");
+const isAdmin = () => roles().includes("ADMIN");
+
+async function signIn() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const state = crypto.randomUUID();
+  writeJson(sessionStorage, "pkce", { verifier, state, back: location.hash });
+  const params = { client_id: CONFIG.clientId, response_type: "code", scope: "openid", redirect_uri: redirectUri(),
+    code_challenge: challenge, code_challenge_method: "S256", state };
+  if (localStorage.getItem("signedOut")) params.prompt = "login";
+  location.href = `${CONFIG.keycloak}/auth?${new URLSearchParams(params)}`;
+}
+
+function signOut() {
+  tokens = null;
+  sessionStorage.removeItem("tokens");
+  localStorage.setItem("signedOut", "1");
+  location.hash = "#/";
+  renderNav();
+}
+
+async function requestTokens(params) {
+  const res = await fetch(`${CONFIG.keycloak}/token`, { method: "POST", body: new URLSearchParams({ client_id: CONFIG.clientId, ...params }) });
+  if (!res.ok) throw new Error("token");
+  const data = await res.json();
+  tokens = { ...data, expiresAt: Date.now() + data.expires_in * 1000 };
+  writeJson(sessionStorage, "tokens", tokens);
+}
+
+/** Completes the sign-in when Keycloak redirects back with ?code=…, then restores the page the user was on. */
+async function finishSignIn() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("code")) return;
+  const pkce = readJson(sessionStorage, "pkce");
+  sessionStorage.removeItem("pkce");
+  history.replaceState(null, "", location.pathname + (pkce?.back || ""));
+  if (!pkce || q.get("state") !== pkce.state) return;
+  try {
+    await requestTokens({ grant_type: "authorization_code", code: q.get("code"), redirect_uri: redirectUri(), code_verifier: pkce.verifier });
+    localStorage.removeItem("signedOut");
+  } catch { tokens = null; }
+}
+
+/** A valid access token, refreshed when it is about to expire; null when the user is not signed in. */
+async function accessToken() {
+  if (!tokens) return null;
+  if (Date.now() < tokens.expiresAt - 20000) return tokens.access_token;
+  try {
+    await requestTokens({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+    return tokens.access_token;
+  } catch {
+    tokens = null;
+    sessionStorage.removeItem("tokens");
+    renderNav();
+    return null;
+  }
+}
+
+function renderNav() {
+  const u = user();
+  const hash = location.hash || "#/";
+  const link = (href, label, active) => `<a href="${href}" class="${active ? "active" : ""}">${label}</a>`;
+  document.getElementById("nav").innerHTML = `
+    ${link("#/", "Events", hash === "#/" || hash.startsWith("#/events"))}
+    ${link("#/venues", "Venues", hash.startsWith("#/venues") || hash.startsWith("#/plans"))}
+    ${isOrganiser() ? link("#/manage", "Manage", hash.startsWith("#/manage")) : ""}
+    ${u ? `<span class="muted">${esc(u.preferred_username ?? "Signed in")}</span><button class="link" id="signOut">Sign out</button>`
+        : `<button class="ghost" id="signIn">Sign in</button>`}`;
+  document.getElementById("signIn")?.addEventListener("click", signIn);
+  document.getElementById("signOut")?.addEventListener("click", signOut);
+}
 
 // ---- API -------------------------------------------------------------------------------------
 
 class ApiError extends Error {
   constructor(status, problem) {
-    super(problem?.detail || `Request failed (${status})`);
+    const fields = (problem?.errors ?? []).map(e => `${e.field} ${e.detail}`).join("; ");
+    super(fields || problem?.detail || `Request failed (${status})`);
     this.status = status;
     this.code = problem?.code;
   }
@@ -46,11 +133,12 @@ class ApiError extends Error {
 /** Keeps one Idempotency-Key per action until the server answers, so a retry after a network error is safe. */
 function idempotencyKey(action) { return store.pendingKeys[action] ??= crypto.randomUUID(); }
 
-async function api(service, method, path, { body, headers = {}, action } = {}) {
+async function api(service, method, path, { body, headers = {}, action, etag } = {}) {
   const h = { "X-API-Version": "1.0", Accept: "application/json", ...headers };
   if (body !== undefined) h["Content-Type"] = "application/json";
   if (action) h["Idempotency-Key"] = idempotencyKey(action);
-  const token = accessToken();
+  if (etag) h["If-Match"] = etag;
+  const token = await accessToken();
   if (token) h.Authorization = `Bearer ${token}`;
 
   let res;
@@ -66,20 +154,37 @@ async function api(service, method, path, { body, headers = {}, action } = {}) {
   return { data, etag: res.headers.get("ETag") ?? (data?.version ? `"${data.version}"` : null) };
 }
 
-/** Turns API failures into messages meant for customers rather than developers. */
+const catalogue = (method, path, options) => api("catalogue", method, path, options);
+
+/** Follows nextCursor until the last page of a catalogue collection. */
+async function allPages(path) {
+  const items = [];
+  let cursor = null;
+  do {
+    const q = new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) });
+    const { data } = await catalogue("GET", `${path}?${q}`);
+    items.push(...data.items);
+    cursor = data.nextCursor;
+  } while (cursor);
+  return items;
+}
+
+/** Turns API failures into messages meant for people rather than developers. */
 function friendly(error, context) {
   switch (error.status) {
     case 0: return error.message;
     case 401: return "Please sign in to continue.";
     case 403: return "You don't have permission to do this.";
     case 404: return context === "hold" ? "This reservation no longer exists." : "We couldn't find what you were looking for.";
-    case 409: return context === "hold"
-      ? "Sorry, some of the seats you chose were just taken. Please pick different seats."
-      : context === "order" ? "This reservation can no longer be checked out. Please choose your seats again."
-      : "Someone else changed this in the meantime. Please reload and try again.";
+    case 409:
+      if (error.code === "event_not_published") return "Publish the event first, then publish its dates.";
+      if (error.code === "invalid_state_transition") return "This change isn't allowed in the current state.";
+      return context === "hold" ? "Sorry, some of the seats you chose were just taken. Please pick different seats."
+        : context === "order" ? "This reservation can no longer be checked out. Please choose your seats again."
+        : "Someone else changed this in the meantime. Please reload and try again.";
     case 410: return "Ticket sales for this date are closed.";
-    case 412: return "This session was updated in the meantime. Please reload it and try again.";
-    case 422: return error.message;
+    case 412: return "This was updated in the meantime. Please reload the page and try again.";
+    case 422: return `Please check the form: ${error.message}`;
     default: return "Something went wrong on our side. Please try again in a moment.";
   }
 }
@@ -87,69 +192,125 @@ function friendly(error, context) {
 // ---- Formatting ------------------------------------------------------------------------------
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const enc = encodeURIComponent;
 const money = (m) => m ? new Intl.NumberFormat("en-IE", { style: "currency", currency: m.currency }).format(Number(m.amount)) : "";
 const dateTime = (iso, timeZone) => new Intl.DateTimeFormat("en-GB",
   { dateStyle: "full", timeStyle: "short", timeZone: timeZone || undefined }).format(new Date(iso));
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const slug = (s) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "x";
 
 function notice(kind, message) { return `<div class="notice ${kind}">${esc(message)}</div>`; }
 function loading(message = "Loading…") { app.innerHTML = `<p class="muted">${esc(message)}</p>`; }
+function fail(e, back = "") { app.innerHTML = back + notice("error", friendly(e)); }
+const backLink = (href, label) => `<p><a href="${href}" class="muted">← ${esc(label)}</a></p>`;
+
+const EVENT_STATES = { DRAFT: "Draft (only you can see it)", PUBLISHED: "Published (visible to everyone)", ARCHIVED: "Archived (closed)" };
+const SESSION_STATES = { DRAFT: "Draft", PROVISIONING: "Being published…", READY: "On sale", FAILED: "Publishing failed", CANCELLED: "Cancelled" };
+
+/** Groups seats by sector and row, keeping the order in which they come. */
+function bySectorAndRow(seats) {
+  const sectors = new Map();
+  for (const seat of seats) {
+    if (!sectors.has(seat.sector)) sectors.set(seat.sector, new Map());
+    const rows = sectors.get(seat.sector);
+    if (!rows.has(seat.row)) rows.set(seat.row, []);
+    rows.get(seat.row).push(seat);
+  }
+  return sectors;
+}
+
+// ---- Time zones: form fields show the venue's local time -------------------------------------
+
+/** Offset of [timeZone] at [ms] in minutes, e.g. 120 for Europe/Rome in summer. */
+function zoneOffset(ms, timeZone) {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+    .formatToParts(new Date(ms)).find(p => p.type === "timeZoneName").value;
+  const m = name.match(/GMT([+-])(\d{2}):?(\d{2})?/);
+  return m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : 0;
+}
+
+/** "2027-07-15T21:00" read as wall time in [timeZone] → "2027-07-15T21:00:00+02:00". */
+function toOffsetDateTime(local, timeZone) {
+  if (!local) return null;
+  const wall = Date.parse(local + ":00Z");
+  let offset = zoneOffset(wall, timeZone);
+  offset = zoneOffset(wall - offset * 60000, timeZone);
+  const sign = offset < 0 ? "-" : "+";
+  const abs = Math.abs(offset);
+  return `${local}:00${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+}
+
+/** An instant → the "YYYY-MM-DDTHH:mm" value of a datetime-local field, in [timeZone]. */
+function toLocalInput(iso, timeZone) {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  return new Date(ms + zoneOffset(ms, timeZone) * 60000).toISOString().slice(0, 16);
+}
 
 // ---- Router ----------------------------------------------------------------------------------
 
 const routes = [
   [/^#?\/?$/, () => eventsPage()],
-  [/^#\/events\/([^/]+)$/, (m) => eventPage(decodeURIComponent(m[1]))],
-  [/^#\/sessions\/([^/]+)\/seats$/, (m) => seatsPage(decodeURIComponent(m[1]))],
-  [/^#\/orders\/([^/]+)$/, (m) => orderPage(decodeURIComponent(m[1]))],
+  [/^#\/events\/([^/]+)$/, (m) => eventPage(m[1])],
+  [/^#\/venues$/, () => venuesPage()],
+  [/^#\/venues\/([^/]+)$/, (m) => venuePage(m[1])],
+  [/^#\/plans\/([^/]+)$/, (m) => planPage(m[1])],
+  [/^#\/sessions\/([^/]+)\/seats$/, (m) => seatsPage(m[1])],
+  [/^#\/orders\/([^/]+)$/, (m) => orderPage(m[1])],
+  [/^#\/manage$/, () => managePage()],
+  [/^#\/manage\/venues\/([^/]+)$/, (m) => manageVenuePage(m[1])],
+  [/^#\/manage\/events\/([^/]+)$/, (m) => manageEventPage(m[1])],
+  [/^#\/manage\/events\/([^/]+)\/sessions\/new$/, (m) => manageSessionPage(null, m[1])],
+  [/^#\/manage\/sessions\/([^/]+)$/, (m) => manageSessionPage(m[1])],
 ];
 
 function route() {
   clearTimeout(store.pollTimer);
+  renderNav();
   const hash = location.hash || "#/";
   for (const [pattern, page] of routes) {
     const m = hash.match(pattern);
-    if (m) return page(m);
+    if (m) return page(m.map((part, i) => i ? decodeURIComponent(part) : part));
   }
   app.innerHTML = notice("error", "Page not found.");
 }
 addEventListener("hashchange", route);
 
-// ---- Customer: events and dates --------------------------------------------------------------
+// ---- Public: events and dates ----------------------------------------------------------------
 
 async function eventsPage() {
   loading();
   try {
-    const { data } = await api("catalogue", "GET", "/events?limit=50");
+    const events = await allPages("/events");
     app.innerHTML = `
       <h1>What's on</h1>
       <p class="muted">Pick an event to see its dates and book your seats.</p>
       <div class="list">
-        ${data.items.length ? data.items.map(e => `
+        ${events.length ? events.map(e => `
           <div class="card item">
             <div><h3>${esc(e.title)}</h3><p class="muted">${esc(e.description)}</p></div>
-            <a class="button" href="#/events/${encodeURIComponent(e.eventId)}">See dates</a>
+            <a class="button" href="#/events/${enc(e.eventId)}">See dates</a>
           </div>`).join("") : `<p class="muted">There are no events on sale right now.</p>`}
       </div>`;
   } catch (e) {
-    app.innerHTML = `<h1>What's on</h1>${notice("error", friendly(e))}`;
+    fail(e, "<h1>What's on</h1>");
   }
 }
 
 async function eventPage(eventId) {
   loading();
   try {
-    const [{ data: event }, { data: sessions }] = await Promise.all([
-      api("catalogue", "GET", `/events/${encodeURIComponent(eventId)}`),
-      api("catalogue", "GET", `/events/${encodeURIComponent(eventId)}/sessions?limit=50`),
+    const [{ data: event }, sessions] = await Promise.all([
+      catalogue("GET", `/events/${enc(eventId)}`),
+      allPages(`/events/${enc(eventId)}/sessions`),
     ]);
+    const venues = await venueNames(sessions.map(s => s.venueId));
     const now = Date.now();
     app.innerHTML = `
-      <p><a href="#/" class="muted">← All events</a></p>
+      ${backLink("#/", "All events")}
       <h1>${esc(event.title)}</h1>
       <p class="muted">${esc(event.description)}</p>
       <div class="list">
-        ${sessions.items.length ? sessions.items.map(s => {
+        ${sessions.length ? sessions.map(s => {
           const open = now >= Date.parse(s.salesOpenAt) && now < Date.parse(s.salesCloseAt);
           const from = Math.min(...s.priceTiers.map(t => Number(t.price.amount)));
           const label = open ? "Choose seats" : now < Date.parse(s.salesOpenAt)
@@ -158,16 +319,94 @@ async function eventPage(eventId) {
             <div class="card item">
               <div>
                 <h3>${esc(dateTime(s.startsAt, s.timeZone))}</h3>
-                <p class="muted">From ${money({ amount: from, currency: "EUR" })}</p>
+                <p class="muted"><a href="#/venues/${enc(s.venueId)}">${esc(venues[s.venueId] ?? "Venue")}</a>
+                  · From ${money({ amount: from, currency: "EUR" })}</p>
               </div>
-              ${open ? `<a class="button" href="#/sessions/${encodeURIComponent(s.sessionId)}/seats">${label}</a>`
+              ${open ? `<a class="button" href="#/sessions/${enc(s.sessionId)}/seats">${label}</a>`
                      : `<span class="muted">${esc(label)}</span>`}
             </div>`;
         }).join("") : `<p class="muted">No dates are on sale for this event yet.</p>`}
       </div>`;
   } catch (e) {
-    app.innerHTML = `<p><a href="#/" class="muted">← All events</a></p>${notice("error", friendly(e))}`;
+    fail(e, backLink("#/", "All events"));
   }
+}
+
+/** Venue id → name, for the given ids (unknown venues are simply left out). */
+async function venueNames(ids) {
+  const names = {};
+  await Promise.all([...new Set(ids)].map(id => catalogue("GET", `/venues/${enc(id)}`)
+    .then(({ data }) => { names[id] = data.name; }).catch(() => {})));
+  return names;
+}
+
+// ---- Public: venues and seating plans --------------------------------------------------------
+
+async function venuesPage() {
+  loading();
+  try {
+    const { data: venues } = await catalogue("GET", "/venues");
+    app.innerHTML = `
+      <h1>Venues</h1>
+      <div class="list">
+        ${venues.length ? venues.map(v => `
+          <div class="card item">
+            <div><h3>${esc(v.name)}</h3><p class="muted">${esc(v.address)}</p></div>
+            <a class="button ghost" href="#/venues/${enc(v.venueId)}">Details</a>
+          </div>`).join("") : `<p class="muted">No venues yet.</p>`}
+      </div>`;
+  } catch (e) {
+    fail(e, "<h1>Venues</h1>");
+  }
+}
+
+async function venuePage(venueId) {
+  loading();
+  try {
+    const [{ data: venue }, { data: plans }] = await Promise.all([
+      catalogue("GET", `/venues/${enc(venueId)}`),
+      catalogue("GET", `/venues/${enc(venueId)}/seating-plans`),
+    ]);
+    app.innerHTML = `
+      ${backLink("#/venues", "All venues")}
+      <h1>${esc(venue.name)}</h1>
+      <p class="muted">${esc(venue.address)} · ${esc(venue.timeZone)}</p>
+      <h2 style="margin-top:20px">Seating plans</h2>
+      <div class="list">
+        ${plans.length ? plans.map(p => `
+          <div class="card item">
+            <div><h3>${esc(p.name)}</h3><p class="muted">${p.seats.length} seats</p></div>
+            <a class="button ghost" href="#/plans/${enc(p.planId)}">View map</a>
+          </div>`).join("") : `<p class="muted">This venue has no seating plan yet.</p>`}
+      </div>`;
+  } catch (e) {
+    fail(e, backLink("#/venues", "All venues"));
+  }
+}
+
+async function planPage(planId) {
+  loading();
+  try {
+    const { data: plan } = await catalogue("GET", `/seating-plans/${enc(planId)}`);
+    app.innerHTML = `
+      ${backLink(`#/venues/${enc(plan.venueId)}`, "Venue")}
+      <h1>${esc(plan.name)}</h1>
+      <p class="muted">${plan.seats.length} seats</p>
+      <div class="card" style="margin-top:16px">${seatMap(plan.seats)}</div>`;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Read-only map of a seating plan. */
+function seatMap(seats) {
+  return `<div class="stage">Stage</div>` + [...bySectorAndRow(seats)].map(([sector, rows]) => `
+    <div class="sector"><h4>${esc(sector)}</h4>
+      ${[...rows].map(([row, rowSeats]) => `
+        <div class="seat-row"><span class="row-label">${esc(row)}</span>
+          ${rowSeats.map(s => `<span class="seat static">${esc(s.number)}</span>`).join("")}
+        </div>`).join("")}
+    </div>`).join("");
 }
 
 // ---- Customer: seat selection and reservation ------------------------------------------------
@@ -177,7 +416,7 @@ async function loadAllSeats(sessionId) {
   let cursor = null;
   do {
     const q = new URLSearchParams({ limit: "100", ...(cursor ? { cursor } : {}) });
-    const { data } = await api("inventory", "GET", `/sessions/${encodeURIComponent(sessionId)}/seats?${q}`);
+    const { data } = await api("inventory", "GET", `/sessions/${enc(sessionId)}/seats?${q}`);
     seats.push(...data.items);
     cursor = data.nextCursor;
   } while (cursor);
@@ -189,35 +428,23 @@ async function seatsPage(sessionId, flash = "") {
   let session, seats;
   try {
     [{ data: session }, seats] = await Promise.all([
-      api("catalogue", "GET", `/sessions/${encodeURIComponent(sessionId)}`),
+      catalogue("GET", `/sessions/${enc(sessionId)}`),
       loadAllSeats(sessionId),
     ]);
   } catch (e) {
-    app.innerHTML = notice("error", friendly(e));
-    return;
+    return fail(e);
   }
 
   const selected = new Map();
-  const back = `#/events/${encodeURIComponent(session.eventId)}`;
-
-  // Sector → row → seats, in the order Inventory returns them (sector, row, number)
-  const sectors = new Map();
-  for (const seat of seats) {
-    if (!sectors.has(seat.sector)) sectors.set(seat.sector, new Map());
-    const rows = sectors.get(seat.sector);
-    if (!rows.has(seat.row)) rows.set(seat.row, []);
-    rows.get(seat.row).push(seat);
-  }
-
   app.innerHTML = `
-    <p><a href="${back}" class="muted">← All dates</a></p>
+    ${backLink(`#/events/${enc(session.eventId)}`, "All dates")}
     <h1>Choose your seats</h1>
     <p class="muted">${esc(dateTime(session.startsAt, session.timeZone))} · up to 10 seats per booking</p>
     <div id="message">${flash}</div>
     <div class="layout">
       <div class="card">
         <div class="stage">Stage</div>
-        ${[...sectors].map(([sector, rows]) => `
+        ${[...bySectorAndRow(seats)].map(([sector, rows]) => `
           <div class="sector"><h4>${esc(sector)}</h4>
             ${[...rows].map(([row, rowSeats]) => `
               <div class="seat-row"><span class="row-label">${esc(row)}</span>
@@ -248,10 +475,7 @@ async function seatsPage(sessionId, flash = "") {
     document.getElementById("checkout").onclick = checkout;
   }
 
-  /**
-   * One click for the customer, two steps for Inventory & Orders: reserve the seats (hold), then turn the
-   * hold into an order. The purchase countdown starts with the reservation and lasts until payment.
-   */
+  /** One click for the customer, two steps for Inventory & Orders: reserve the seats (hold), then order them. */
   async function checkout(event) {
     const button = event.target;
     button.disabled = true;
@@ -261,7 +485,7 @@ async function seatsPage(sessionId, flash = "") {
 
     let hold;
     try {
-      ({ data: hold } = await api("inventory", "POST", `/sessions/${encodeURIComponent(sessionId)}/holds`,
+      ({ data: hold } = await api("inventory", "POST", `/sessions/${enc(sessionId)}/holds`,
         { body: { seatIds }, action: `hold:${sessionId}:${seatIds}` }));
     } catch (e) {
       if (e.status === 409) return seatsPage(sessionId, notice("error", friendly(e, "hold")));
@@ -272,14 +496,14 @@ async function seatsPage(sessionId, flash = "") {
     try {
       const { data } = await api("inventory", "POST", "/orders",
         { body: { holdId: hold.holdId }, action: `order:${hold.holdId}` });
-      rememberOrder(data.orderId, {
+      writeJson(sessionStorage, `order:${data.orderId}`, {
         deadline: hold.expiresAt,
         seats: hold.items.map(i => seatLabel(seatById.get(i.seatId), i.seatId)),
       });
-      location.hash = `#/orders/${encodeURIComponent(data.orderId)}`;
+      location.hash = `#/orders/${enc(data.orderId)}`;
     } catch (e) {
       // Do not leave the seats blocked by a reservation the customer cannot use
-      api("inventory", "DELETE", `/holds/${encodeURIComponent(hold.holdId)}`).catch(() => {});
+      api("inventory", "DELETE", `/holds/${enc(hold.holdId)}`).catch(() => {});
       message(notice("error", friendly(e, "order")));
       renderSelection();
     }
@@ -297,27 +521,26 @@ async function seatsPage(sessionId, flash = "") {
   renderSelection();
 }
 
+function seatLabel(seat, fallbackId) {
+  return seat ? `${seat.sector}, row ${seat.row}, seat ${seat.number}` : `Seat ${fallbackId}`;
+}
+
 // ---- Customer: order -------------------------------------------------------------------------
 
-/**
- * Renders the order card once; while the payment is pending only the title, the countdown and the payment
- * area are updated, so the page does not flicker while it follows the order.
- */
 async function orderPage(orderId) {
   loading("Loading your order…");
   let order;
   try {
-    ({ data: order } = await api("inventory", "GET", `/orders/${encodeURIComponent(orderId)}`));
+    ({ data: order } = await api("inventory", "GET", `/orders/${enc(orderId)}`));
   } catch (e) {
-    app.innerHTML = notice("error", friendly(e));
-    return;
+    return fail(e);
   }
 
-  const saved = recalledOrder(orderId);
+  const saved = readJson(sessionStorage, `order:${orderId}`);
   app.innerHTML = `
     <h1 id="orderTitle"></h1>
     <p class="muted">Order ${esc(order.orderId)}</p>
-    <div class="card" style="max-width:480px;margin-top:16px">
+    <div class="card narrow">
       <p class="muted" id="countdown" hidden>Time left to complete your purchase: <span class="timer" id="timer"></span></p>
       <ul class="lines">${order.items.map((i, n) => `<li><span>${esc(saved?.seats?.[n] ?? `Seat ${i.seatId}`)}</span><span>${money(i.unitPrice)}</span></li>`).join("")}</ul>
       <div class="total"><span>Total</span><span>${money(order.total)}</span></div>
@@ -328,10 +551,7 @@ async function orderPage(orderId) {
   let wantsToPay = false;
   if (order.state === "PENDING_PAYMENT" && saved?.deadline) {
     document.getElementById("countdown").hidden = false;
-    startCountdown(saved.deadline, document.getElementById("timer"), () => {
-      expired = true;
-      update(order);
-    });
+    startCountdown(saved.deadline, document.getElementById("timer"), () => { expired = true; update(order); });
   }
 
   function update(current) {
@@ -340,44 +560,35 @@ async function orderPage(orderId) {
     document.getElementById("orderTitle").textContent =
       order.state === "PAID" ? "Thank you for your purchase" : pending ? "Complete your payment" : "Your order";
     if (!pending) {
-      stopCountdown();
+      clearInterval(store.holdTimer);
       document.getElementById("countdown").hidden = true;
     }
     const payment = document.getElementById("payment");
     const html = !pending ? `<p class="status">${esc(ORDER_STATES[order.state] ?? order.state)}</p>`
       : expired ? `<p class="status">Time's up: the reservation has expired.</p>`
       : `<button id="pay">Pay ${money(order.total)}</button>`;
-    // Rewrite the payment area only when its content actually changes
     if (payment.dataset.html !== html) {
       payment.innerHTML = html;
       payment.dataset.html = html;
       const pay = document.getElementById("pay");
       if (pay) pay.onclick = goToPayment;
     }
-    // The customer already asked to pay: leave as soon as the payment page is ready
     if (wantsToPay && pending && !expired && order.checkoutUrl) location.href = order.checkoutUrl;
   }
 
-  /**
-   * Payments prepares the checkout page asynchronously. If it is not ready yet when the customer clicks,
-   * the button shows the wait and the redirect happens as soon as the link arrives.
-   */
+  /** The checkout page is prepared asynchronously: if it isn't ready yet, redirect as soon as it is. */
   function goToPayment(event) {
-    if (order.checkoutUrl) {
-      location.href = order.checkoutUrl;
-      return;
-    }
+    if (order.checkoutUrl) return void (location.href = order.checkoutUrl);
     wantsToPay = true;
     event.target.disabled = true;
     event.target.textContent = "Preparing payment…";
   }
   update(order);
 
-  // Payment is started asynchronously: follow the order quietly while it waits for payment
   async function poll() {
     if (!document.getElementById("payment") || order.state !== "PENDING_PAYMENT" || expired) return;
     try {
-      ({ data: order } = await api("inventory", "GET", `/orders/${encodeURIComponent(orderId)}`));
+      ({ data: order } = await api("inventory", "GET", `/orders/${enc(orderId)}`));
       update(order);
     } catch { /* keep the last known state and try again */ }
     store.pollTimer = setTimeout(poll, 2000);
@@ -385,40 +596,20 @@ async function orderPage(orderId) {
   store.pollTimer = setTimeout(poll, 2000);
 }
 
-// ---- Countdown and remembered orders ---------------------------------------------------------
-
-function formatRemaining(seconds) { return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; }
-
 /** Updates the text of [element] every second until [deadline]; then calls [onExpire] once. */
 function startCountdown(deadline, element, onExpire) {
-  stopCountdown();
+  clearInterval(store.holdTimer);
   const tick = () => {
-    // The customer left the page: stop counting; the countdown resumes if they come back
-    if (!element.isConnected) return stopCountdown();
+    if (!element.isConnected) return clearInterval(store.holdTimer);
     const remaining = Math.max(0, Math.round((Date.parse(deadline) - Date.now()) / 1000));
-    element.textContent = formatRemaining(remaining);
+    element.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
     if (remaining === 0) {
-      stopCountdown();
+      clearInterval(store.holdTimer);
       onExpire();
     }
   };
   tick();
   store.holdTimer = setInterval(tick, 1000);
-}
-
-function stopCountdown() { clearInterval(store.holdTimer); }
-
-function seatLabel(seat, fallbackId) {
-  return seat ? `${seat.sector}, row ${seat.row}, seat ${seat.number}` : `Seat ${fallbackId}`;
-}
-
-/** Keeps, per order, the purchase deadline and the seat labels, which the order resource does not carry. */
-function rememberOrder(orderId, details) {
-  try { sessionStorage.setItem(`order:${orderId}`, JSON.stringify(details)); } catch { /* optional */ }
-}
-
-function recalledOrder(orderId) {
-  try { return JSON.parse(sessionStorage.getItem(`order:${orderId}`)); } catch { return null; }
 }
 
 const ORDER_STATES = {
@@ -427,11 +618,378 @@ const ORDER_STATES = {
   CANCELLATION_PENDING: "Your cancellation is being processed.",
   CANCELLED: "This order has been cancelled.",
   REFUND_PENDING: "Your refund is being processed.",
-  REFUNDED: "This order has been refunded.",
   REFUND_FAILED: "We couldn't complete your refund. Our team will contact you.",
+  REFUNDED: "This order has been refunded.",
 };
 
-route();
+// ---- Organiser: dashboard --------------------------------------------------------------------
+
+/*
+ * The catalogue lists only published events and on-sale dates, so drafts the organiser creates are
+ * remembered in this browser to find them again.
+ */
+const remembered = (kind) => readJson(localStorage, `mine:${kind}`) ?? [];
+function remember(kind, id) {
+  writeJson(localStorage, `mine:${kind}`, [id, ...remembered(kind).filter(x => x !== id)].slice(0, 50));
+}
+const mine = (item) => isAdmin() || !user()?.sub || item.organiserId === user().sub;
+
+/** Shows the sign-in prompt instead of an organiser page; returns true when the page can go on. */
+function requireOrganiser() {
+  if (isOrganiser()) return true;
+  app.innerHTML = user() ? notice("error", "This area is for event organisers.")
+    : `<h1>Organiser area</h1><p class="muted">Sign in with an organiser account to manage your venues and events.</p>
+       <button id="go">Sign in</button>`;
+  document.getElementById("go")?.addEventListener("click", signIn);
+  return false;
+}
+
+async function managePage() {
+  if (!requireOrganiser()) return;
+  loading();
+  try {
+    const [{ data: venues }, published, drafts] = await Promise.all([
+      catalogue("GET", "/venues"),
+      allPages("/events"),
+      Promise.all(remembered("events").map(id => catalogue("GET", `/events/${enc(id)}`).then(r => r.data).catch(() => null))),
+    ]);
+    const events = new Map();
+    for (const e of [...drafts.filter(Boolean), ...published]) if (mine(e)) events.set(e.eventId, e);
+
+    app.innerHTML = `
+      <h1>Manage</h1>
+      <p class="muted">Create a venue with its seating plan, then an event, then add its dates.</p>
+      <div class="layout two">
+        <section>
+          <div class="item"><h2>Your venues</h2><a class="button" href="#/manage/venues/new">New venue</a></div>
+          <div class="list">
+            ${venues.filter(mine).map(v => `
+              <a class="card item link-card" href="#/manage/venues/${enc(v.venueId)}">
+                <div><h3>${esc(v.name)}</h3><p class="muted">${esc(v.address)}</p></div><span>Edit →</span>
+              </a>`).join("") || `<p class="muted">No venues yet.</p>`}
+          </div>
+        </section>
+        <section>
+          <div class="item"><h2>Your events</h2><a class="button" href="#/manage/events/new">New event</a></div>
+          <div class="list">
+            ${[...events.values()].map(e => `
+              <a class="card item link-card" href="#/manage/events/${enc(e.eventId)}">
+                <div><h3>${esc(e.title)}</h3><p class="muted">${esc(EVENT_STATES[e.publicationState])}</p></div><span>Edit →</span>
+              </a>`).join("") || `<p class="muted">No events yet.</p>`}
+          </div>
+        </section>
+      </div>`;
+  } catch (e) {
+    fail(e, "<h1>Manage</h1>");
+  }
+}
+
+/** Wires a form: collects its fields, runs [save] and shows the outcome in its .form-message. */
+function onSubmit(form, save) {
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    const out = form.querySelector(".form-message");
+    button.disabled = true;
+    out.innerHTML = "";
+    try {
+      await save(Object.fromEntries(new FormData(form)));
+    } catch (e) {
+      out.innerHTML = notice("error", e instanceof ApiError ? friendly(e) : e.message);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
+const field = (label, input) => `<label class="field">${label}${input}</label>`;
+const input = (name, value = "", attrs = "") => `<input name="${name}" value="${esc(value)}" ${attrs}>`;
+
+// ---- Organiser: venues and seating plans -----------------------------------------------------
+
+async function manageVenuePage(venueId) {
+  if (!requireOrganiser()) return;
+  const isNew = venueId === "new";
+  let venue = { name: "", address: "", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }, etag, plans = [];
+  if (!isNew) {
+    loading();
+    try {
+      [{ data: venue, etag }, { data: plans }] = await Promise.all([
+        catalogue("GET", `/venues/${enc(venueId)}`),
+        catalogue("GET", `/venues/${enc(venueId)}/seating-plans`),
+      ]);
+    } catch (e) {
+      return fail(e, backLink("#/manage", "Manage"));
+    }
+  }
+
+  app.innerHTML = `
+    ${backLink("#/manage", "Manage")}
+    <h1>${isNew ? "New venue" : esc(venue.name)}</h1>
+    <form class="card narrow" id="venueForm">
+      ${field("Name", input("name", venue.name, "required"))}
+      ${field("Address", input("address", venue.address, "required"))}
+      ${field("Time zone", `<select name="timeZone">${[...new Set([venue.timeZone, ...Intl.supportedValuesOf("timeZone")])].map(z =>
+        `<option ${z === venue.timeZone ? "selected" : ""}>${esc(z)}</option>`).join("")}</select>`)}
+      <div class="form-message"></div>
+      <button type="submit">${isNew ? "Create venue" : "Save changes"}</button>
+    </form>
+    ${isNew ? "" : `
+      <h2 style="margin-top:24px">Seating plans</h2>
+      <p class="muted">A seating plan can't be changed once created: to change the layout, create a new one.</p>
+      <div class="list">
+        ${plans.map(p => `<div class="card item"><div><h3>${esc(p.name)}</h3><p class="muted">${p.seats.length} seats</p></div>
+          <a class="button ghost" href="#/plans/${enc(p.planId)}">View map</a></div>`).join("")}
+      </div>
+      <form class="card narrow" id="planForm" style="margin-top:16px">
+        <h2>New seating plan</h2>
+        ${field("Name", input("name", "", `required placeholder="Main hall"`))}
+        ${field("Rows: one per line, as <em>sector, row, number of seats</em>",
+          `<textarea name="rows" rows="5" required placeholder="Stalls, A, 12&#10;Stalls, B, 12&#10;Balcony, A, 8"></textarea>`)}
+        <div class="form-message"></div>
+        <button type="submit">Create seating plan</button>
+      </form>`}`;
+
+  onSubmit(document.getElementById("venueForm"), async (body) => {
+    if (isNew) {
+      const { data } = await catalogue("POST", "/venues", { body, action: `venue:${JSON.stringify(body)}` });
+      location.hash = `#/manage/venues/${enc(data.venueId)}`;
+    } else {
+      await catalogue("PUT", `/venues/${enc(venueId)}`, { body, etag });
+      manageVenuePage(venueId);
+    }
+  });
+
+  if (isNew) return;
+  onSubmit(document.getElementById("planForm"), async ({ name, rows }) => {
+    const seats = [];
+    for (const line of rows.split("\n").map(l => l.trim()).filter(Boolean)) {
+      const [sector, row, count] = line.split(",").map(s => s.trim());
+      if (!sector || !row || !(Number(count) > 0)) throw new Error(`Check this line: "${line}" (expected: sector, row, number of seats).`);
+      for (let n = 1; n <= Number(count); n++) {
+        seats.push({ seatId: `${slug(sector)}-${slug(row)}-${n}`, sector, row, number: String(n) });
+      }
+    }
+    const body = { name, seats };
+    await catalogue("POST", `/venues/${enc(venueId)}/seating-plans`, { body, action: `plan:${venueId}:${JSON.stringify(body)}` });
+    manageVenuePage(venueId);
+  });
+}
+
+// ---- Organiser: events -----------------------------------------------------------------------
+
+async function manageEventPage(eventId) {
+  if (!requireOrganiser()) return;
+  const isNew = eventId === "new";
+  let event = { title: "", description: "", publicationState: "DRAFT" }, etag, sessions = [];
+  if (!isNew) {
+    loading();
+    try {
+      ({ data: event, etag } = await catalogue("GET", `/events/${enc(eventId)}`));
+      // Dates on sale are listed by the catalogue; drafts are the ones remembered in this browser
+      const listed = event.publicationState === "PUBLISHED" ? await allPages(`/events/${enc(eventId)}/sessions`) : [];
+      const drafts = await Promise.all(remembered("sessions").map(id =>
+        catalogue("GET", `/sessions/${enc(id)}`).then(r => r.data).catch(() => null)));
+      const byId = new Map([...drafts.filter(s => s?.eventId === eventId), ...listed].map(s => [s.sessionId, s]));
+      sessions = [...byId.values()].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    } catch (e) {
+      return fail(e, backLink("#/manage", "Manage"));
+    }
+  }
+  const archived = event.publicationState === "ARCHIVED";
+  const states = isNew ? ["DRAFT", "PUBLISHED"] : ["DRAFT", "PUBLISHED", "ARCHIVED"];
+
+  app.innerHTML = `
+    ${backLink("#/manage", "Manage")}
+    <h1>${isNew ? "New event" : esc(event.title)}</h1>
+    ${archived ? notice("info", "This event is archived and can no longer be changed.") : ""}
+    <form class="card narrow" id="eventForm">
+      <fieldset ${archived ? "disabled" : ""}>
+        ${field("Title", input("title", event.title, "required"))}
+        ${field("Description", `<textarea name="description" rows="4">${esc(event.description)}</textarea>`)}
+        ${field("Visibility", `<select name="publicationState">${states.map(s =>
+          `<option value="${s}" ${s === event.publicationState ? "selected" : ""}>${EVENT_STATES[s]}</option>`).join("")}</select>`)}
+        <div class="form-message"></div>
+        <button type="submit">${isNew ? "Create event" : "Save changes"}</button>
+      </fieldset>
+    </form>
+    ${isNew ? "" : `
+      <div class="item" style="margin-top:24px"><h2>Dates</h2>
+        ${archived ? "" : `<a class="button" href="#/manage/events/${enc(eventId)}/sessions/new">Add a date</a>`}</div>
+      <div class="list">
+        ${sessions.map(s => `
+          <a class="card item link-card" href="#/manage/sessions/${enc(s.sessionId)}">
+            <div><h3>${esc(dateTime(s.startsAt, s.timeZone))}</h3><p class="muted">${esc(SESSION_STATES[s.state] ?? s.state)}</p></div>
+            <span>${s.state === "DRAFT" ? "Edit →" : "View →"}</span>
+          </a>`).join("") || `<p class="muted">No dates yet.</p>`}
+      </div>`}`;
+
+  onSubmit(document.getElementById("eventForm"), async (body) => {
+    if (isNew) {
+      const { data } = await catalogue("POST", "/events", { body, action: `event:${JSON.stringify(body)}` });
+      remember("events", data.eventId);
+      location.hash = `#/manage/events/${enc(data.eventId)}`;
+    } else {
+      await catalogue("PUT", `/events/${enc(eventId)}`, { body, etag });
+      manageEventPage(eventId);
+    }
+  });
+}
+
+// ---- Organiser: sessions (dates) -------------------------------------------------------------
+
+/**
+ * Create or edit a date. The organiser picks the venue and seating plan, sets times in the venue's local
+ * time, names the price tiers and assigns one tier per sector; the page turns that into the per-seat
+ * pricing the API expects.
+ */
+async function manageSessionPage(sessionId, newForEventId) {
+  if (!requireOrganiser()) return;
+  loading();
+  let session = null, etag, venues;
+  try {
+    if (sessionId) ({ data: session, etag } = await catalogue("GET", `/sessions/${enc(sessionId)}`));
+    ({ data: venues } = await catalogue("GET", "/venues"));
+  } catch (e) {
+    return fail(e, backLink("#/manage", "Manage"));
+  }
+  const eventId = session?.eventId ?? newForEventId;
+  const editable = !session || session.state === "DRAFT";
+  const back = backLink(`#/manage/events/${enc(eventId)}`, "Event");
+
+  app.innerHTML = `
+    ${back}
+    <h1>${session ? esc(dateTime(session.startsAt, session.timeZone)) : "New date"}</h1>
+    ${session ? `<p class="status">${esc(SESSION_STATES[session.state] ?? session.state)}</p>` : ""}
+    ${session && !editable ? notice("info", "Published dates can't be changed.") : ""}
+    <form class="card" id="sessionForm">
+      <fieldset ${editable ? "" : "disabled"}>
+        <div class="grid2">
+          ${field("Venue", `<select name="venueId" required>${venues.filter(v => mine(v) || v.venueId === session?.venueId).map(v =>
+            `<option value="${esc(v.venueId)}" ${v.venueId === session?.venueId ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select>`)}
+          ${field("Seating plan", `<select name="planId" required></select>`)}
+          ${field(`Starts <span class="tz"></span>`, `<input type="datetime-local" name="startsAt" required>`)}
+          ${field(`Ends (optional) <span class="tz"></span>`, `<input type="datetime-local" name="endsAt">`)}
+          ${field(`Ticket sales open <span class="tz"></span>`, `<input type="datetime-local" name="salesOpenAt" required>`)}
+          ${field(`Ticket sales close <span class="tz"></span>`, `<input type="datetime-local" name="salesCloseAt" required>`)}
+        </div>
+        <h2>Prices</h2>
+        <div id="tiers"></div>
+        <button type="button" class="ghost" id="addTier">Add price</button>
+        <h2 style="margin-top:16px">Price per sector</h2>
+        <div id="sectors" class="grid2"></div>
+        <div class="form-message"></div>
+        ${editable ? `<div class="actions"><button type="submit">${session ? "Save changes" : "Create date"}</button>
+          ${session ? `<button type="button" class="ghost" id="publish">Publish and start selling</button>` : ""}</div>` : ""}
+      </fieldset>
+    </form>`;
+
+  const form = document.getElementById("sessionForm");
+  const venueSelect = form.elements.venueId;
+  const planSelect = form.elements.planId;
+  let plans = [];
+  const venueZone = () => venues.find(v => v.venueId === venueSelect.value)?.timeZone ?? "UTC";
+  const currentPlan = () => plans.find(p => p.planId === planSelect.value);
+
+  // Price tiers: name + price; ids are derived from the names
+  const tierRow = (t = { name: "", price: { amount: "" } }) => `
+    <div class="tier grid3">${input("tierName", t.name, `placeholder="e.g. Standard" required`)}
+      ${input("tierPrice", t.price.amount, `type="number" min="0" step="0.01" placeholder="Price in €" required`)}
+      <button type="button" class="link remove">Remove</button></div>`;
+  const tiersBox = document.getElementById("tiers");
+  tiersBox.innerHTML = (session?.priceTiers ?? [undefined]).map(tierRow).join("");
+  const tierNames = () => [...tiersBox.querySelectorAll("[name=tierName]")].map(i => i.value.trim()).filter(Boolean);
+
+  function renderSectors() {
+    const box = document.getElementById("sectors");
+    const chosen = Object.fromEntries([...box.querySelectorAll("select")].map(s => [s.dataset.sector, s.value]));
+    const plan = currentPlan();
+    if (!plan) return void (box.innerHTML = `<p class="muted">Choose a venue with a seating plan.</p>`);
+    // When editing, start from the tier of the first seat of each sector
+    const tierOfSeat = Object.fromEntries((session?.seatPrices ?? []).map(sp => [sp.seatId, session.priceTiers.find(t => t.priceTierId === sp.priceTierId)?.name]));
+    box.innerHTML = [...bySectorAndRow(plan.seats).keys()].map(sector => {
+      const first = plan.seats.find(s => s.sector === sector);
+      const current = chosen[sector] ?? tierOfSeat[first.seatId];
+      return field(esc(sector), `<select data-sector="${esc(sector)}">${tierNames().map(n =>
+        `<option ${n === current ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`);
+    }).join("");
+  }
+
+  async function loadPlans() {
+    form.querySelectorAll(".tz").forEach(el => { el.textContent = `(${venueZone()})`; });
+    planSelect.innerHTML = "";
+    plans = [];
+    if (venueSelect.value) {
+      try {
+        ({ data: plans } = await catalogue("GET", `/venues/${enc(venueSelect.value)}/seating-plans`));
+      } catch (e) {
+        form.querySelector(".form-message").innerHTML = notice("error", friendly(e));
+      }
+    }
+    planSelect.innerHTML = plans.map(p => `<option value="${esc(p.planId)}" ${p.planId === session?.planId ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    renderSectors();
+  }
+
+  venueSelect.onchange = loadPlans;
+  planSelect.onchange = renderSectors;
+  tiersBox.onchange = renderSectors;
+  tiersBox.onclick = (e) => { if (e.target.classList.contains("remove")) { e.target.parentElement.remove(); renderSectors(); } };
+  document.getElementById("addTier").onclick = () => { tiersBox.insertAdjacentHTML("beforeend", tierRow()); renderSectors(); };
+  if (session) {
+    for (const name of ["startsAt", "endsAt", "salesOpenAt", "salesCloseAt"]) form.elements[name].value = toLocalInput(session[name], session.timeZone);
+  }
+  await loadPlans();
+
+  onSubmit(form, async (values) => {
+    const zone = venueZone();
+    const plan = currentPlan();
+    if (!plan) throw new Error("Choose a seating plan.");
+    const priceTiers = [...tiersBox.querySelectorAll(".tier")].map(row => {
+      const name = row.querySelector("[name=tierName]").value.trim();
+      return { priceTierId: slug(name), name, price: { amount: Number(row.querySelector("[name=tierPrice]").value).toFixed(2), currency: "EUR" } };
+    });
+    if (!priceTiers.length) throw new Error("Add at least one price.");
+    const sectorSelects = [...document.querySelectorAll("#sectors select")];
+    if (sectorSelects.some(s => !s.value)) throw new Error("Choose a price for every sector.");
+    const tierBySector = Object.fromEntries(sectorSelects.map(s => [s.dataset.sector, slug(s.value)]));
+    const body = {
+      venueId: values.venueId,
+      planId: values.planId,
+      startsAt: toOffsetDateTime(values.startsAt, zone),
+      endsAt: toOffsetDateTime(values.endsAt, zone),
+      salesOpenAt: toOffsetDateTime(values.salesOpenAt, zone),
+      salesCloseAt: toOffsetDateTime(values.salesCloseAt, zone),
+      priceTiers,
+      seatPrices: plan.seats.map(s => ({ seatId: s.seatId, priceTierId: tierBySector[s.sector] })),
+    };
+    if (session) {
+      await catalogue("PUT", `/sessions/${enc(sessionId)}`, { body, etag });
+      manageSessionPage(sessionId);
+    } else {
+      const { data } = await catalogue("POST", `/events/${enc(eventId)}/sessions`, { body, action: `session:${eventId}:${JSON.stringify(body)}` });
+      remember("sessions", data.sessionId);
+      location.hash = `#/manage/sessions/${enc(data.sessionId)}`;
+    }
+  });
+
+  document.getElementById("publish")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      await catalogue("POST", `/sessions/${enc(sessionId)}/publication`, { etag, action: `publish:${sessionId}` });
+      manageSessionPage(sessionId);
+    } catch (err) {
+      form.querySelector(".form-message").innerHTML = notice("error", friendly(err));
+      e.target.disabled = false;
+    }
+  });
+
+  // Publication completes asynchronously: follow the date until it is on sale (or fails)
+  if (session?.state === "PROVISIONING") {
+    store.pollTimer = setTimeout(() => { if (document.getElementById("sessionForm")) manageSessionPage(sessionId); }, 2000);
+  }
+}
+
+finishSignIn().then(route);
 </script>
 </body>
 </html>

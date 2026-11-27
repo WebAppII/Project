@@ -2,7 +2,9 @@
 {
   "realm": "ticketing",
   "enabled": true,
-  "displayName": "Ticketing Platform",
+  "displayName": "Tickets",
+  "displayNameHtml": "Tickets",
+  "loginTheme": "ticketing",
 
   "roles": {
     "realm": [

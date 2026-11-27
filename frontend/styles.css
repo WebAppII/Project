@@ -24,7 +24,7 @@ button, .button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 
 button.ghost { background: transparent; color: var(--accent); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
-input { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+input, select, textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--bg); color: var(--text); width: 100%; }
 .notice { padding: 10px 12px; border-radius: 8px; margin: 12px 0; border: 1px solid; }
 .notice.error { color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
@@ -55,3 +55,15 @@ input { font: inherit; padding: 8px 10px; border: 1px solid var(--border); borde
 .status { font-weight: 600; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .field { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--muted); }
+nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.narrow { max-width: 520px; margin-top: 16px; }
+.layout.two { grid-template-columns: 1fr 1fr; }
+@media (max-width: 760px) { .layout.two { grid-template-columns: 1fr; } }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 16px; }
+.grid3 { display: grid; grid-template-columns: 2fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.link-card { color: var(--text); text-decoration: none; }
+.link-card:hover { border-color: var(--accent); }
+.link-card > span { color: var(--accent); }
+.seat.static { display: inline-grid; place-items: center; cursor: default; }
+#sessionForm h2 { margin-top: 8px; }

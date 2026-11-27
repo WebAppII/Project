@@ -1,0 +1,32 @@
+/* Same tokens as frontend/styles.css */
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --text: #1b2130; --muted: #6a7282; --border: #dde1e8;
+  --accent: #3046c5; --accent-text: #ffffff; --ok: #1a7f37; --err: #c62828;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+a { color: var(--accent); }
+
+#kc-header { background: var(--panel); border-bottom: 1px solid var(--border); }
+.brand { max-width: 960px; margin: 0 auto; padding: 12px 16px; font-weight: 700; font-size: 18px; }
+
+.card { max-width: 400px; margin: 48px auto; padding: 24px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+
+.field { display: grid; gap: 6px; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
+input[type=text], input[type=password], input[type=email] { font: inherit; font-size: 15px; width: 100%;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+input[aria-invalid=true] { border-color: var(--err); }
+input[type=submit], button { font: inherit; width: 100%; padding: 10px 16px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); }
+.ghost { background: transparent; color: var(--accent); }
+.password-toggle { display: none; }
+
+.input-error { color: var(--err); }
+.notice { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; border: 1px solid var(--border); color: var(--muted); }
+.notice.alert-error { color: var(--err); border-color: var(--err); }
+.notice.alert-success { color: var(--ok); border-color: var(--ok); }
+
+#kc-username { display: flex; justify-content: space-between; margin-bottom: 14px; }
+.kc-tooltip-text { font-size: 13px; }
