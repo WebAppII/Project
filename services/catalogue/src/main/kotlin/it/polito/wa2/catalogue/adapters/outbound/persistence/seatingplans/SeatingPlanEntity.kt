@@ -40,4 +40,7 @@ interface SpringDataSeatingPlanRepository : JpaRepository<SeatingPlanEntity, Str
     /** Highest plan version of [venueId], or 0 if the venue has no plans yet. */
     @Query("select coalesce(max(p.version), 0) from SeatingPlanEntity p where p.venueId = :venueId")
     fun findMaxVersion(@Param("venueId") venueId: String): Long
+
+    /** Plans of [venueId] in version order (`GET /venues/{venueId}/seating-plans`), via `uq_seating_plans_venue_version`. */
+    fun findByVenueIdOrderByVersionAscPlanIdAsc(venueId: String): List<SeatingPlanEntity>
 }
