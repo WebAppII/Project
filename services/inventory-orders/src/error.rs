@@ -417,8 +417,10 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
 
-        let (status, _, body) = call("POST", "/seat").await;
+        let (status, headers, body) = call("POST", "/seat").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        let allow = headers[header::ALLOW].to_str().unwrap();
+        assert!(allow.split(',').any(|method| method.trim() == "GET"));
         assert_eq!(body["code"], "method_not_allowed");
     }
 
