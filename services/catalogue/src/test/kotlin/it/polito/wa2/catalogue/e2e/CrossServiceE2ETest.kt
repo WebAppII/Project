@@ -12,6 +12,7 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import it.polito.wa2.catalogue.contract.Contracts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -262,7 +263,35 @@ class CrossServiceE2ETest {
         val payload = mapper.writeValueAsString(body)
         builder.header("Content-Type", "application/json")
         builder.method(method, HttpRequest.BodyPublishers.ofString(payload))
-        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        val response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+        verifyAgainstContract(method, url, payload, response)
+        return response
+    }
+
+    /**
+     * Every response of the running services is checked against their committed OpenAPI document
+     * (L22 slide 61), and so is every request body they accept: this is the contract check of the Rust
+     * service, which the Kotlin build cannot test in-process.
+     */
+    private fun verifyAgainstContract(method: String, url: String, payload: String, response: HttpResponse<String>) {
+        val contract = when {
+            url.startsWith(inventoryUrl) -> Contracts.inventoryOrders
+            url.startsWith(catalogueUrl) -> Contracts.catalogue
+            else -> return
+        }
+        val path = URI.create(url).path
+        val headers = response.headers()
+        contract.verifyResponse(
+            method,
+            path,
+            response.statusCode(),
+            headers.firstValue("content-type").orElse(null),
+            { headers.firstValue(it).orElse(null) },
+            response.body()
+        )
+        if (response.statusCode() in 200..299) {
+            contract.verifyRequestBody(method, path, "application/json", payload)
+        }
     }
 
     private fun token(role: String, usernameDefault: String, passwordDefault: String): String {

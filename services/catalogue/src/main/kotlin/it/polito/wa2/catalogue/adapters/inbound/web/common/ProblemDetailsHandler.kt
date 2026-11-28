@@ -196,6 +196,10 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
             title?.let { problem.title = it }
             problem.setProperty(CODE, slug)
         }
+        // The contract requires `instance` on every problem document, framework failures included
+        if (problem.instance == null) {
+            (request as? ServletWebRequest)?.request?.requestURI?.let { problem.instance = URI.create(it) }
+        }
         log.debug("Framework rejected request with {}: {}", statusCode.value(), ex.message)
         return super.handleExceptionInternal(ex, problem, headers, statusCode, request)
     }

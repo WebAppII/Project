@@ -10,6 +10,8 @@ import it.polito.wa2.catalogue.application.sessions.SessionPublicationService
 import it.polito.wa2.catalogue.application.sessions.SessionQueryService
 import it.polito.wa2.catalogue.application.venues.VenueCommandService
 import it.polito.wa2.catalogue.config.CatalogueProperties
+import it.polito.wa2.catalogue.contract.Contracts
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer
 import it.polito.wa2.catalogue.domain.events.Event
 import it.polito.wa2.catalogue.domain.events.EventDetails
 import it.polito.wa2.catalogue.domain.events.EventPublicationState
@@ -117,6 +119,35 @@ abstract class WebSliceTest {
     @EnableWebSecurity
     @EnableConfigurationProperties(CatalogueProperties::class)
     class TestTokens {
+        /**
+         * Every response of every test in the slice is checked against `docs/openapi/catalogue-api.yaml`,
+         * and so is every request body the service accepts (L22 slide 61): a drift between the controllers
+         * and the committed document fails the test that shows it.
+         */
+        @Bean
+        fun openApiContractCheck() = MockMvcBuilderCustomizer { builder ->
+            builder.alwaysDo { result ->
+                val request = result.request
+                val response = result.response
+                Contracts.catalogue.verifyResponse(
+                    request.method.orEmpty(),
+                    request.requestURI.orEmpty(),
+                    response.status,
+                    response.contentType,
+                    { response.getHeader(it) },
+                    response.contentAsByteArray.toString(Charsets.UTF_8)
+                )
+                if (response.status in 200..299) {
+                    Contracts.catalogue.verifyRequestBody(
+                        request.method.orEmpty(),
+                        request.requestURI.orEmpty(),
+                        request.contentType,
+                        request.contentAsByteArray?.toString(Charsets.UTF_8).orEmpty()
+                    )
+                }
+            }
+        }
+
         @Bean
         @Primary
         fun testJwtDecoder(): JwtDecoder = JwtDecoder { token ->
