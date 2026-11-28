@@ -1,94 +1,120 @@
-# M3 - Test locali
+# M3 — Local Testing Guide
 
-Esegui i comandi da PowerShell nella root del repository. Le credenziali in
-`.env.example` sono solo per sviluppo locale.
+This milestone verifies an end-to-end workflow across Catalogue (Kotlin/Spring Boot) and Inventory & Orders (Rust/Axum). Catalogue publishes a screening and sends its seat configuration to Inventory & Orders. A customer can then reserve seats and convert the hold into an order in `PENDING_PAYMENT`.
 
-## Test automatici
+Run the commands from the repository root. The credentials in `.env.example` are for local development only.
 
-Seleziona Java 17 per i test Gradle:
+See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the M3 design.
 
-```powershell
-$env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
-$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-& "$env:JAVA_HOME\bin\java.exe" -version
-```
+## Table of Contents
 
-Poi esegui i test JVM e Rust:
+1. [Run service tests](#1-run-service-tests)
+2. [Start the stack](#2-start-the-stack)
+3. [Run the end-to-end suite](#3-run-the-end-to-end-suite)
+4. [Verify provisioning permissions](#4-verify-provisioning-permissions)
+5. [Stop the stack](#5-stop-the-stack)
 
-```powershell
-Push-Location services\catalogue
-.\gradlew.bat test --no-daemon
-Pop-Location
+## 1. Run service tests
 
-Push-Location services\payments
-.\gradlew.bat test --no-daemon
-Pop-Location
+1. Select Java 17 for the Catalogue Gradle tests. On Windows, if `JAVA_HOME` in your user settings points to Java 17, run:
 
-cargo test --locked --manifest-path services\inventory-orders\Cargo.toml
-cargo test --locked --manifest-path services\notifications\Cargo.toml
-cargo test --locked --manifest-path services\ticketing\Cargo.toml
-```
+   ```powershell
+   $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
+   $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+   & "$env:JAVA_HOME\bin\java.exe" -version
+   ```
 
-Notifications e Ticketing al momento non hanno test, ma `cargo test` ne verifica
-la compilazione.
+2. Run the Catalogue tests and the Inventory & Orders Rust tests.
 
-## Avvio dello stack
+   **Windows PowerShell**
 
-```powershell
-docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml up --build -d
-docker compose -p m3-demo -f infra/compose/compose.yaml ps
-```
+   ```powershell
+   Push-Location services\catalogue
+   .\gradlew.bat test --no-daemon
+   Pop-Location
 
-Attendi che i servizi risultino `healthy`, poi controlla:
+   cargo test --locked --manifest-path services\inventory-orders\Cargo.toml
+   ```
 
-```powershell
-(Invoke-RestMethod 'http://localhost:8081/actuator/health').status
-(Invoke-RestMethod 'http://localhost:8082/health').status
-(Invoke-RestMethod 'http://localhost:8080/realms/ticketing/.well-known/openid-configuration').issuer
-docker compose -p m3-demo -f infra/compose/compose.yaml exec -T catalogue `
-  curl -fsS http://inventory-orders:8082/health
-```
+   **macOS and Linux**
 
-I due health check devono restituire `UP`; l'issuer deve terminare con
-`/realms/ticketing` e il comando nel container deve restituire `UP`.
+   ```bash
+   (cd services/catalogue && ./gradlew test --no-daemon)
+   cargo test --locked --manifest-path services/inventory-orders/Cargo.toml
+   ```
 
-## Suite E2E
+## 2. Start the stack
 
-Con lo stack attivo, da PowerShell installa le dipendenze ed esegui i test:
+1. With Docker running, build and start Catalogue, Inventory & Orders, Keycloak, and both PostgreSQL databases.
 
-```powershell
-python -m venv .venv-e2e
-.\.venv-e2e\Scripts\python.exe -m pip install -r tests\requirements.txt
-.\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py
-```
+   ```bash
+   docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml up -d --build --wait
+   docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml ps
+   ```
 
-La suite verifica prima subject e ruoli dei token Keycloak, poi prova
-pubblicazione di sessioni, posti, prenotazioni e 50 richieste concorrenti sullo
-stesso posto. Il test di token puo' essere eseguito da solo:
+2. To check the services from Windows PowerShell, run:
 
-```powershell
-$env:KEYCLOAK_URL = 'http://localhost:8080'
-.\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py::test_keycloak_user_tokens_include_subject_and_roles
-```
+   ```powershell
+   (Invoke-RestMethod 'http://localhost:8081/actuator/health').status
+   (Invoke-RestMethod 'http://localhost:8082/health').status
+   (Invoke-RestMethod 'http://localhost:8080/realms/ticketing/.well-known/openid-configuration').issuer
+   ```
 
-Su Linux/CI si puo' usare `bash tests/run-e2e.sh`.
+   Both health checks should report `UP`. The Keycloak issuer should end with `/realms/ticketing`.
 
-## Verifica dei permessi
+3. To check that Catalogue can reach Inventory & Orders over the Docker network, run:
 
-La rotta `PUT /internal/sessions/ses_demo/inventory` deve rispondere `401`
-senza token, `403` con il token read-only e `501` con il token Catalogue. Il
-`501` indica che autenticazione e ruolo sono accettati, ma il provisioning non
-e' implementato: quindi la suite E2E dell'acquisto non puo' ancora passare
-completamente e non dimostra un acquisto end-to-end. Il realm locale include il
-client `ticketing-cli`, gli utenti `organiser`/`customer` e i ruoli necessari;
-un mapper dedicato aggiunge `sub` ai token lightweight emessi da Keycloak 26.
-La suite verifica subject e ruoli prima dei flussi E2E. Il provisioning e gli
-endpoint di prenotazione restano da implementare per completare l'acquisto.
+   ```bash
+   docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml exec -T catalogue curl -fsS http://inventory-orders:8082/health
+   ```
 
-## Arresto
+   The response should contain `"status":"UP"`.
 
-```powershell
-docker compose -p m3-demo -f infra/compose/compose.yaml down
-```
+## 3. Run the end-to-end suite
 
-Non aggiungere `-v` se vuoi conservare i database locali.
+1. With the stack running, execute the suite.
+
+   **Windows PowerShell**
+
+   ```powershell
+   python -m venv .venv-e2e
+   .\.venv-e2e\Scripts\python.exe -m pip install -r tests\requirements.txt
+   .\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py
+   ```
+
+   **macOS, Linux, and CI**
+
+   ```bash
+   bash tests/run-e2e.sh
+   ```
+
+2. Check that the result is `5 passed`. The suite verifies:
+   1. The expected subject and roles in Keycloak access tokens.
+   2. A `401` response from the internal provisioning endpoint when the token is missing.
+   3. A `403` response from the same endpoint when a customer token is used.
+   4. The flow from screening publication through seat reservation to an order in `PENDING_PAYMENT`.
+   5. One winning hold, 49 conflicts, and one order when 50 concurrent requests target the same seat. With Keycloak enabled, the requests use the same customer account and distinct idempotency keys.
+
+3. To run only the Keycloak token test from Windows PowerShell, use:
+
+   ```powershell
+   $env:KEYCLOAK_URL = 'http://localhost:8080'
+   .\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py::test_keycloak_user_tokens_include_subject_and_roles
+   ```
+
+   The GitHub Actions workflow **M3 integration** starts the stack and runs the same suite.
+
+## 4. Verify provisioning permissions
+
+1. `PUT /internal/sessions/{sessionId}/inventory` returns `401 Unauthorized` when the token is missing and `403 Forbidden` when a customer token is used. The E2E suite checks both responses and their `application/problem+json` format.
+2. The Catalogue worker uses a service token to send the seat configuration. Inventory & Orders returns `201 Created` on the first valid submission and `200 OK` on an identical retry. After a successful response, Catalogue marks the screening as `READY`.
+
+## 5. Stop the stack
+
+1. Stop the containers after the demo:
+
+   ```bash
+   docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml down
+   ```
+
+2. To keep the local databases for the next run, use `down` without `-v`.

@@ -40,7 +40,7 @@ wait_for_url() {
 if [[ "${USE_MOCK_JWT}" != "1" ]]; then
   wait_for_url "Keycloak" "${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}"
 fi
-wait_for_url "Catalogue" "${CATALOGUE_URL}/venues"
+wait_for_url "Catalogue" "${CATALOGUE_URL}/actuator/health"
 wait_for_url "Inventory & Orders" "${INVENTORY_URL}/sessions/probe/seats"
 
 export CATALOGUE_URL

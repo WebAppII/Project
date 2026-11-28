@@ -1,3 +1,5 @@
+//! Verifies Keycloak access tokens using cached public keys and checks caller roles.
+
 use axum::{
     Json,
     extract::State,
@@ -55,6 +57,8 @@ struct Jwk {
 pub struct AccessTokenClaims {
     #[serde(default)]
     realm_access: RealmAccess,
+    #[serde(default)]
+    sub: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -64,6 +68,7 @@ struct RealmAccess {
 }
 
 impl JwtVerifier {
+    /// Configures the JWT verifier from the Keycloak issuer, JWKS URL, and expected audience.
     pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
@@ -83,6 +88,31 @@ impl JwtVerifier {
         })
     }
 
+    /// Verifies the access token, checks the customer role, and returns the customer ID.
+    pub(crate) async fn authenticate_customer(
+        &self,
+        headers: &axum::http::HeaderMap,
+    ) -> Result<String, AuthError> {
+        let token = bearer_token(headers).ok_or(AuthError::Unauthorized)?;
+        let claims = self.verify(token).await?;
+        let customer_id = claims
+            .sub
+            .filter(|id| !id.trim().is_empty())
+            .ok_or(AuthError::Unauthorized)?;
+
+        if !claims
+            .realm_access
+            .roles
+            .iter()
+            .any(|role| role == "CUSTOMER")
+        {
+            return Err(AuthError::Forbidden);
+        }
+
+        Ok(customer_id)
+    }
+
+    /// Verifies the token signature and checks its issuer, audience, and expiry.
     async fn verify(&self, token: &str) -> Result<AccessTokenClaims, AuthError> {
         let header = decode_header(token).map_err(|_| AuthError::Unauthorized)?;
         if header.alg != Algorithm::RS256 {
@@ -100,6 +130,7 @@ impl JwtVerifier {
             .map_err(|_| AuthError::Unauthorized)
     }
 
+    /// Finds the public key matching the token's key ID and refreshes the cache when needed.
     async fn decoding_key(&self, kid: &str) -> Result<DecodingKey, AuthError> {
         {
             let cached = self.keys.read().await;
@@ -177,19 +208,31 @@ impl JwtVerifier {
     }
 }
 
+/// Requires a valid access token with the inventory provisioner role before forwarding the request.
 pub async fn require_inventory_provisioner(
     State(verifier): State<JwtVerifier>,
     request: axum::extract::Request,
     next: Next,
-) -> Result<Response, AuthError> {
-    let token = bearer_token(request.headers()).ok_or(AuthError::Unauthorized)?;
-    let claims = verifier.verify(token).await?;
+) -> Response {
+    let instance = request.uri().path();
+
+    let Some(token) = bearer_token(request.headers()) else {
+        return AuthError::Unauthorized.into_problem_response(instance);
+    };
+
+    let claims = match verifier.verify(token).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_problem_response(instance),
+    };
+
     if !has_inventory_provisioner_role(&claims) {
-        return Err(AuthError::Forbidden);
+        return AuthError::Forbidden.into_problem_response(instance);
     }
-    Ok(next.run(request).await)
+
+    next.run(request).await
 }
 
+/// Extracts the token from the Authorization header when it uses the Bearer scheme.
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
@@ -200,6 +243,7 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
+/// Checks whether the verified token includes the inventory provisioner role.
 fn has_inventory_provisioner_role(claims: &AccessTokenClaims) -> bool {
     claims
         .realm_access
@@ -208,6 +252,7 @@ fn has_inventory_provisioner_role(claims: &AccessTokenClaims) -> bool {
         .any(|role| role == PROVISIONER_ROLE)
 }
 
+/// Describes failures when verifying an access token or checking a caller's role.
 #[derive(Debug)]
 pub enum AuthError {
     Unauthorized,
@@ -215,31 +260,48 @@ pub enum AuthError {
     Unavailable,
 }
 
-impl IntoResponse for AuthError {
-    fn into_response(self) -> Response {
-        let (status, title) = match self {
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Invalid or missing bearer token"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "Missing inventory provisioner role"),
+impl AuthError {
+    /// Builds a problem response using the request path and adds a Bearer challenge for 401 errors.
+    fn into_problem_response(self, instance: &str) -> Response {
+        let (status, code, detail) = match self {
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "Invalid or missing bearer token",
+            ),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "Missing inventory provisioner role",
+            ),
             Self::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
+                "SERVICE_UNAVAILABLE",
                 "Identity provider unavailable",
             ),
         };
+
         let mut response = (
             status,
+            [(header::CONTENT_TYPE, "application/problem+json")],
             Json(json!({
                 "type": "about:blank",
-                "title": title,
-                "status": status.as_u16()
+                "title": status.canonical_reason().unwrap_or("Request failed"),
+                "status": status.as_u16(),
+                "code": code,
+                "instance": instance,
+                "detail": detail
             })),
         )
             .into_response();
+
         if status == StatusCode::UNAUTHORIZED {
             response.headers_mut().insert(
                 header::WWW_AUTHENTICATE,
                 header::HeaderValue::from_static("Bearer"),
             );
         }
+
         response
     }
 }
@@ -248,17 +310,20 @@ impl IntoResponse for AuthError {
 mod tests {
     use super::{AccessTokenClaims, RealmAccess, has_inventory_provisioner_role};
 
+    /// Verifies that the provisioner role passes the role check and the customer role fails it.
     #[test]
     fn only_inventory_provisioner_role_is_accepted() {
         let authorized = AccessTokenClaims {
             realm_access: RealmAccess {
                 roles: vec!["INVENTORY_PROVISIONER".to_owned()],
             },
+            sub: None,
         };
         let customer = AccessTokenClaims {
             realm_access: RealmAccess {
                 roles: vec!["CUSTOMER".to_owned()],
             },
+            sub: None,
         };
 
         assert!(has_inventory_provisioner_role(&authorized));

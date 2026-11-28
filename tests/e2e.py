@@ -252,6 +252,31 @@ def _create_and_publish_session(
 
     pytest.fail(f"Session {session_id} did not reach READY within {POLL_TIMEOUT_SECONDS}s (last state: {last_state})")
 
+@pytest.mark.parametrize(
+    ("authenticated", "status", "code"),
+    [(False, 401, "UNAUTHORIZED"), (True, 403, "FORBIDDEN")],
+    ids=["missing-token", "customer-token"],
+)
+def test_inventory_provisioning_requires_service_role(
+    http_client: httpx.Client,
+    authenticated: bool,
+    status: int,
+    code: str,
+) -> None:
+    path = "/internal/sessions/ses_permissions_test/inventory"
+    headers = auth_headers(get_customer_token()) if authenticated else {}
+
+    response = http_client.put(f"{INVENTORY_URL}{path}", headers=headers, json={})
+
+    assert response.status_code == status, response.text
+    assert response.headers["content-type"].split(";")[0] == "application/problem+json"
+    problem = response.json()
+    assert problem["status"] == status
+    assert problem["code"] == code
+    assert problem["instance"] == path
+
+    if status == 401:
+        assert response.headers.get("www-authenticate") == "Bearer"
 
 def test_single_customer_end_to_end_flow(
     http_client: httpx.Client,

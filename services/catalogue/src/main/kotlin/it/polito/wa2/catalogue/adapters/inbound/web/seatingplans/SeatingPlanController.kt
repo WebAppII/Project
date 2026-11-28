@@ -6,7 +6,6 @@ import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.eta
 import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.seatingplans.SeatingPlanCommandService
-import it.polito.wa2.catalogue.application.seatingplans.SeatingPlanQueryService
 import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
 import it.polito.wa2.catalogue.domain.sessions.PlanId
 import it.polito.wa2.catalogue.domain.sessions.PlanSeat
@@ -38,7 +37,7 @@ data class SeatDto(
     @field:NotBlank
     val row: String,
     @field:NotBlank
-    val number: String
+    val number: String,
 )
 
 /** Request body of `POST /venues/{venueId}/seating-plans` (`SeatingPlanCreateRequest`). */
@@ -46,7 +45,7 @@ data class SeatingPlanCreateRequestDto(
     @field:NotBlank
     val name: String,
     @field:NotEmpty @field:Valid
-    val seats: List<SeatDto>
+    val seats: List<SeatDto>,
 )
 
 /** API representation of a seating plan (`SeatingPlan`). */
@@ -55,16 +54,17 @@ data class SeatingPlanResponseDto(
     val venueId: String,
     val version: Long,
     val name: String,
-    val seats: List<SeatDto>
+    val seats: List<SeatDto>,
 )
 
-fun SeatingPlan.toDto() = SeatingPlanResponseDto(
-    planId = planId.value,
-    venueId = venueId.value,
-    version = version,
-    name = name,
-    seats = seats.map { SeatDto(it.seatId, it.sector, it.row, it.number) }
-)
+fun SeatingPlan.toDto() =
+    SeatingPlanResponseDto(
+        planId = planId.value,
+        venueId = venueId.value,
+        version = version,
+        name = name,
+        seats = seats.map { SeatDto(it.seatId, it.sector, it.row, it.number) },
+    )
 
 /**
  * REST controller for browsing and creating seating plans.
@@ -72,46 +72,7 @@ fun SeatingPlan.toDto() = SeatingPlanResponseDto(
 @RestController
 class SeatingPlanController(
     private val seatingPlanCommandService: SeatingPlanCommandService,
-    private val seatingPlanQueryService: SeatingPlanQueryService
 ) {
-
-    /**
-     * Lists the seating plans of a venue in version order; 404 if the venue does not exist.
-     * Public and cacheable for [PUBLIC_MAX_AGE].
-     */
-    @GetMapping("/venues/{venueId}/seating-plans", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun listSeatingPlans(
-        @PathVariable venueId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?
-    ): ResponseEntity<List<SeatingPlanResponseDto>> {
-        ApiHeaders.validateVersion(apiVersion)
-        val plans = seatingPlanQueryService.listSeatingPlans(parseParameter("venueId") { VenueId(venueId) })
-        return ResponseEntity
-            .ok()
-            .cacheControl(CacheControl.maxAge(PUBLIC_MAX_AGE).cachePublic())
-            .body(plans.map { it.toDto() })
-    }
-
-    /**
-     * Returns a seating plan with its numbered seats. Plans are immutable, so the ETag never changes for
-     * a given plan and `If-None-Match` revalidation always yields 304 once the client has a copy.
-     */
-    @GetMapping("/seating-plans/{planId}", produces = [MediaType.APPLICATION_JSON_VALUE])
-    fun getSeatingPlan(
-        @PathVariable planId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
-        @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?
-    ): ResponseEntity<SeatingPlanResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
-        val plan = seatingPlanQueryService.getSeatingPlan(parseParameter("planId") { PlanId(planId) })
-        val etag = etagOf(plan.version)
-        val cacheControl = CacheControl.maxAge(PUBLIC_MAX_AGE).cachePublic()
-        if (HttpPreconditions.matchesIfNoneMatch(ifNoneMatch, etag)) {
-            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).eTag(etag).cacheControl(cacheControl).build()
-        }
-        return ResponseEntity.ok().eTag(etag).cacheControl(cacheControl).body(plan.toDto())
-    }
-
     /**
      * Creates an immutable seating plan for the venue, with the next version of that venue.
      * Only the venue owner or an administrator may do it.
@@ -120,23 +81,25 @@ class SeatingPlanController(
     @PostMapping(
         "/venues/{venueId}/seating-plans",
         consumes = [MediaType.APPLICATION_JSON_VALUE],
-        produces = [MediaType.APPLICATION_JSON_VALUE]
+        produces = [MediaType.APPLICATION_JSON_VALUE],
     )
     fun createSeatingPlan(
         @PathVariable venueId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @Valid @RequestBody body: SeatingPlanCreateRequestDto,
-        principal: Principal?
+        principal: Principal?,
     ): ResponseEntity<SeatingPlanResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val plan = seatingPlanCommandService.createSeatingPlan(
-            caller = callerOf(principal),
-            venueId = parseParameter("venueId") { VenueId(venueId) },
-            rawIdempotencyKey = idempotencyKey,
-            name = body.name,
-            seats = body.seats.map { PlanSeat(it.seatId, it.sector, it.row, it.number) }
-        ).value
+        val plan =
+            seatingPlanCommandService
+                .createSeatingPlan(
+                    caller = callerOf(principal),
+                    venueId = parseParameter("venueId") { VenueId(venueId) },
+                    rawIdempotencyKey = idempotencyKey,
+                    name = body.name,
+                    seats = body.seats.map { PlanSeat(it.seatId, it.sector, it.row, it.number) },
+                ).value
         return ResponseEntity
             .created(URI.create("/seating-plans/${plan.planId.value}"))
             .eTag(etagOf(plan.version))

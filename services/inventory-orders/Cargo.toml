@@ -14,6 +14,8 @@ sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "macros", "
 tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 validator = "0.21.0"
+chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
 
 [dev-dependencies]
 testcontainers = "0.27.3"
