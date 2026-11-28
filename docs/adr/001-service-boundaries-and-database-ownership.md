@@ -1,0 +1,30 @@
+# ADR-001: Service boundaries and database ownership
+
+## Context
+
+Publishing a session involves configuring the seats and prices offered
+for sale. Buying seats involves checking availability, creating holds,
+and converting holds into orders. Seat claims, holds, and orders must
+remain consistent when customers make concurrent requests.
+
+## Decision
+
+Catalogue owns venues, seating plans, events, sessions, and session sales
+configuration. Inventory & Orders owns session inventory, holds, orders
+and their items, and the idempotency records for hold and order creation.
+
+Each service uses its own PostgreSQL database. During publication,
+Catalogue sends the seat and pricing configuration to Inventory & Orders
+through an internal HTTP endpoint.
+
+## Rejected
+
+- **Shared database tables.** Direct access to the same tables would couple
+  the services to each other's schema and make ownership of updates unclear.
+
+## Consequences
+
+Inventory & Orders can update seat claims, holds, and orders in a single
+local transaction. Publication requires coordination across the two
+services. Catalogue tracks publication while Inventory & Orders prepares
+the seats in its own database.
