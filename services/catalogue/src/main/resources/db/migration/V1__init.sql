@@ -55,6 +55,7 @@ CREATE TABLE sessions (
     time_zone      TEXT NOT NULL,
     starts_local   TEXT NOT NULL,
     state          TEXT NOT NULL CHECK (state IN ('DRAFT', 'PROVISIONING', 'READY', 'FAILED', 'CANCELLED')),
+    configuration_version BIGINT NOT NULL DEFAULT 1 CHECK (configuration_version >= 1),
     version        BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -134,3 +135,10 @@ CREATE TABLE session_provisioning_outbox (
 -- Supports efficient worker polling for due tasks
 CREATE INDEX idx_outbox_status_next_attempt
     ON session_provisioning_outbox (status, next_attempt_at);
+
+-- Supports keyset pagination of GET /events over published events only.
+-- Partial, so the seek skips DRAFT and ARCHIVED events instead of filtering them row by row,
+-- and the index only grows with the public catalogue.
+CREATE INDEX idx_events_published_by_id
+    ON events (event_id)
+    WHERE publication_state = 'PUBLISHED';
