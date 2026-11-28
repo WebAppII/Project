@@ -135,6 +135,10 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
     )
         .into_response();
 
+    if let Some(allow) = response.headers().get(header::ALLOW) {
+        rendered.headers_mut().insert(header::ALLOW, allow.clone());
+    }
+
     // RFC 9110 §15.5.2: every 401 carries a challenge; a bare `Bearer` when none is more specific
     let challenge = challenge.or((class.status == StatusCode::UNAUTHORIZED).then_some("Bearer"));
     if let Some(challenge) = challenge {
@@ -417,8 +421,10 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
 
-        let (status, _, body) = call("POST", "/seat").await;
+        let (status, headers, body) = call("POST", "/seat").await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        let allow = headers[header::ALLOW].to_str().unwrap();
+        assert!(allow.split(',').any(|method| method.trim() == "GET"));
         assert_eq!(body["code"], "method_not_allowed");
     }
 
