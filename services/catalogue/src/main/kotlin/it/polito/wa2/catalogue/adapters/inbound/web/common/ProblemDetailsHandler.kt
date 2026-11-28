@@ -14,6 +14,7 @@ import it.polito.wa2.catalogue.domain.sessions.InvalidSessionStateTransitionExce
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
+import org.springframework.beans.TypeMismatchException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
@@ -22,6 +23,7 @@ import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.MethodArgumentNotValidException
+import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.ServletWebRequest
@@ -189,12 +191,25 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     ): ResponseEntity<Any>? {
         val problem = (body as? ProblemDetail) ?: ProblemDetail.forStatus(statusCode)
         if (problem.properties?.containsKey(CODE) != true) {
-            val slug = HttpStatus.resolve(statusCode.value())?.name?.lowercase() ?: "http_${statusCode.value()}"
+            val (slug, title) = frameworkProblemClass(ex, statusCode)
             problem.type = problemType(slug.replace('_', '-'))
+            title?.let { problem.title = it }
             problem.setProperty(CODE, slug)
         }
         log.debug("Framework rejected request with {}: {}", statusCode.value(), ex.message)
         return super.handleExceptionInternal(ex, problem, headers, statusCode, request)
+    }
+
+    /**
+     * Code (and title, when it differs from the reason phrase) of a failure detected by the framework.
+     */
+    private fun frameworkProblemClass(ex: Exception, statusCode: HttpStatusCode): Pair<String, String?> = when {
+        ex is TypeMismatchException || ex is MissingServletRequestParameterException ->
+            INVALID_PARAMETER.code to INVALID_PARAMETER.title
+        statusCode.value() == HttpStatus.BAD_REQUEST.value() -> "malformed_request" to "Malformed request"
+        statusCode.value() == HttpStatus.PAYLOAD_TOO_LARGE.value() ->
+            ProblemTypes.CONTENT_TOO_LARGE.code to ProblemTypes.CONTENT_TOO_LARGE.title
+        else -> (HttpStatus.resolve(statusCode.value())?.name?.lowercase() ?: "http_${statusCode.value()}") to null
     }
 
     private fun problem(
