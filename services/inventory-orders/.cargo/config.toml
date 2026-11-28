@@ -1,0 +1,5 @@
+# Each database test starts a PostgreSQL container of its own (src/test_support.rs). With one test thread per
+# core, a developer machine starts dozens of containers at once and connections time out; four threads keep
+# the suite as parallel as a CI runner, on every machine.
+[env]
+RUST_TEST_THREADS = "4"

@@ -1,0 +1,426 @@
+//! The HTTP contract of the router, driven with `oneshot` (L21 Part 03, Lab03 contract_tests), one behaviour
+//! per test. Requests rejected before any query use a pool that never connects; the others get a PostgreSQL
+//! of their own (see `test_support`).
+
+use crate::test_support::{database, open_inventory, seat, unreachable_database};
+use crate::{App, router};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, Response, StatusCode},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::time::Duration as StdDuration;
+use tower::ServiceExt;
+
+const HOLD_KEY: &str = "11111111-1111-4111-8111-111111111111";
+const ORDER_KEY: &str = "22222222-2222-4222-8222-222222222222";
+
+/// The router over [db], with the bearer tokens of a customer, of another customer and of Catalogue.
+struct Client {
+    app: Router,
+    customer: String,
+    other_customer: String,
+    provisioner: String,
+}
+
+async fn client(db: PgPool) -> Client {
+    let (verifier, customer, other_customer, provisioner) =
+        crate::auth::tests::router_test_credentials().await;
+    Client {
+        // Timeouts are tested in error.rs: here a slow container must not turn a request into a 503
+        app: router(App { db, verifier }, StdDuration::from_secs(30)),
+        customer,
+        other_customer,
+        provisioner,
+    }
+}
+
+impl Client {
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        idempotency_key: Option<&str>,
+        payload: Option<Value>,
+    ) -> Response<Body> {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        if let Some(key) = idempotency_key {
+            builder = builder.header("idempotency-key", key);
+        }
+        let body = match payload {
+            Some(payload) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(payload.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.app
+            .clone()
+            .oneshot(builder.body(body).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn provision(&self, session: &str, configuration: Value) -> Response<Body> {
+        let uri = format!("/internal/sessions/{session}/inventory");
+        self.send(
+            "PUT",
+            &uri,
+            Some(&self.provisioner),
+            None,
+            Some(configuration),
+        )
+        .await
+    }
+
+    async fn hold(&self, session: &str, seat_id: &str) -> Response<Body> {
+        let uri = format!("/sessions/{session}/holds");
+        let payload = json!({"seatIds": [seat_id]});
+        self.send(
+            "POST",
+            &uri,
+            Some(&self.customer),
+            Some(HOLD_KEY),
+            Some(payload),
+        )
+        .await
+    }
+
+    async fn get(&self, uri: &str, token: Option<&str>) -> Response<Body> {
+        self.send("GET", uri, token, None, None).await
+    }
+}
+
+async fn json_of(response: Response<Body>) -> Value {
+    serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+// ------------------------------------------------------------ rejected before any query
+
+#[tokio::test]
+async fn the_health_check_answers_200() {
+    let client = client(unreachable_database()).await;
+
+    assert_eq!(client.get("/health", None).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_unknown_route_answers_404() {
+    let client = client(unreachable_database()).await;
+
+    assert_eq!(
+        client.get("/unknown", None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_method_the_route_does_not_support_answers_405() {
+    let client = client(unreachable_database()).await;
+
+    let response = client.send("POST", "/health", None, None, None).await;
+
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn provisioning_without_a_token_answers_401() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "PUT",
+            "/internal/sessions/s1/inventory",
+            None,
+            None,
+            Some(json!({})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn provisioning_with_an_invalid_token_answers_401() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "PUT",
+            "/internal/sessions/s1/inventory",
+            Some("not-a-jwt"),
+            None,
+            Some(json!({})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn provisioning_by_a_customer_answers_403() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "PUT",
+            "/internal/sessions/s1/inventory",
+            Some(&client.customer),
+            None,
+            Some(json!({})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_invalid_inventory_configuration_answers_422() {
+    let client = client(unreachable_database()).await;
+
+    let response = client.provision("s1", json!({})).await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some("not-a-uuid"),
+            Some(json!({"seatIds": ["seat-01"]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_seat_map_limit_that_is_not_a_number_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = client.get("/sessions/s1/seats?limit=invalid", None).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_seat_map_limit_below_one_answers_422() {
+    let client = client(unreachable_database()).await;
+
+    let response = client.get("/sessions/s1/seats?limit=0", None).await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+// ------------------------------------------------------------ provisioning on PostgreSQL
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn provisioning_a_session_answers_201_with_the_seat_map_location() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let response = client.provision("s1", open_inventory(2)).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()["location"], "/sessions/s1/seats");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_identical_provisioning_retry_answers_200() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    let retry = client.provision("s1", open_inventory(2)).await;
+
+    assert_eq!(retry.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_different_configuration_for_a_provisioned_session_answers_409() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+    let mut different = open_inventory(2);
+    different["eventId"] = json!("different-event");
+
+    let response = client.provision("s1", different).await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+// ------------------------------------------------------------ seat map on PostgreSQL
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn the_seat_map_of_an_unknown_session_answers_404() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let response = client.get("/sessions/missing/seats", None).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_invalid_pagination_cursor_answers_400() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    // Not base64; base64 of a number that is not an offset of the list
+    for cursor in ["not-valid", "_w"] {
+        let response = client
+            .get(&format!("/sessions/s1/seats?cursor={cursor}"), None)
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{cursor}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn walking_the_seat_map_pages_returns_every_seat_once() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    let first = json_of(
+        client
+            .get("/sessions/s1/seats?limit=1&sector=Main", None)
+            .await,
+    )
+    .await;
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let second = json_of(
+        client
+            .get(&format!("/sessions/s1/seats?limit=1&cursor={cursor}"), None)
+            .await,
+    )
+    .await;
+
+    assert_eq!(first["items"][0]["seatId"], "seat-01");
+    assert_eq!(first["items"][0]["status"], "FREE");
+    assert_eq!(second["items"][0]["seatId"], "seat-02");
+    assert_eq!(second["nextCursor"], Value::Null);
+}
+
+// ------------------------------------------------------------ holds and orders on PostgreSQL
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_hold_answers_201_and_shows_its_seat_as_held() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    let response = client.hold("s1", &seat(1)).await;
+    let seat_map = json_of(client.get("/sessions/s1/seats", None).await).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(seat_map["items"][0]["status"], "HELD");
+    assert_eq!(seat_map["items"][1]["status"], "FREE");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_hold_retried_with_the_same_key_returns_the_same_hold() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+    let first = json_of(client.hold("s1", &seat(1)).await).await;
+
+    let retry = client.hold("s1", &seat(1)).await;
+
+    assert_eq!(retry.status(), StatusCode::CREATED);
+    assert_eq!(json_of(retry).await, first);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_hold_is_visible_only_to_its_customer() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+    let hold = json_of(client.hold("s1", &seat(1)).await).await;
+    let uri = format!("/holds/{}", hold["holdId"].as_str().unwrap());
+
+    let own = client.get(&uri, Some(&client.customer)).await;
+    let foreign = client.get(&uri, Some(&client.other_customer)).await;
+
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(own.headers()["etag"], "\"1\"");
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_order_answers_201_and_converts_its_hold() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+    let hold = json_of(client.hold("s1", &seat(1)).await).await;
+    let hold_id = hold["holdId"].as_str().unwrap();
+
+    let response = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&client.customer),
+            Some(ORDER_KEY),
+            Some(json!({"holdId": hold_id})),
+        )
+        .await;
+    let converted = json_of(
+        client
+            .get(&format!("/holds/{hold_id}"), Some(&client.customer))
+            .await,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(converted["state"], "CONVERTED");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_order_is_visible_only_to_its_customer() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+    let hold = json_of(client.hold("s1", &seat(1)).await).await;
+    let order = json_of(
+        client
+            .send(
+                "POST",
+                "/orders",
+                Some(&client.customer),
+                Some(ORDER_KEY),
+                Some(json!({"holdId": hold["holdId"]})),
+            )
+            .await,
+    )
+    .await;
+    let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
+
+    let own = client.get(&uri, Some(&client.customer)).await;
+    let foreign = client.get(&uri, Some(&client.other_customer)).await;
+
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+}

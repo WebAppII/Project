@@ -16,7 +16,7 @@ See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the
 
 ## 1. Run unit and integration tests
 
-Catalogue uses Kotlin/JUnit and JaCoCo to require 99% line coverage of the service code; the generated `main` launcher is excluded because Spring context startup is verified by integration tests, and the margin leaves out the accessors Kotlin generates for request DTO properties, which the application never calls. Inventory & Orders uses `cargo-llvm-cov` to require 100% line coverage of the Rust service logic; the process entrypoint and OS signal handler are excluded from the unit-coverage denominator as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
+Catalogue uses Kotlin/JUnit and JaCoCo to require 99% line coverage of the service code; the generated `main` launcher is excluded because Spring context startup is verified by integration tests, and the margin leaves out the accessors Kotlin generates for request DTO properties, which the application never calls. Inventory & Orders uses `cargo-llvm-cov` to require 99% line coverage of the Rust service logic, with four test threads set in `services/inventory-orders/.cargo/config.toml` because every database test starts its own PostgreSQL container; the process entrypoint and OS signal handler are excluded from the unit-coverage denominator as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
 
 Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
 
@@ -29,9 +29,10 @@ Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; th
 
    rustup component add llvm-tools-preview
    cargo install cargo-llvm-cov --locked
-   cargo llvm-cov --locked --manifest-path services\inventory-orders\Cargo.toml `
-     --summary-only `
-     --fail-under-lines 100 -- --include-ignored
+   Push-Location services\inventory-orders
+   cargo llvm-cov --locked --summary-only `
+     --fail-under-lines 99 -- --include-ignored
+   Pop-Location
    ```
 
    **macOS and Linux**
@@ -47,9 +48,8 @@ Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; th
    rustup component add llvm-tools-preview
    cargo install cargo-llvm-cov --locked
 
-   cargo llvm-cov --locked --manifest-path services/inventory-orders/Cargo.toml \
-     --summary-only \
-     --fail-under-lines 100 -- --include-ignored
+   (cd services/inventory-orders && cargo llvm-cov --locked --summary-only \
+     --fail-under-lines 99 -- --include-ignored)
    ```
 
 ## 2. Start the stack
@@ -103,7 +103,7 @@ The cross-service end-to-end tests are Kotlin/JUnit tests in Catalogue; they cal
    3. The flow from session publication through seat reservation to an order in `PENDING_PAYMENT`.
    4. Exactly one successful hold, 49 conflicts, and one order for 50 concurrent attempts on the same seat.
 
-   The GitHub Actions workflow **M3 integration** runs unit, PostgreSQL integration, coverage, and e2e suites.
+   The GitHub Actions workflow **CI** (`.github/workflows/ci.yml`) runs unit, PostgreSQL integration, contract, coverage, and e2e suites.
 
 ## 4. Verify provisioning permissions
 

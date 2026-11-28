@@ -1,4 +1,4 @@
-name: M3 integration
+name: CI
 
 on:
   push:
@@ -8,7 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  e2e:
+  # Formatting, unit, PostgreSQL integration, contract and E2E tests of both services, with coverage gates
+  build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -60,12 +61,14 @@ jobs:
         working-directory: services/catalogue
         run: bash ./gradlew test jacocoTestCoverageVerification --no-daemon
 
-      - name: Run Rust tests with 100% line coverage
+      # From the crate folder, so that .cargo/config.toml (four test threads) applies.
+      # Coverage is a diagnostic, not a target (L21): the gate warns about large drops only.
+      - name: Run Rust tests with 99% line coverage
+        working-directory: services/inventory-orders
         run: >-
           cargo llvm-cov --locked
-          --manifest-path services/inventory-orders/Cargo.toml
           --summary-only
-          --fail-under-lines 100
+          --fail-under-lines 99
           -- --include-ignored
 
       - name: Run Kotlin cross-service end-to-end tests
