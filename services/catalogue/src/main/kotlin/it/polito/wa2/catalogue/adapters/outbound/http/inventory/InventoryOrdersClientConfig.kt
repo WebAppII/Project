@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.adapters.outbound.http.inventory
 
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api.InternalApi
 import it.polito.wa2.catalogue.config.CatalogueProperties
 import org.slf4j.MDC
 import org.springframework.context.annotation.Bean
@@ -15,7 +16,7 @@ import org.springframework.web.service.invoker.HttpServiceProxyFactory
 import java.net.http.HttpClient
 
 /**
- * Builds the [InventoryOrdersApi] client once: base URL and connect/read timeouts from typed configuration,
+ * Builds the [InternalApi] client of Inventory & Orders (generated from its OpenAPI document) once: base URL and connect/read timeouts from typed configuration,
  * API version header, and propagation of the correlation id (L07, L13).
  */
 @Configuration
@@ -25,7 +26,7 @@ class InventoryOrdersClientConfig {
     fun inventoryOrdersApi(
         properties: CatalogueProperties,
         authorizedClientManager: OAuth2AuthorizedClientManager
-    ): InventoryOrdersApi {
+    ): InternalApi {
         val config = properties.inventoryOrders
         val requestFactory = JdkClientHttpRequestFactory(
             HttpClient.newBuilder().connectTimeout(config.connectTimeout).build()
@@ -42,7 +43,7 @@ class InventoryOrdersClientConfig {
         return HttpServiceProxyFactory
             .builderFor(RestClientAdapter.create(restClient))
             .build()
-            .createClient(InventoryOrdersApi::class.java)
+            .createClient(InternalApi::class.java)
     }
 
     private fun oauth2ClientCredentialsInterceptor(

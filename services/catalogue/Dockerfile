@@ -2,8 +2,12 @@
 # Stage 1: Build
 FROM eclipse-temurin:17-jdk AS builder
 
-WORKDIR /app
+# Same layout as the repository: the build generates the Inventory & Orders client from ../../docs/openapi.
+# The documents come from the additional build context "openapi" (see infra/compose/compose.yaml, or
+# docker build --build-context openapi=../../docs/openapi).
+WORKDIR /workspace/services/catalogue
 
+COPY --from=openapi . /workspace/docs/openapi
 COPY gradlew .
 COPY gradle ./gradle
 COPY build.gradle.kts settings.gradle.kts ./
@@ -22,7 +26,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=builder /app/build/libs/*.jar app.jar
+COPY --from=builder /workspace/services/catalogue/build/libs/*.jar app.jar
 
 EXPOSE 8081
 

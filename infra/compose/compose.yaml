@@ -95,6 +95,9 @@ services:
     build:
       context: ../../services/catalogue
       dockerfile: Dockerfile
+      # The build generates the Inventory & Orders client from the committed OpenAPI documents (L14)
+      additional_contexts:
+        openapi: ../../docs/openapi
     restart: unless-stopped
     environment:
       # Same variable names that services/catalogue/src/main/resources/application.yaml reads

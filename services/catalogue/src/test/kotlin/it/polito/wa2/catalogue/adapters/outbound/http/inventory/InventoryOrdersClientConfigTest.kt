@@ -1,10 +1,22 @@
 package it.polito.wa2.catalogue.adapters.outbound.http.inventory
 
 import com.sun.net.httpserver.HttpServer
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api.InternalApi
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.InventorySeat
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.Money
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.ProvisionInventoryRequest
 import it.polito.wa2.catalogue.config.CatalogueProperties
-import kotlin.test.assertFailsWith
+import it.polito.wa2.catalogue.contract.Contracts
+import java.net.InetSocketAddress
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import org.slf4j.MDC
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient
@@ -13,114 +25,139 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.core.AuthorizationGrantType
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod
 import org.springframework.security.oauth2.core.OAuth2AccessToken
-import java.net.InetSocketAddress
-import java.time.Instant
-import java.util.concurrent.atomic.AtomicReference
+import org.springframework.web.client.HttpServerErrorException
+import org.springframework.web.client.ResourceAccessException
 
+/**
+ * The generated client of Inventory & Orders as configured by [InventoryOrdersClientConfig], against a local
+ * HTTP stub (L22 slide 58): only the remote side is replaced, so serialisation, headers and timeouts stay in the
+ * tested path. The stub can also fail on purpose (fault injection, L22 slide 59).
+ */
 class InventoryOrdersClientConfigTest {
 
-    @Test
-    fun `adds client credentials token to inventory request`() {
-        val authorizationHeader = AtomicReference<String>()
-        val requestIdHeader = AtomicReference<String>()
-        val requestBody = AtomicReference<String>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange ->
-            requestBody.set(exchange.requestBody.use { it.readBytes().decodeToString() })
-            authorizationHeader.set(exchange.requestHeaders.getFirst("Authorization"))
-            requestIdHeader.set(exchange.requestHeaders.getFirst("X-Request-Id"))
-            exchange.sendResponseHeaders(204, -1)
-            exchange.close()
-        }
-        server.start()
+    private val received = CopyOnWriteArrayList<ReceivedRequest>()
+    private var server: HttpServer? = null
 
-        try {
-            val properties = CatalogueProperties(
-                inventoryOrders = CatalogueProperties.InventoryOrders(
-                    baseUrl = "http://127.0.0.1:${server.address.port}"
-                )
-            )
-            val api = InventoryOrdersClientConfig().inventoryOrdersApi(
-                properties,
-                TestAuthorizedClientManager()
-            )
-
-            val request = ProvisionInventoryRequest(
-                configurationVersion = 1,
-                eventId = "evt_test",
-                organiserId = "organiser_test",
-                venueId = "ven_test",
-                planId = "plan_test",
-                salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
-                salesCloseAt = Instant.parse("2027-01-01T10:00:00Z"),
-                startsAt = Instant.parse("2027-01-01T12:00:00Z"),
-                seats = listOf(
-                    InventorySeatRequest(
-                        "seat_test",
-                        "Main",
-                        "A",
-                        "1",
-                        "standard",
-                        MoneyRequest("12.00", "EUR")
-                    )
-                )
-            )
-            assertEquals(
-                listOf("seat_test", "Main", "A", "1", "standard", MoneyRequest("12.00", "EUR")),
-                listOf(
-                    request.seats.single().seatId,
-                    request.seats.single().sector,
-                    request.seats.single().row,
-                    request.seats.single().number,
-                    request.seats.single().priceTierId,
-                    request.seats.single().unitPrice
-                )
-            )
-            assertEquals(listOf("12.00", "EUR"), listOf(request.seats.single().unitPrice.amount, request.seats.single().unitPrice.currency))
-            MDC.put("requestId", "catalogue-request-1")
-            api.provisionSessionInventory(
-                "ses_test",
-                request
-            )
-
-            assertEquals("Bearer test-access-token", authorizationHeader.get())
-            assertEquals("catalogue-request-1", requestIdHeader.get())
-            assertEquals(true, requestBody.get().contains("\"seatId\":\"seat_test\""))
-            MDC.remove("requestId")
-
-            val tokenlessApi = InventoryOrdersClientConfig().inventoryOrdersApi(
-                properties,
-                object : OAuth2AuthorizedClientManager {
-                    override fun authorize(authorizeRequest: OAuth2AuthorizeRequest): OAuth2AuthorizedClient? = null
-                }
-            )
-            assertFailsWith<IllegalStateException> {
-                tokenlessApi.provisionSessionInventory("ses_test", request)
-            }
-        } finally {
-            MDC.remove("requestId")
-            server.stop(0)
-        }
+    @AfterTest
+    fun stopStub() {
+        server?.stop(0)
+        MDC.remove("requestId")
     }
 
-    private class TestAuthorizedClientManager : OAuth2AuthorizedClientManager {
-        private val registration = ClientRegistration
-            .withRegistrationId("inventory-orders")
+    @Test
+    fun `a provisioning call carries the service token, the API version and the request id`() {
+        val api = client(stub(201, CREATED_BODY))
+        MDC.put("requestId", "catalogue-request-1")
+
+        api.provisionSessionInventory("ses_test", REQUEST, null)
+
+        val request = received.single()
+        assertEquals("PUT", request.method)
+        assertEquals("/internal/sessions/ses_test/inventory", request.path)
+        assertEquals("Bearer test-access-token", request.headers["Authorization"])
+        assertEquals("1.0", request.headers["X-api-version"])
+        assertEquals("catalogue-request-1", request.headers["X-request-id"])
+    }
+
+    @Test
+    fun `the body sent on the wire matches the provisioning request of the inventory contract`() {
+        val api = client(stub(201, CREATED_BODY))
+
+        api.provisionSessionInventory("ses_test", REQUEST, null)
+
+        val request = received.single()
+        Contracts.inventoryOrders.verifyRequestBody(request.method, request.path, request.headers["Content-type"], request.body)
+    }
+
+    @Test
+    fun `without a service token the call fails before reaching Inventory`() {
+        val api = client(stub(201, CREATED_BODY), tokens = { null })
+
+        assertFailsWith<IllegalStateException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+        assertTrue(received.isEmpty())
+    }
+
+    @Test
+    fun `a server error of Inventory is reported to the caller as a failure`() {
+        val api = client(stub(500, """{"type":"about:blank","title":"Internal Server Error","status":500}"""))
+
+        assertFailsWith<HttpServerErrorException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+    }
+
+    @Test
+    fun `a response slower than the read timeout is abandoned`() {
+        val api = client(stub(201, CREATED_BODY, delay = Duration.ofSeconds(2)), readTimeout = Duration.ofMillis(200))
+
+        assertFailsWith<ResourceAccessException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private data class ReceivedRequest(val method: String, val path: String, val headers: Map<String, String>, val body: String)
+
+    private fun stub(status: Int, body: String, delay: Duration = Duration.ZERO): Int {
+        val stub = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        stub.createContext("/") { exchange ->
+            received += ReceivedRequest(
+                exchange.requestMethod,
+                exchange.requestURI.path,
+                exchange.requestHeaders.mapValues { it.value.first() },
+                exchange.requestBody.use { it.readBytes().decodeToString() }
+            )
+            Thread.sleep(delay.toMillis())
+            val bytes = body.toByteArray()
+            exchange.responseHeaders.add("Content-Type", if (status >= 400) "application/problem+json" else "application/json")
+            exchange.sendResponseHeaders(status, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        stub.start()
+        server = stub
+        return stub.address.port
+    }
+
+    private fun client(
+        port: Int,
+        tokens: () -> OAuth2AuthorizedClient? = ::serviceToken,
+        readTimeout: Duration = Duration.ofSeconds(5)
+    ): InternalApi {
+        val properties = CatalogueProperties(
+            inventoryOrders = CatalogueProperties.InventoryOrders(
+                baseUrl = "http://127.0.0.1:$port",
+                readTimeout = readTimeout
+            )
+        )
+        return InventoryOrdersClientConfig().inventoryOrdersApi(properties, OAuth2AuthorizedClientManager { tokens() })
+    }
+
+    private fun serviceToken(): OAuth2AuthorizedClient {
+        val registration = ClientRegistration.withRegistrationId("inventory-orders")
             .clientId("catalogue-service")
             .clientSecret("test-secret")
             .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
             .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
             .tokenUri("http://localhost/token")
             .build()
-
-        private val accessToken = OAuth2AccessToken(
+        val token = OAuth2AccessToken(
             OAuth2AccessToken.TokenType.BEARER,
             "test-access-token",
-            Instant.now(),
-            Instant.now().plusSeconds(60)
+            Instant.parse("2026-01-01T00:00:00Z"),
+            Instant.parse("2100-01-01T00:00:00Z")
         )
+        return OAuth2AuthorizedClient(registration, "catalogue-service", token)
+    }
 
-        override fun authorize(authorizeRequest: OAuth2AuthorizeRequest): OAuth2AuthorizedClient =
-            OAuth2AuthorizedClient(registration, "catalogue-service", accessToken)
+    private companion object {
+        val REQUEST = ProvisionInventoryRequest(
+            1,
+            "evt_test",
+            "organiser_test",
+            "ven_test",
+            "plan_test",
+            OffsetDateTime.parse("2026-01-01T10:00:00Z"),
+            OffsetDateTime.parse("2027-01-01T10:00:00Z"),
+            OffsetDateTime.parse("2027-01-01T12:00:00Z"),
+            listOf(InventorySeat("seat_test", "Main", "A", "1", "standard", Money("12.00", Money.CurrencyEnum.EUR)))
+        )
+        const val CREATED_BODY = """{"sessionId":"ses_test","configurationVersion":1,"state":"READY"}"""
     }
 }

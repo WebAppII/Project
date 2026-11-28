@@ -2,6 +2,7 @@ package it.polito.wa2.catalogue.adapters.outbound.http.inventory
 
 import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
 import it.polito.wa2.catalogue.domain.sessions.EventId
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.Money as InventoryMoney
 import it.polito.wa2.catalogue.domain.sessions.Money
 import it.polito.wa2.catalogue.domain.sessions.OrganiserId
 import it.polito.wa2.catalogue.domain.sessions.PlanId
@@ -14,15 +15,19 @@ import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.VenueId
 import it.polito.wa2.catalogue.domain.venues.Venue
 import it.polito.wa2.catalogue.domain.venues.VenueDetails
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api.InternalApi
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.InventorySeat
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.ProvisionInventoryRequest
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
-import org.mockito.kotlin.whenever
 
 class InventoryOrdersHttpAdapterTest {
     private val seat = PlanSeat("seat-1", "Main", "A", "1")
@@ -53,28 +58,27 @@ class InventoryOrdersHttpAdapterTest {
     )
 
     @Test
-    fun `adapter maps session pricing and seat location to the inventory contract`() {
-        val api = mock<InventoryOrdersApi>()
-        whenever(api.provisionSessionInventory(any(), any())).thenReturn(org.springframework.http.ResponseEntity.ok().build())
+    fun `adapter maps session pricing and seat location to the generated contract model`() {
+        val api = mock<InternalApi>()
 
         InventoryOrdersHttpAdapter(api).provisionSessionInventory(session, listOf(seat))
 
-        val request = org.mockito.kotlin.argumentCaptor<ProvisionInventoryRequest>()
-        verify(api).provisionSessionInventory(org.mockito.kotlin.eq("session-1"), request.capture())
+        val request = argumentCaptor<ProvisionInventoryRequest>()
+        verify(api).provisionSessionInventory(eq("session-1"), request.capture(), isNull())
         assertEquals(1, request.firstValue.configurationVersion)
         assertEquals("event-1", request.firstValue.eventId)
         assertEquals("organiser-1", request.firstValue.organiserId)
-        assertEquals("venue-1", request.firstValue.venueId)
         assertEquals("plan-1", request.firstValue.planId)
+        assertEquals(OffsetDateTime.parse("2027-07-10T19:00:00Z"), request.firstValue.startsAt)
         assertEquals(
-            InventorySeatRequest("seat-1", "Main", "A", "1", "tier-1", MoneyRequest("12.00", "EUR")),
+            InventorySeat("seat-1", "Main", "A", "1", "tier-1", InventoryMoney("12.00", InventoryMoney.CurrencyEnum.EUR)),
             request.firstValue.seats.single()
         )
     }
 
     @Test
     fun `adapter rejects a seat or a price tier missing from the provisioning data`() {
-        val api = mock<InventoryOrdersApi>()
+        val api = mock<InternalApi>()
         val adapter = InventoryOrdersHttpAdapter(api)
         assertFailsWith<IllegalStateException> {
             adapter.provisionSessionInventory(session, emptyList())
