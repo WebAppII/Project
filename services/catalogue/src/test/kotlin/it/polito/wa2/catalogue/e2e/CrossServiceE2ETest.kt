@@ -131,6 +131,12 @@ class CrossServiceE2ETest {
             assertEquals(1, winners.size, "Expected exactly one successful hold")
             assertEquals(49, conflicts.size, "Expected 49 conflicting holds")
             assertTrue(responses.all { it.statusCode() == 201 || it.statusCode() == 409 })
+            // A 409 has several meanings (hold limit, inactive hold, key in progress): every loser must have
+            // found the seat taken, or the test would pass for the wrong reason (L22 slide 65)
+            assertTrue(
+                conflicts.all { text(json(it)["code"]) == "seat_already_reserved" },
+                "Every conflict must be seat_already_reserved: ${conflicts.map { text(json(it)["code"]) }.toSet()}"
+            )
 
             val winningHold = json(winners.single())
             assertEquals(contestedSeat, text(winningHold["items"][0]["seatId"]))
