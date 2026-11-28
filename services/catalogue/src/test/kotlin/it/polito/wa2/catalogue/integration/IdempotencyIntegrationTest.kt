@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.springframework.beans.factory.annotation.Autowired
 
@@ -75,11 +76,12 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
     }
 
     @Test
-    fun `an expired record is replaced by the new result in the same transaction`() {
+    fun `an expired record is not replayed and is replaced by the new result`() {
         val scope = aScope()
         insertRecord(scope, requestHash = "old-request", ageDays = 2)
         val event = anUnsavedEvent()
 
+        assertNull(inTx { idempotencyPort.findResult(scope, "old-request", oneDayAgo(), Event::class) })
         inTx { idempotencyPort.saveResult(scope, "new-request", event, oneDayAgo()) }
 
         assertEquals(event, inTx { idempotencyPort.findResult(scope, "new-request", oneDayAgo(), Event::class) })

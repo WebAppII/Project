@@ -4,6 +4,8 @@ import it.polito.wa2.catalogue.application.ports.outbound.OutboxStatus
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxPort
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxTask
 import it.polito.wa2.catalogue.domain.sessions.SessionId
+import java.sql.Timestamp
+import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -130,6 +132,61 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
             session.value
         )
         assertEquals(listOf(mapOf("status" to "PENDING", "attempt_count" to 0, "last_error" to null)), rows)
+    }
+
+    @Test
+    fun `completing a claimed task marks it completed and clears its error`() {
+        dueTasks(1)
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        inTx { outboxPort.markCompleted(task.outboxId) }
+
+        assertEquals(
+            mapOf("status" to "COMPLETED", "last_error" to null),
+            jdbc.queryForMap(
+                "select status, last_error from session_provisioning_outbox where outbox_id = ?",
+                task.outboxId
+            )
+        )
+    }
+
+    @Test
+    fun `a failed attempt below the limit is retried later with a bounded backoff and a truncated error`() {
+        dueTasks(1)
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+        val failedAt = Instant.now()
+
+        val status = inTx { outboxPort.recordFailure(task.outboxId, "x".repeat(1200), 3) }
+
+        assertEquals(OutboxStatus.PENDING, status)
+        val row = jdbc.queryForMap(
+            "select attempt_count, length(last_error) as error_length, next_attempt_at " +
+                "from session_provisioning_outbox where outbox_id = ?",
+            task.outboxId
+        )
+        assertEquals(1, row["attempt_count"])
+        assertEquals(1000, row["error_length"])
+        // First retry: full jitter in [0, 2 s] (1 s * 2^1, below the 60 s cap)
+        val nextAttempt = (row["next_attempt_at"] as Timestamp).toInstant()
+        assertTrue(!nextAttempt.isBefore(failedAt.minusMillis(1)) && !nextAttempt.isAfter(Instant.now().plusSeconds(2)))
+    }
+
+    @Test
+    fun `outcomes recorded for an unknown task change nothing and report it as failed`() {
+        val unknown = uniqueId("out")
+
+        inTx { outboxPort.markCompleted(unknown) }
+        val status = inTx { outboxPort.recordFailure(unknown, "no row", 3) }
+
+        assertEquals(OutboxStatus.FAILED, status)
+        assertEquals(
+            0L,
+            jdbc.queryForObject(
+                "select count(*) from session_provisioning_outbox where outbox_id = ?",
+                Long::class.java,
+                unknown
+            )
+        )
     }
 
     /** Creates [count] sessions, each with a due provisioning task, and returns their ids. */
