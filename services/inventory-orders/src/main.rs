@@ -517,6 +517,19 @@ mod tests {
             .status(),
             StatusCode::BAD_REQUEST
         );
+        assert_eq!(
+            send(
+                &app,
+                "GET",
+                "/sessions/s1/seats?cursor=_w",
+                None,
+                None,
+                None
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
         let first_page = response_json(
             send(
                 &app,
