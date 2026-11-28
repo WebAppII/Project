@@ -1,87 +1,178 @@
 package it.polito.wa2.catalogue.integration
 
-import it.polito.wa2.catalogue.TestcontainersConfiguration
 import it.polito.wa2.catalogue.application.access.Caller
-import it.polito.wa2.catalogue.application.events.EventCommandService
-import it.polito.wa2.catalogue.application.ports.outbound.EventPort
-import it.polito.wa2.catalogue.application.ports.outbound.SeatingPlanPort
-import it.polito.wa2.catalogue.application.ports.outbound.SessionPort
-import it.polito.wa2.catalogue.application.ports.outbound.VenuePort
-import it.polito.wa2.catalogue.application.seatingplans.SeatingPlanCommandService
 import it.polito.wa2.catalogue.application.sessions.SessionCommandService
-import it.polito.wa2.catalogue.application.venues.VenueCommandService
 import it.polito.wa2.catalogue.domain.common.ConcurrentModificationException
+import it.polito.wa2.catalogue.domain.events.Event
 import it.polito.wa2.catalogue.domain.events.EventDetails
 import it.polito.wa2.catalogue.domain.events.EventNotFoundException
 import it.polito.wa2.catalogue.domain.events.EventPublicationState
-import it.polito.wa2.catalogue.domain.sessions.PlanSeat
-import it.polito.wa2.catalogue.domain.sessions.PlanId
 import it.polito.wa2.catalogue.domain.sessions.EventId
-import it.polito.wa2.catalogue.domain.sessions.Money
-import it.polito.wa2.catalogue.domain.sessions.PriceTier
-import it.polito.wa2.catalogue.domain.sessions.SeatPrice
+import it.polito.wa2.catalogue.domain.sessions.PlanId
 import it.polito.wa2.catalogue.domain.sessions.SessionConfiguration
 import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.SessionNotFoundException
-import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
-import it.polito.wa2.catalogue.domain.sessions.SessionStatus
 import it.polito.wa2.catalogue.domain.sessions.VenueId
 import it.polito.wa2.catalogue.domain.venues.VenueNotFoundException
-import it.polito.wa2.catalogue.domain.venues.VenueDetails
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.context.annotation.Import
-import org.springframework.test.annotation.Rollback
-import org.springframework.transaction.annotation.Transactional
 
-@SpringBootTest
-@Import(TestcontainersConfiguration::class)
-@Transactional
-@Rollback
-class CataloguePersistenceIntegrationTest @Autowired constructor(
-    private val eventCommands: EventCommandService,
-    private val venueCommands: VenueCommandService,
-    private val seatingPlanCommands: SeatingPlanCommandService,
-    private val sessionCommands: SessionCommandService,
-    private val eventPort: EventPort,
-    private val venuePort: VenuePort,
-    private val seatingPlanPort: SeatingPlanPort,
-    private val sessionPort: SessionPort
-) {
+/**
+ * Mapping of the catalogue aggregates on the migrated schema: what is stored is read back unchanged,
+ * absent rows are reported as absent, stale or unknown aggregates are refused, and published events
+ * are paged by keyset (L17, L18). Every test commits its own data (L22 slide 49).
+ */
+class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
+
+    @Autowired
+    private lateinit var sessionCommands: SessionCommandService
+
+    // ---------------------------------------------------------------- round trips
+
     @Test
-    fun `persisted catalogue aggregates can be reloaded with their associations`() {
-        val caller = Caller("integration-${UUID.randomUUID()}", false)
-        val eventResult = eventCommands.createEvent(
-            caller,
-            UUID.randomUUID().toString(),
-            EventDetails("Integration screening", "Persistence test", EventPublicationState.PUBLISHED)
+    fun `a stored event is read back unchanged with its publication state`() {
+        val event = anEvent()
+
+        assertEquals(event, inTx { eventPort.findById(event.eventId) })
+        assertEquals(EventPublicationState.PUBLISHED, inTx { eventPort.findPublicationState(event.eventId) })
+    }
+
+    @Test
+    fun `a stored venue is read back unchanged and listed among all venues`() {
+        val venue = aVenue()
+
+        assertEquals(venue, inTx { venuePort.findById(venue.venueId) })
+        assertTrue(inTx { venuePort.findAll() }.contains(venue))
+    }
+
+    @Test
+    fun `a stored seating plan is read back with its seats in seat id order`() {
+        val venue = aVenue()
+        val plan = aPlan(venue, seats("b1", "a1"))
+
+        assertEquals(plan, inTx { seatingPlanPort.findById(plan.planId) })
+        assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId })
+        assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId) })
+    }
+
+    @Test
+    fun `a stored session is read back unchanged with its pricing`() {
+        val venue = aVenue()
+        val session = aSession(anEvent(), venue, aPlan(venue))
+
+        assertEquals(session, inTx { sessionPort.findById(session.sessionId) })
+    }
+
+    @Test
+    fun `seating plan versions are sequential within a venue`() {
+        val venue = aVenue()
+
+        val versions = listOf(aPlan(venue), aPlan(venue)).map { it.version }
+
+        assertEquals(listOf(1L, 2L), versions)
+        assertEquals(3L, inTx { seatingPlanPort.nextVersion(venue.venueId) })
+    }
+
+    // ---------------------------------------------------------------- absent rows
+
+    @Test
+    fun `unknown identifiers are reported as absent`() {
+        inTx {
+            assertNull(eventPort.findById(EventId(uniqueId("evt"))))
+            assertNull(eventPort.findPublicationState(EventId(uniqueId("evt"))))
+            assertNull(venuePort.findById(VenueId(uniqueId("ven"))))
+            assertNull(seatingPlanPort.findById(PlanId(uniqueId("plan"))))
+            assertTrue(seatingPlanPort.findSeats(PlanId(uniqueId("plan"))).isEmpty())
+            assertTrue(seatingPlanPort.findByVenue(VenueId(uniqueId("ven"))).isEmpty())
+            assertNull(sessionPort.findById(SessionId(uniqueId("ses"))))
+        }
+    }
+
+    // ---------------------------------------------------------------- refused writes
+
+    @Test
+    fun `saving an event from a stale version is refused`() {
+        val event = anEvent(title = "Original")
+        inTx { eventPort.save(event.copy(details = event.details.copy(title = "Updated"))) }
+
+        assertFailsWith<ConcurrentModificationException> { inTx { eventPort.save(event) } }
+    }
+
+    @Test
+    fun `saving a venue from a stale version is refused`() {
+        val venue = aVenue()
+        inTx { venuePort.save(venue.copy(details = venue.details.copy(name = "Updated hall"))) }
+
+        assertFailsWith<ConcurrentModificationException> { inTx { venuePort.save(venue) } }
+    }
+
+    @Test
+    fun `saving a session from a stale version is refused`() {
+        val venue = aVenue()
+        val session = aSession(anEvent(), venue, aPlan(venue))
+        inTx { sessionPort.save(session.startProvisioning()) }
+
+        assertFailsWith<ConcurrentModificationException> { inTx { sessionPort.save(session) } }
+    }
+
+    @Test
+    fun `saving an aggregate that does not exist is reported as not found`() {
+        val venue = aVenue()
+        val event = anEvent()
+        val session = aSession(event, venue, aPlan(venue))
+
+        assertFailsWith<EventNotFoundException> {
+            inTx { eventPort.save(event.copy(eventId = EventId(uniqueId("evt")))) }
+        }
+        assertFailsWith<VenueNotFoundException> {
+            inTx { venuePort.save(venue.copy(venueId = VenueId(uniqueId("ven")))) }
+        }
+        assertFailsWith<SessionNotFoundException> {
+            inTx { sessionPort.save(session.copy(sessionId = SessionId(uniqueId("ses")))) }
+        }
+    }
+
+    // ---------------------------------------------------------------- keyset pagination of events
+
+    @Test
+    fun `walking the published event pages returns every published event once in id order`() {
+        val prefix = uniqueId("evt")
+        listOf("c", "a", "d", "b").forEach { suffix ->
+            val state = if (suffix == "d") EventPublicationState.DRAFT else EventPublicationState.PUBLISHED
+            inTx {
+                eventPort.create(Event.create(EventId("$prefix-$suffix"), organiser, EventDetails("Film", "-", state)))
+            }
+        }
+
+        val pages = generateSequence(inTx { eventPort.findPublishedAfter(null, PAGE_SIZE) }) { previous ->
+            if (previous.size < PAGE_SIZE) null
+            else inTx { eventPort.findPublishedAfter(previous.last().eventId, PAGE_SIZE) }
+        }.toList()
+
+        // Other tests share the database: only the events of this test are compared
+        assertEquals(
+            listOf("$prefix-a", "$prefix-b", "$prefix-c"),
+            pages.flatten().map { it.eventId.value }.filter { it.startsWith(prefix) }
         )
-        val event = eventResult.value
-        val venueResult = venueCommands.createVenue(
-            caller,
-            UUID.randomUUID().toString(),
-            VenueDetails("Integration hall", "Turin", "Europe/Rome")
-        )
-        val venue = venueResult.value
-        val seats = listOf(
-            PlanSeat("seat-a", "Main", "A", "1"),
-            PlanSeat("seat-b", "Main", "A", "2")
-        )
-        val plan = seatingPlanCommands.createSeatingPlan(
-            caller,
-            venue.venueId,
-            UUID.randomUUID().toString(),
-            "Integration plan",
-            seats
-        ).value
+    }
+
+    // ---------------------------------------------------------------- idempotent session creation
+
+    @Test
+    fun `a committed session creation is replayed to a later identical request`() {
+        val venue = aVenue()
+        val plan = aPlan(venue)
+        val event = anEvent()
+        val caller = Caller(organiser.value, false)
+        val (tiers, seatPrices) = standardPricing(plan)
         val configuration = SessionConfiguration(
             venueId = venue.venueId,
             planId = plan.planId,
@@ -89,81 +180,24 @@ class CataloguePersistenceIntegrationTest @Autowired constructor(
             endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
             salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
             salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-            priceTiers = listOf(PriceTier("standard", "Standard", Money.parseEur("12.00"))),
-            seatPrices = seats.map { SeatPrice(it.seatId, "standard") }
+            priceTiers = tiers,
+            seatPrices = seatPrices
         )
         val key = UUID.randomUUID().toString()
         val created = sessionCommands.createSession(caller, event.eventId, key, configuration)
+
         val replay = sessionCommands.createSession(caller, event.eventId, key, configuration)
 
+        assertFalse(created.replayed)
         assertTrue(replay.replayed)
-        assertEquals(created.value.sessionId, replay.value.sessionId)
-        assertEquals(event, eventPort.findById(event.eventId))
-        assertEquals(venue, venuePort.findById(venue.venueId))
-        assertNull(eventPort.findById(EventId("missing")))
-        assertNull(eventPort.findPublicationState(EventId("missing")))
-        assertEquals(EventPublicationState.PUBLISHED, eventPort.findPublicationState(event.eventId))
-        assertTrue(eventPort.findPublishedAfter(event.eventId, 10).none { it.eventId == event.eventId })
-        assertEquals(seats, seatingPlanPort.findSeats(plan.planId))
-        assertNull(seatingPlanPort.findById(PlanId("missing")))
-        assertEquals(created.value, sessionPort.findById(created.value.sessionId))
-        assertTrue(venuePort.findAll().any { it.venueId == venue.venueId })
-        assertNull(venuePort.findById(VenueId("missing")))
-        assertEquals(listOf(plan), seatingPlanPort.findByVenue(venue.venueId))
-        assertTrue(seatingPlanPort.findByVenue(VenueId("missing")).isEmpty())
-        assertTrue(seatingPlanPort.findSeats(PlanId("missing")).isEmpty())
-        assertEquals(2L, seatingPlanPort.nextVersion(venue.venueId))
-        assertTrue(eventPort.findPublishedAfter(null, 10).any { it.eventId == event.eventId })
-        assertEquals(SessionId(created.value.sessionId.value), sessionPort.findByEventAndStateAfter(
-            event.eventId,
-            created.value.state,
-            null,
-            10
-        ).single().sessionId)
-        val updatedVenue = venuePort.save(venue.copy(details = venue.details.copy(name = "Updated hall")))
-        assertEquals("Updated hall", updatedVenue.details.name)
-        assertFailsWith<ConcurrentModificationException> { venuePort.save(venue) }
-        assertFailsWith<VenueNotFoundException> {
-            venuePort.save(venue.copy(venueId = VenueId("missing")))
-        }
+        assertEquals(created.value, replay.value)
+        assertEquals(
+            1L,
+            jdbc.queryForObject("select count(*) from sessions where event_id = ?", Long::class.java, event.eventId.value)
+        )
+    }
 
-        val updatedEvent = eventPort.save(
-            event.copy(details = event.details.copy(publicationState = EventPublicationState.ARCHIVED))
-        )
-        assertEquals(EventPublicationState.ARCHIVED, updatedEvent.details.publicationState)
-        assertFailsWith<ConcurrentModificationException> { eventPort.save(event) }
-        assertFailsWith<EventNotFoundException> {
-            eventPort.save(event.copy(eventId = EventId("missing")))
-        }
-        assertNull(sessionPort.findById(SessionId("missing")))
-        assertTrue(
-            sessionPort.findByEventAndStateAfter(event.eventId, SessionStatus.READY, null, 10).isEmpty()
-        )
-        assertTrue(
-            sessionPort.findByEventAndStateAfter(
-                event.eventId,
-                SessionStatus.DRAFT,
-                SessionPageKey(created.value.startsAt, created.value.sessionId),
-                10
-            ).isEmpty()
-        )
-
-        val provisioning = sessionPort.save(created.value.startProvisioning())
-        assertEquals(SessionStatus.PROVISIONING, provisioning.state)
-        assertTrue(provisioning.version > created.value.version)
-        assertFailsWith<ConcurrentModificationException> {
-            sessionPort.save(created.value)
-        }
-
-        val repriced = provisioning.copy(
-            priceTiers = listOf(PriceTier("premium", "Premium", Money.parseEur("18.00"))),
-            seatPrices = listOf(SeatPrice("seat-a", "premium"), SeatPrice("seat-b", "premium"))
-        )
-        val persistedReprice = sessionPort.save(repriced)
-        assertEquals(listOf("premium"), persistedReprice.priceTiers.map { it.priceTierId })
-        assertEquals(2, persistedReprice.seatPrices.size)
-        assertFailsWith<SessionNotFoundException> {
-            sessionPort.save(created.value.copy(sessionId = SessionId("missing")))
-        }
+    private companion object {
+        const val PAGE_SIZE = 2
     }
 }

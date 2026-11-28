@@ -1,0 +1,133 @@
+package it.polito.wa2.catalogue.integration
+
+import it.polito.wa2.catalogue.application.access.Caller
+import it.polito.wa2.catalogue.application.events.EventCommandService
+import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyInProgressException
+import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyReusedException
+import it.polito.wa2.catalogue.application.ports.outbound.IdempotencyPort
+import it.polito.wa2.catalogue.application.ports.outbound.IdempotencyScope
+import it.polito.wa2.catalogue.domain.events.Event
+import it.polito.wa2.catalogue.domain.events.EventDetails
+import it.polito.wa2.catalogue.domain.events.EventPublicationState
+import it.polito.wa2.catalogue.domain.sessions.EventId
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.springframework.beans.factory.annotation.Autowired
+
+/**
+ * Idempotency keys on PostgreSQL (L11, L22 slide 62): the primary key of `idempotency_records` arbitrates
+ * replays that arrive while the first attempt is still in flight, and the stored result survives the commit.
+ */
+class IdempotencyIntegrationTest : PostgresIntegrationTest() {
+
+    @Autowired
+    private lateinit var eventCommands: EventCommandService
+
+    @Autowired
+    private lateinit var idempotencyPort: IdempotencyPort
+
+    private val caller = Caller(organiser.value, false)
+    private val details = EventDetails("Concert", "Idempotency test", EventPublicationState.PUBLISHED)
+
+    @Test
+    fun `concurrent requests with one key create a single event`() {
+        val key = UUID.randomUUID().toString()
+
+        val outcomes = runConcurrently(8) { eventCommands.createEvent(caller, key, details) }
+
+        val executed = outcomes.mapNotNull { it.getOrNull() }.filter { !it.replayed }
+        assertEquals(1, executed.size)
+        val replays = outcomes.mapNotNull { it.getOrNull() }.filter { it.replayed }
+        assertTrue(replays.all { it.value == executed.single().value })
+        val failures = outcomes.mapNotNull { it.exceptionOrNull() }
+        assertTrue(failures.all { it is IdempotencyKeyInProgressException }, "Unexpected failures: $failures")
+        assertEquals(1, countRows("select count(*) from events where organiser_id = ?", caller.id))
+        assertEquals(1, countRows("select count(*) from idempotency_records where caller_id = ?", caller.id))
+    }
+
+    @Test
+    fun `a committed result is replayed to a later identical request`() {
+        val key = UUID.randomUUID().toString()
+        val first = eventCommands.createEvent(caller, key, details)
+
+        val replay = eventCommands.createEvent(caller, key, details)
+
+        assertFalse(first.replayed)
+        assertTrue(replay.replayed)
+        assertEquals(first.value, replay.value)
+        assertEquals(1, countRows("select count(*) from events where organiser_id = ?", caller.id))
+    }
+
+    @Test
+    fun `a committed key reused for a different request is rejected`() {
+        val key = UUID.randomUUID().toString()
+        eventCommands.createEvent(caller, key, details)
+
+        assertFailsWith<IdempotencyKeyReusedException> {
+            eventCommands.createEvent(caller, key, details.copy(title = "Another concert"))
+        }
+    }
+
+    @Test
+    fun `an expired record is replaced by the new result in the same transaction`() {
+        val scope = aScope()
+        insertRecord(scope, requestHash = "old-request", ageDays = 2)
+        val event = anUnsavedEvent()
+
+        inTx { idempotencyPort.saveResult(scope, "new-request", event, oneDayAgo()) }
+
+        assertEquals(event, inTx { idempotencyPort.findResult(scope, "new-request", oneDayAgo(), Event::class) })
+        assertEquals(
+            1,
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", scope.idempotencyKey)
+        )
+    }
+
+    @Test
+    fun `purge deletes the records older than the cutoff and keeps the recent ones`() {
+        val expired = aScope()
+        val recent = aScope()
+        insertRecord(expired, requestHash = "old-request", ageDays = 2)
+        inTx { idempotencyPort.saveResult(recent, "new-request", anUnsavedEvent(), oneDayAgo()) }
+
+        inTx { idempotencyPort.purgeExpired(oneDayAgo()) }
+
+        assertEquals(
+            0,
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", expired.idempotencyKey)
+        )
+        assertEquals(
+            1,
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", recent.idempotencyKey)
+        )
+    }
+
+    private fun aScope() = IdempotencyScope(caller.id, "POST:/events", UUID.randomUUID().toString())
+
+    private fun anUnsavedEvent() = Event.create(EventId(uniqueId("evt")), organiser, details)
+
+    private fun oneDayAgo(): Instant = Instant.now().minus(1, ChronoUnit.DAYS)
+
+    private fun insertRecord(scope: IdempotencyScope, requestHash: String, ageDays: Int) {
+        jdbc.update(
+            """
+            insert into idempotency_records (caller_id, endpoint, idempotency_key, request_hash, response_body, created_at)
+            values (?, ?, ?, ?, '{}', now() - make_interval(days => ?))
+            """,
+            scope.callerId,
+            scope.operation,
+            scope.idempotencyKey,
+            requestHash,
+            ageDays
+        )
+    }
+
+    private fun countRows(sql: String, argument: String): Long =
+        jdbc.queryForObject(sql, Long::class.java, argument)!!
+}

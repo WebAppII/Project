@@ -1,0 +1,159 @@
+package it.polito.wa2.catalogue.integration
+
+import it.polito.wa2.catalogue.application.ports.outbound.OutboxStatus
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxPort
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxTask
+import it.polito.wa2.catalogue.domain.sessions.SessionId
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.springframework.beans.factory.annotation.Autowired
+
+/**
+ * The provisioning outbox on PostgreSQL: `FOR UPDATE SKIP LOCKED`, worker leases and retry times.
+ * None of this can be observed with a mocked Spring Data repository (L19, L22 slide 53).
+ */
+class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
+
+    @Autowired
+    private lateinit var outboxPort: ProvisioningOutboxPort
+
+    /** The claim query picks any due task of the table, so each test starts from an empty outbox. */
+    @BeforeEach
+    fun emptyOutbox() {
+        jdbc.update("delete from session_provisioning_outbox")
+    }
+
+    @Test
+    fun `a task locked by one worker is skipped by another worker instead of blocking it`() {
+        val sessions = dueTasks(2)
+        val firstClaimed = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val firstWorker = pool.submit(Callable {
+                inTx {
+                    val task = outboxPort.claimNextPending()
+                    firstClaimed.countDown()
+                    releaseFirst.await(10, TimeUnit.SECONDS)
+                    task
+                }
+            })
+            assertTrue(firstClaimed.await(10, TimeUnit.SECONDS))
+
+            // Without SKIP LOCKED the second worker would wait for the first one's row lock: the timeout fails it
+            val second = pool.submit(Callable { inTx { outboxPort.claimNextPending() } }).get(5, TimeUnit.SECONDS)
+            releaseFirst.countDown()
+            val first = firstWorker.get(10, TimeUnit.SECONDS)
+
+            assertEquals(sessions.toSet(), setOf(first?.sessionId, second?.sessionId))
+        } finally {
+            releaseFirst.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `concurrent workers draining the outbox claim every task exactly once`() {
+        val sessions = dueTasks(20)
+
+        val claimsPerWorker = runConcurrently(4) {
+            generateSequence { inTx { outboxPort.claimNextPending() } }.map { it.sessionId }.toList()
+        }
+
+        val claims = claimsPerWorker.flatMap { it.getOrThrow() }
+        assertEquals(20, claims.size)
+        assertEquals(sessions.toSet(), claims.toSet())
+    }
+
+    @Test
+    fun `a claimed task is not handed out again while its lease is valid`() {
+        dueTasks(1)
+        inTx { outboxPort.claimNextPending() }
+
+        val again = inTx { outboxPort.claimNextPending() }
+
+        assertNull(again)
+    }
+
+    @Test
+    fun `a task whose lease expired is reclaimed and its lost attempt is counted`() {
+        dueTasks(1)
+        val firstClaim = assertNotNull(inTx { outboxPort.claimNextPending() })
+        // The worker that claimed it crashed: its lease runs out
+        makeDue(firstClaim)
+
+        val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        assertEquals(firstClaim.outboxId, reclaimed.outboxId)
+        assertEquals(1, reclaimed.attemptCount)
+        assertEquals(
+            "Lease expired: previous provisioning attempt was interrupted",
+            jdbc.queryForObject(
+                "select last_error from session_provisioning_outbox where outbox_id = ?",
+                String::class.java,
+                reclaimed.outboxId
+            )
+        )
+    }
+
+    @Test
+    fun `a task waiting for its retry time is not claimed`() {
+        val session = dueTasks(1).single()
+        jdbc.update(
+            "update session_provisioning_outbox set next_attempt_at = now() + interval '1 hour' where session_id = ?",
+            session.value
+        )
+
+        val claimed = inTx { outboxPort.claimNextPending() }
+
+        assertNull(claimed)
+    }
+
+    @Test
+    fun `enqueueing a failed session again resets its single outbox row`() {
+        val session = dueTasks(1).single()
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+        assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) })
+
+        inTx { outboxPort.enqueuePending(session) }
+
+        val rows = jdbc.queryForList(
+            "select status, attempt_count, last_error from session_provisioning_outbox where session_id = ?",
+            session.value
+        )
+        assertEquals(listOf(mapOf("status" to "PENDING", "attempt_count" to 0, "last_error" to null)), rows)
+    }
+
+    /** Creates [count] sessions, each with a due provisioning task, and returns their ids. */
+    private fun dueTasks(count: Int): List<SessionId> {
+        val venue = aVenue()
+        val plan = aPlan(venue)
+        val event = anEvent()
+        return List(count) {
+            val sessionId = aSession(event, venue, plan).sessionId
+            inTx { outboxPort.enqueuePending(sessionId) }
+            // The claim compares next_attempt_at with the database clock: moving it into the past keeps the
+            // tests independent of any drift between the JVM clock and the clock of the Docker VM
+            jdbc.update(
+                "update session_provisioning_outbox set next_attempt_at = now() - interval '1 second' where session_id = ?",
+                sessionId.value
+            )
+            sessionId
+        }
+    }
+
+    private fun makeDue(task: ProvisioningOutboxTask) {
+        jdbc.update(
+            "update session_provisioning_outbox set next_attempt_at = now() - interval '1 second' where outbox_id = ?",
+            task.outboxId
+        )
+    }
+}
