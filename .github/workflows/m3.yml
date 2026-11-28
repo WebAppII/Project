@@ -22,10 +22,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up Java
+        uses: actions/setup-java@v5
         with:
-          python-version: "3.12"
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Rust coverage tool
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path services/inventory-orders/Cargo.toml -- --check
 
       - name: Locate Docker Compose file
         id: compose
@@ -44,7 +56,19 @@ jobs:
       - name: Start stack with Docker Compose (DBs + Keycloak + Catalogue + Inventory)
         run: docker compose -f "${{ steps.compose.outputs.file }}" up -d --build
 
-      - name: Run E2E tests (1 customer + 50 concurrent attempts on same seat)
+      - name: Run Kotlin unit and PostgreSQL integration tests
+        working-directory: services/catalogue
+        run: bash ./gradlew test jacocoTestCoverageVerification --no-daemon
+
+      - name: Run Rust tests with 100% line coverage
+        run: >-
+          cargo llvm-cov --locked
+          --manifest-path services/inventory-orders/Cargo.toml
+          --summary-only
+          --fail-under-lines 100
+          -- --include-ignored
+
+      - name: Run Kotlin cross-service end-to-end tests
         run: bash tests/run-e2e.sh
 
       - name: Collect Docker Compose logs on failure

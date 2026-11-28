@@ -129,7 +129,7 @@ class Keycloak(
     }
 }
 
-private class AudienceValidator(private val requiredAudience: String) : OAuth2TokenValidator<Jwt> {
+internal class AudienceValidator(private val requiredAudience: String) : OAuth2TokenValidator<Jwt> {
     override fun validate(token: Jwt): OAuth2TokenValidatorResult =
         if (token.audience?.contains(requiredAudience) == true) {
             OAuth2TokenValidatorResult.success()

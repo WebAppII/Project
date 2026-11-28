@@ -26,7 +26,6 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
-import java.time.Duration
 
 /** A numbered seat (`Seat`), used both in requests and in responses. */
 data class SeatDto(
@@ -107,8 +106,4 @@ class SeatingPlanController(
             .body(plan.toDto())
     }
 
-    private companion object {
-        /** Freshness of public catalogue responses (L11). */
-        val PUBLIC_MAX_AGE: Duration = Duration.ofSeconds(60)
-    }
 }

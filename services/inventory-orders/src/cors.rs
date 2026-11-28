@@ -13,8 +13,14 @@ const DEFAULT_MAX_AGE_SECONDS: u64 = 3600;
 
 /// Builds the CORS layer from the environment, or `None` when no origin is allowed.
 pub(crate) fn layer_from_env() -> Option<CorsLayer> {
-    let raw = std::env::var("CORS_ALLOWED_ORIGINS")
-        .unwrap_or_else(|_| DEFAULT_ALLOWED_ORIGINS.to_owned());
+    layer_from_config(
+        std::env::var("CORS_ALLOWED_ORIGINS").ok(),
+        std::env::var("CORS_MAX_AGE_SECONDS").ok(),
+    )
+}
+
+fn layer_from_config(raw: Option<String>, max_age: Option<String>) -> Option<CorsLayer> {
+    let raw = raw.unwrap_or_else(|| DEFAULT_ALLOWED_ORIGINS.to_owned());
     let patterns: Vec<String> = raw
         .split(',')
         .map(str::trim)
@@ -25,8 +31,7 @@ pub(crate) fn layer_from_env() -> Option<CorsLayer> {
         return None;
     }
 
-    let max_age = std::env::var("CORS_MAX_AGE_SECONDS")
-        .ok()
+    let max_age = max_age
         .map(|value| {
             value
                 .parse()
@@ -83,7 +88,77 @@ fn origin_matches(pattern: &str, origin: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::origin_matches;
+    use super::{layer_from_config, origin_matches};
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, header},
+        routing::get,
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn environment_configures_default_custom_and_disabled_policies() {
+        assert!(layer_from_config(None, None).is_some());
+        let configured = layer_from_config(
+            Some(" , https://app.example.com ,, ".to_owned()),
+            Some("17".to_owned()),
+        )
+        .unwrap();
+        let app = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .layer(configured);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/")
+                    .header(header::ORIGIN, "https://app.example.com")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://app.example.com"
+        );
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_MAX_AGE], "17");
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/")
+                    .header(header::ORIGIN, "https://app.example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://app.example.com"
+        );
+
+        assert!(layer_from_config(Some(" , , ".to_owned()), None).is_none());
+    }
+
+    #[test]
+    fn invalid_max_age_is_rejected() {
+        assert!(
+            std::panic::catch_unwind(|| {
+                layer_from_config(
+                    Some("https://app.example.com".to_owned()),
+                    Some("not-a-number".to_owned()),
+                )
+            })
+            .is_err()
+        );
+    }
 
     #[test]
     fn port_wildcard_matches_only_numeric_ports_of_the_same_host() {

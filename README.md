@@ -8,39 +8,48 @@ See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the
 
 ## Table of Contents
 
-1. [Run service tests](#1-run-service-tests)
+1. [Run unit and integration tests](#1-run-unit-and-integration-tests)
 2. [Start the stack](#2-start-the-stack)
 3. [Run the end-to-end suite](#3-run-the-end-to-end-suite)
 4. [Verify provisioning permissions](#4-verify-provisioning-permissions)
 5. [Stop the stack](#5-stop-the-stack)
 
-## 1. Run service tests
+## 1. Run unit and integration tests
 
-1. Select Java 17 for the Catalogue Gradle tests. On Windows, if `JAVA_HOME` in your user settings points to Java 17, run:
+Catalogue uses Kotlin/JUnit and JaCoCo to require 100% line coverage of the service code; the generated `main` launcher is excluded because Spring context startup is verified by integration tests. Inventory & Orders uses `cargo-llvm-cov` to require 100% line coverage of the Rust service logic; the process entrypoint and OS signal handler are excluded from the unit-coverage denominator as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
 
-   ```powershell
-   $env:JAVA_HOME = [Environment]::GetEnvironmentVariable('JAVA_HOME', 'User')
-   $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-   & "$env:JAVA_HOME\bin\java.exe" -version
-   ```
-
-2. Run the Catalogue tests and the Inventory & Orders Rust tests.
+Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
 
    **Windows PowerShell**
 
    ```powershell
    Push-Location services\catalogue
-   .\gradlew.bat test --no-daemon
+   .\gradlew.bat test jacocoTestCoverageVerification --no-daemon
    Pop-Location
 
-   cargo test --locked --manifest-path services\inventory-orders\Cargo.toml
+   rustup component add llvm-tools-preview
+   cargo install cargo-llvm-cov --locked
+   cargo llvm-cov --locked --manifest-path services\inventory-orders\Cargo.toml `
+     --summary-only `
+     --fail-under-lines 100 -- --include-ignored
    ```
 
    **macOS and Linux**
 
    ```bash
-   (cd services/catalogue && ./gradlew test --no-daemon)
-   cargo test --locked --manifest-path services/inventory-orders/Cargo.toml
+   # macOS with Homebrew; run brew install openjdk@17 first if needed
+   export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+   export PATH="$JAVA_HOME/bin:$PATH"
+
+   (cd services/catalogue && bash ./gradlew test jacocoTestCoverageVerification --no-daemon)
+
+   # Install once
+   rustup component add llvm-tools-preview
+   cargo install cargo-llvm-cov --locked
+
+   cargo llvm-cov --locked --manifest-path services/inventory-orders/Cargo.toml \
+     --summary-only \
+     --fail-under-lines 100 -- --include-ignored
    ```
 
 ## 2. Start the stack
@@ -72,14 +81,14 @@ See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the
 
 ## 3. Run the end-to-end suite
 
-1. With the stack running, execute the suite.
+The cross-service end-to-end tests are Kotlin/JUnit tests in Catalogue; they call the real Catalogue, Inventory & Orders, and Keycloak HTTP APIs. With the stack running, execute:
 
    **Windows PowerShell**
 
    ```powershell
-   python -m venv .venv-e2e
-   .\.venv-e2e\Scripts\python.exe -m pip install -r tests\requirements.txt
-   .\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py
+   Push-Location services\catalogue
+   .\gradlew.bat e2eTest --no-daemon
+   Pop-Location
    ```
 
    **macOS, Linux, and CI**
@@ -88,21 +97,13 @@ See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the
    bash tests/run-e2e.sh
    ```
 
-2. Check that the result is `5 passed`. The suite verifies:
+2. The suite verifies:
    1. The expected subject and roles in Keycloak access tokens.
-   2. A `401` response from the internal provisioning endpoint when the token is missing.
-   3. A `403` response from the same endpoint when a customer token is used.
-   4. The flow from screening publication through seat reservation to an order in `PENDING_PAYMENT`.
-   5. One winning hold, 49 conflicts, and one order when 50 concurrent requests target the same seat. With Keycloak enabled, the requests use the same customer account and distinct idempotency keys.
+   2. `401` for missing credentials and `403` for a customer token on the internal provisioning endpoint.
+   3. The flow from session publication through seat reservation to an order in `PENDING_PAYMENT`.
+   4. Exactly one successful hold, 49 conflicts, and one order for 50 concurrent attempts on the same seat.
 
-3. To run only the Keycloak token test from Windows PowerShell, use:
-
-   ```powershell
-   $env:KEYCLOAK_URL = 'http://localhost:8080'
-   .\.venv-e2e\Scripts\python.exe -m pytest -v tests\e2e.py::test_keycloak_user_tokens_include_subject_and_roles
-   ```
-
-   The GitHub Actions workflow **M3 integration** starts the stack and runs the same suite.
+   The GitHub Actions workflow **M3 integration** runs unit, PostgreSQL integration, coverage, and e2e suites.
 
 ## 4. Verify provisioning permissions
 

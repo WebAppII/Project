@@ -30,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
-import java.time.Duration
 
 /** Request body of `POST /events` and `PUT /events/{eventId}` (`EventWriteRequest`). */
 data class EventWriteRequestDto(
@@ -95,11 +94,4 @@ class EventController(
             .body(event.toDto())
     }
 
-    private companion object {
-        /** Tag of the cursors of `GET /events`; the cursor carries the last event id. */
-        const val EVENT_CURSOR = "evt1"
-
-        /** Freshness of public catalogue responses: event details can be cached for minutes (L11). */
-        val PUBLIC_MAX_AGE: Duration = Duration.ofSeconds(60)
-    }
 }

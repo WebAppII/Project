@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
-import java.time.Duration
 
 /** Request body of `POST /venues` and `PUT /venues/{venueId}` (`VenueWriteRequest`). */
 data class VenueWriteRequestDto(
@@ -86,8 +85,4 @@ class VenueController(
             .body(venue.toDto())
     }
 
-    private companion object {
-        /** Freshness of public catalogue responses (L11). */
-        val PUBLIC_MAX_AGE: Duration = Duration.ofSeconds(60)
-    }
 }

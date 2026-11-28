@@ -39,7 +39,7 @@ class InvalidRequestFieldException(
  * Parses a raw request value into a domain value object, turning its validation failure
  * (an [IllegalArgumentException] from `require`) into a client error instead of a 500.
  */
-inline fun <T> parseParameter(parameter: String, parse: () -> T): T =
+fun <T> parseParameter(parameter: String, parse: () -> T): T =
     try {
         parse()
     } catch (ex: IllegalArgumentException) {
@@ -49,7 +49,7 @@ inline fun <T> parseParameter(parameter: String, parse: () -> T): T =
 /**
  * Same as [parseParameter] for a field of the request body: a failure is a 422.
  */
-inline fun <T> parseField(field: String, parse: () -> T): T =
+fun <T> parseField(field: String, parse: () -> T): T =
     try {
         parse()
     } catch (ex: IllegalArgumentException) {

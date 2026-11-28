@@ -116,7 +116,7 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
             servletRequest,
             detail = "The request body has ${errors.size} invalid field(s)"
         )
-        response.body?.setProperty(ERRORS, errors)
+        checkNotNull(response.body).setProperty(ERRORS, errors)
         @Suppress("UNCHECKED_CAST")
         return response as ResponseEntity<Any>
     }

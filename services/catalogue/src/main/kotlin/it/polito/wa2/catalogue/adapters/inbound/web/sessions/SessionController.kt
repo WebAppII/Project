@@ -146,12 +146,6 @@ class SessionController(
     private fun parseSessionId(raw: String) = parseParameter("sessionId") { SessionId(raw) }
 
     private companion object {
-        /** Tag of the cursors of `GET /events/{eventId}/sessions`; the cursor carries `(startsAt, sessionId)`. */
-        const val SESSION_CURSOR = "ses1"
-
-        /** Freshness of the public session list, shorter than the event's since sessions turn `READY` later. */
-        val SESSION_LIST_MAX_AGE: Duration = Duration.ofSeconds(30)
-
         /** Freshness of a public session: its published configuration is immutable, like an event's details. */
         val SESSION_MAX_AGE: Duration = Duration.ofSeconds(60)
     }
