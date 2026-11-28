@@ -1,6 +1,7 @@
 //! Starts Inventory & Orders, applies database migrations, and configures the HTTP routes.
 
 mod auth;
+mod cors;
 mod error;
 mod http;
 mod orders;
@@ -127,6 +128,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .layer(CatchPanicLayer::custom(error::panic_to_problem))
         .layer(from_fn_with_state(request_timeout, error::enforce_timeout))
         .layer(middleware::from_fn(error::render_problems))
+        // Outermost, so preflights are answered before authentication and every response,
+        // problem documents included, carries the CORS headers
+        .layer(cors::layer_from_env().unwrap_or_else(tower_http::cors::CorsLayer::new))
         .with_state(App { db, verifier });
 
     let address = SocketAddr::from(([0, 0, 0, 0], port));
