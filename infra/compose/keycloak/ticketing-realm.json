@@ -154,7 +154,8 @@
       ],
       "defaultClientScopes": [
         "roles",
-        "catalogue-api-audience"
+        "catalogue-api-audience",
+        "inventory-orders-audience"
       ]
     },
     {
