@@ -87,6 +87,7 @@ class JpaSessionRepositoryAdapter(
                 startsLocal = session.startsLocal,
                 salesOpenAt = session.salesOpenAt,
                 salesCloseAt = session.salesCloseAt,
+                configurationVersion = session.configurationVersion,
                 version = session.version,
                 createdAt = now,
                 updatedAt = now
@@ -123,6 +124,7 @@ class JpaSessionRepositoryAdapter(
             entity.startsLocal = session.startsLocal
             entity.salesOpenAt = session.salesOpenAt
             entity.salesCloseAt = session.salesCloseAt
+            entity.configurationVersion = session.configurationVersion
             entity.updatedAt = clock.instant()
             jpaRepository.saveAndFlush(entity)
         } catch (_: ObjectOptimisticLockingFailureException) {

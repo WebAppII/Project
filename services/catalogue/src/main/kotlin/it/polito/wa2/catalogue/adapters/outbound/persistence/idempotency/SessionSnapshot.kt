@@ -31,6 +31,8 @@ data class SessionSnapshot(
     val salesCloseAt: Instant,
     val priceTiers: List<PriceTierSnapshot>,
     val seatPrices: List<SeatPriceSnapshot>,
+    /** Defaults to 1 for snapshots stored before the field existed. */
+    val configurationVersion: Long = 1,
     val version: Long
 ) {
     data class PriceTierSnapshot(val priceTierId: String, val name: String, val amount: String, val currency: String)
@@ -52,6 +54,7 @@ data class SessionSnapshot(
             salesCloseAt = salesCloseAt,
             priceTiers = priceTiers.map { PriceTier(it.priceTierId, it.name, Money.parseEur(it.amount, it.currency)) },
             seatPrices = seatPrices.map { SeatPrice(it.seatId, it.priceTierId) },
+            configurationVersion = configurationVersion,
             version = version
         )
 
@@ -74,6 +77,7 @@ data class SessionSnapshot(
                     PriceTierSnapshot(it.priceTierId, it.name, it.price.formattedAmount(), it.price.currency)
                 },
                 seatPrices = session.seatPrices.map { SeatPriceSnapshot(it.seatId, it.priceTierId) },
+                configurationVersion = session.configurationVersion,
                 version = session.version
             )
     }

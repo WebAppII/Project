@@ -23,7 +23,9 @@ class InventoryOrdersHttpAdapter(
         val tiersById = priceTiers.associateBy { it.priceTierId }
         val seatsById = planSeats.associateBy { it.seatId }
         return ProvisionInventoryRequest(
-            configurationVersion = version,
+            // Changes only with the configuration: re-provisioning after a FAILED attempt sends the same
+            // payload, so Inventory & Orders answers 200 instead of 409 if it had already stored it
+            configurationVersion = configurationVersion,
             eventId = eventId.value,
             organiserId = organiserId.value,
             venueId = venueId.value,

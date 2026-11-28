@@ -65,6 +65,9 @@ class SessionEntity(
     @Column(name = "sales_close_at", nullable = false)
     var salesCloseAt: Instant,
 
+    @Column(name = "configuration_version", nullable = false)
+    var configurationVersion: Long = 1,
+
     @Version
     @Column(name = "version", nullable = false)
     var version: Long = 1,
@@ -100,6 +103,7 @@ class SessionEntity(
             salesCloseAt = salesCloseAt,
             priceTiers = priceTiers.map { it.toDomain() },
             seatPrices = seatPrices.map { it.toDomain() },
+            configurationVersion = configurationVersion,
             version = version
         )
 

@@ -190,9 +190,16 @@ data class Session(
     val salesCloseAt: Instant,
     val priceTiers: List<PriceTier>,
     val seatPrices: List<SeatPrice>,
+    /**
+     * Version of the sellable configuration (schedule, sales window, plan and pricing) sent to
+     * Inventory & Orders. Unlike [version], which advances on every save, it changes only when the
+     * configuration does, so provisioning the same configuration again is an identical, idempotent retry.
+     */
+    val configurationVersion: Long,
     val version: Long
 ) {
     init {
+        require(configurationVersion >= 1) { "configurationVersion must be >= 1" }
         require(version >= 1) { "version must be >= 1" }
     }
 
@@ -220,7 +227,9 @@ data class Session(
             salesCloseAt = configuration.salesCloseAt,
             priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
             seatPrices = configuration.seatPrices.sortedBy { it.seatId }
-        )
+        ).let { updated ->
+            if (updated == this) updated else updated.copy(configurationVersion = configurationVersion + 1)
+        }
 
     /**
      * Transitions the session from `DRAFT` (or a previous `FAILED` attempt)
@@ -289,6 +298,7 @@ data class Session(
                 salesCloseAt = configuration.salesCloseAt,
                 priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
                 seatPrices = configuration.seatPrices.sortedBy { it.seatId },
+                configurationVersion = 1,
                 version = 1
             )
         }
