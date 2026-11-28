@@ -129,55 +129,98 @@ async fn a_method_the_route_does_not_support_answers_405() {
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
 
-#[tokio::test]
-async fn provisioning_without_a_token_answers_401() {
-    let client = client(unreachable_database()).await;
+// ------------------------------------------------------------ authorization matrix
 
-    let response = client
-        .send(
+/// Every protected route with a valid token whose role it must refuse (L22 slide 63). Axum cannot list
+/// its routes, so the table is explicit: a new protected route must be added here.
+fn protected_routes(client: &Client) -> Vec<(&'static str, &'static str, String)> {
+    let organiser = crate::auth::tests::organiser_token();
+    vec![
+        (
             "PUT",
             "/internal/sessions/s1/inventory",
-            None,
-            None,
-            Some(json!({})),
-        )
-        .await;
-
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            client.customer.clone(),
+        ),
+        ("POST", "/sessions/s1/holds", organiser.clone()),
+        ("GET", "/holds/hold_1", organiser.clone()),
+        ("POST", "/orders", organiser.clone()),
+        ("GET", "/orders/ord_1", organiser),
+    ]
 }
 
 #[tokio::test]
-async fn provisioning_with_an_invalid_token_answers_401() {
+async fn every_protected_route_refuses_a_request_without_a_token_with_401() {
     let client = client(unreachable_database()).await;
 
-    let response = client
-        .send(
-            "PUT",
-            "/internal/sessions/s1/inventory",
-            Some("not-a-jwt"),
-            None,
-            Some(json!({})),
-        )
-        .await;
-
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    for (method, uri, _) in protected_routes(&client) {
+        let response = client
+            .send(method, uri, None, Some(HOLD_KEY), Some(json!({})))
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}"
+        );
+        assert!(
+            response.headers().contains_key("www-authenticate"),
+            "{method} {uri}"
+        );
+        assert_eq!(
+            json_of(response).await["code"],
+            "unauthorized",
+            "{method} {uri}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn provisioning_by_a_customer_answers_403() {
+async fn every_protected_route_refuses_an_invalid_token_with_401() {
     let client = client(unreachable_database()).await;
 
-    let response = client
-        .send(
-            "PUT",
-            "/internal/sessions/s1/inventory",
-            Some(&client.customer),
-            None,
-            Some(json!({})),
-        )
-        .await;
+    for (method, uri, _) in protected_routes(&client) {
+        let response = client
+            .send(
+                method,
+                uri,
+                Some("not-a-jwt"),
+                Some(HOLD_KEY),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}"
+        );
+        assert_eq!(
+            json_of(response).await["code"],
+            "unauthorized",
+            "{method} {uri}"
+        );
+    }
+}
 
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+#[tokio::test]
+async fn every_protected_route_refuses_a_token_without_the_required_role_with_403() {
+    let client = client(unreachable_database()).await;
+
+    for (method, uri, wrong_role) in protected_routes(&client) {
+        let response = client
+            .send(
+                method,
+                uri,
+                Some(&wrong_role),
+                Some(HOLD_KEY),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+        assert_eq!(
+            json_of(response).await["code"],
+            "forbidden",
+            "{method} {uri}"
+        );
+    }
 }
 
 #[tokio::test]

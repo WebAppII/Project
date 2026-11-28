@@ -459,6 +459,16 @@ vPRCOpQ/3pttHlRJhYEupvXZ\n\
         headers
     }
 
+    /// A valid token of an organiser: authenticated, but without the role of customers or of Catalogue.
+    pub(crate) fn organiser_token() -> String {
+        token(
+            &["ORGANIZER"],
+            Some("organiser-1"),
+            Algorithm::RS256,
+            Some("test-key"),
+        )
+    }
+
     pub(crate) async fn router_test_credentials() -> (JwtVerifier, String, String, String) {
         let verifier = verifier("http://127.0.0.1:1/".to_owned());
         *verifier.keys.write().await = Some(CachedKeys {
