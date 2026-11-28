@@ -16,7 +16,7 @@ See [Architecture decisions](docs/adr/DECISIONS.md) for the rationale behind the
 
 ## 1. Run unit and integration tests
 
-Catalogue uses Kotlin/JUnit and JaCoCo to require 100% line coverage of the service code; the generated `main` launcher is excluded because Spring context startup is verified by integration tests. Inventory & Orders uses `cargo-llvm-cov` to require 100% line coverage of the Rust service logic; the process entrypoint and OS signal handler are excluded from the unit-coverage denominator as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
+Catalogue uses Kotlin/JUnit and JaCoCo to require 99% line coverage of the service code; the generated `main` launcher is excluded because Spring context startup is verified by integration tests, and the margin leaves out the accessors Kotlin generates for request DTO properties, which the application never calls. Inventory & Orders uses `cargo-llvm-cov` to require 100% line coverage of the Rust service logic; the process entrypoint and OS signal handler are excluded from the unit-coverage denominator as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
 
 Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
 

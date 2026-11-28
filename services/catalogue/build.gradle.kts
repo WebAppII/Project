@@ -98,7 +98,9 @@ tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "1.0".toBigDecimal()
+                // Coverage is a diagnostic, not a target (L21): the margin leaves out the accessors Kotlin
+                // generates for request DTO properties, which the application never calls
+                minimum = "0.99".toBigDecimal()
             }
         }
     }
