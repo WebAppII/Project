@@ -4,6 +4,7 @@ import it.polito.wa2.catalogue.adapters.inbound.web.common.ApiHeaders
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions
 import it.polito.wa2.catalogue.adapters.inbound.web.common.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.callerOf
+import it.polito.wa2.catalogue.adapters.inbound.web.common.optionalCallerOf
 import it.polito.wa2.catalogue.adapters.inbound.web.common.parseParameter
 import it.polito.wa2.catalogue.application.sessions.SessionCommandService
 import it.polito.wa2.catalogue.application.sessions.SessionPublicationService
@@ -40,7 +41,8 @@ class SessionController(
     private val sessionPublicationService: SessionPublicationService,
 ) {
     /**
-     * Retrieves a single session by its identifier, validating the API version header
+     * Retrieves a single session by its identifier, as visible to the caller (non-public sessions only to
+     * their owner or an administrator, 404 otherwise), validating the API version header
      * and supporting conditional GET via `If-None-Match` / `ETag`. A public session (`READY`, of a
      * `PUBLISHED` event) may be cached for [SESSION_MAX_AGE]; any other session uses `no-store`.
      */
@@ -49,9 +51,10 @@ class SessionController(
         @PathVariable sessionId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
+        principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val session = sessionQueryService.getSession(parseSessionId(sessionId))
+        val session = sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
         val etagValue = etagOf(session.version)
         val cacheControl =
             if (sessionQueryService.isPublic(session)) {

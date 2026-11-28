@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.application.sessions
 
+import it.polito.wa2.catalogue.application.access.Caller
 import it.polito.wa2.catalogue.application.ports.outbound.EventPort
 import it.polito.wa2.catalogue.application.ports.outbound.SessionPort
 import it.polito.wa2.catalogue.domain.common.Page
@@ -23,11 +24,19 @@ class SessionQueryService(
     private val eventPort: EventPort
 ) {
     /**
-     * Retrieves a [Session] by [sessionId] or throws [SessionNotFoundException] if missing.
+     * Retrieves the [Session] [sessionId] as seen by [caller] (`null` for an anonymous request).
+     * A public session is visible to everyone; any other session only to its owner or an administrator.
+     * A missing session and one the caller cannot see both throw [SessionNotFoundException] (HTTP 404),
+     * so the response does not reveal that a non-public session exists.
      */
     @Transactional(readOnly = true)
-    fun getSession(sessionId: SessionId): Session =
-        sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
+    fun getVisibleSession(sessionId: SessionId, caller: Caller?): Session {
+        val session = sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
+        if (!isPublic(session) && caller?.canManage(session.organiserId) != true) {
+            throw SessionNotFoundException(sessionId)
+        }
+        return session
+    }
 
     /**
      * Whether [session] is public: `READY` and belonging to a `PUBLISHED` event. Only a public session
