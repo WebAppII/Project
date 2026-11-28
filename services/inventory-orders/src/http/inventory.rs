@@ -13,7 +13,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Problem, Result, body, version};
+use crate::error::{self, Problem, Result};
+use crate::{App, body, version};
 
 /// Creates the session inventory, accepts identical retries, and rejects conflicting configurations.
 pub(crate) async fn provision_session_inventory(
@@ -25,10 +26,9 @@ pub(crate) async fn provision_session_inventory(
     version(&headers)?;
     let data = body(payload)?;
 
-    let configuration_version = crate::service::validate_configuration(&data).ok_or(Problem(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "Invalid inventory configuration",
-    ))?;
+    let configuration_version = crate::service::validate_configuration(&data).ok_or(
+        Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration"),
+    )?;
 
     let created = crate::store::insert_configuration(&app.db, &id, &data).await?;
 
@@ -41,18 +41,21 @@ pub(crate) async fn provision_session_inventory(
     if created {
         return Ok((
             StatusCode::CREATED,
-            [("location", format!("/sessions/{id}/seats"))],
+            [
+                ("location", format!("/sessions/{id}/seats")),
+                ("cache-control", "no-store".to_owned()),
+            ],
             Json(response),
         )
             .into_response());
     }
 
     if configuration(&app, &id).await? == data {
-        return Ok(Json(response).into_response());
+        return Ok(([("cache-control", "no-store")], Json(response)).into_response());
     }
 
-    Err(Problem(
-        StatusCode::CONFLICT,
+    Err(Problem::new(
+        &error::INVENTORY_CONFIGURATION_CONFLICT,
         "Session already has a different configuration",
     ))
 }
@@ -61,7 +64,10 @@ pub(crate) async fn provision_session_inventory(
 async fn configuration(app: &App, id: &str) -> Result<Value> {
     crate::store::configuration(&app.db, id)
         .await?
-        .ok_or(Problem(StatusCode::NOT_FOUND, "Inventory not found"))
+        .ok_or(Problem::new(
+            &error::INVENTORY_NOT_FOUND,
+            "Inventory not found",
+        ))
 }
 
 #[derive(Deserialize)]
@@ -83,13 +89,13 @@ pub(crate) async fn seats(
     Path(id): Path<String>,
     headers: HeaderMap,
     query: std::result::Result<Query<Page>, QueryRejection>,
-) -> Result<Json<Value>> {
+) -> Result<Response> {
     version(&headers)?;
     let Query(page) =
-        query.map_err(|_| Problem(StatusCode::BAD_REQUEST, "Invalid query parameters"))?;
+        query.map_err(|_| Problem::new(&error::INVALID_PARAMETER, "Invalid query parameters"))?;
     if page.limit < 1 {
-        return Err(Problem(
-            StatusCode::UNPROCESSABLE_ENTITY,
+        return Err(Problem::new(
+            &error::VALIDATION_FAILED,
             "Limit must be positive",
         ));
     }
@@ -122,7 +128,10 @@ pub(crate) async fn seats(
         .filter(|offset| *offset <= seats.len());
 
     let Some(offset) = offset else {
-        return Err(Problem(StatusCode::BAD_REQUEST, "Invalid pagination"));
+        return Err(Problem::new(
+            &error::INVALID_PARAMETER,
+            "Invalid pagination cursor",
+        ));
     };
 
     let end = (offset + limit).min(seats.len());
@@ -141,11 +150,13 @@ pub(crate) async fn seats(
         })
         .collect();
 
-    Ok(Json(json!({
+    // Availability changes with every hold, so caches must not keep it (allocation is decided by createHold)
+    let page = json!({
         "sessionId": id,
         "configurationVersion": config["configurationVersion"],
         "items": items,
         "nextCursor": (end < seats.len()).then(|| URL_SAFE_NO_PAD.encode(end.to_string())),
         "limit": limit
-    })))
+    });
+    Ok(([("cache-control", "no-store")], Json(page)).into_response())
 }

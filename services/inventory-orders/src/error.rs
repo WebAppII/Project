@@ -1,42 +1,402 @@
-//! Maps application errors to HTTP problem responses.
+//! The single place where failures become RFC 9457 problem documents (L13).
+//!
+//! Each failure class has its own `type` URI, `title` and stable `code`, following the same
+//! conventions as Catalogue: `https://api.example.com/problems/<slug>` and a snake_case code.
+//! Handlers only report a [`Problem`]; the [`render_problems`] middleware serialises it.
 
-use axum::http::StatusCode;
+use axum::{
+    Json,
+    extract::rejection::JsonRejection,
+    http::{HeaderValue, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
 
-use crate::{Problem, service::ServiceError};
+use crate::service::ServiceError;
+
+const PROBLEM_BASE_URI: &str = "https://api.example.com/problems";
+
+/// A failure class: its status, title and stable code. The `type` URI is derived from the code.
+#[derive(Debug)]
+pub(crate) struct ProblemClass {
+    status: StatusCode,
+    title: &'static str,
+    code: &'static str,
+}
+
+macro_rules! problem_classes {
+    ($($name:ident = ($status:ident, $title:literal, $code:literal);)*) => {
+        $(pub(crate) const $name: ProblemClass = ProblemClass {
+            status: StatusCode::$status,
+            title: $title,
+            code: $code,
+        };)*
+    };
+}
+
+problem_classes! {
+    // 400: the request cannot be read or uses unsupported protocol options
+    UNSUPPORTED_API_VERSION = (BAD_REQUEST, "Unsupported API version", "unsupported_api_version");
+    MALFORMED_REQUEST = (BAD_REQUEST, "Malformed request", "malformed_request");
+    INVALID_PARAMETER = (BAD_REQUEST, "Invalid request parameter", "invalid_parameter");
+    INVALID_IDEMPOTENCY_KEY = (BAD_REQUEST, "Invalid Idempotency-Key", "invalid_idempotency_key");
+    // 401 / 403: identity and permissions
+    UNAUTHORIZED = (UNAUTHORIZED, "Authentication required", "unauthorized");
+    FORBIDDEN = (FORBIDDEN, "Forbidden", "forbidden");
+    // 404: the addressed resource does not exist or is not visible to the caller
+    NOT_FOUND = (NOT_FOUND, "Not found", "not_found");
+    INVENTORY_NOT_FOUND = (NOT_FOUND, "Inventory not found", "inventory_not_found");
+    SEAT_NOT_FOUND = (NOT_FOUND, "Seat not found", "seat_not_found");
+    HOLD_NOT_FOUND = (NOT_FOUND, "Hold not found", "hold_not_found");
+    ORDER_NOT_FOUND = (NOT_FOUND, "Order not found", "order_not_found");
+    METHOD_NOT_ALLOWED = (METHOD_NOT_ALLOWED, "Method not allowed", "method_not_allowed");
+    // 409: contention with the current state
+    SEAT_ALREADY_RESERVED = (CONFLICT, "Seat already reserved", "seat_already_reserved");
+    CUSTOMER_HOLD_LIMIT_EXCEEDED = (CONFLICT, "Customer hold limit exceeded", "customer_hold_limit_exceeded");
+    HOLD_INACTIVE = (CONFLICT, "Hold no longer active", "hold_inactive");
+    IDEMPOTENCY_KEY_IN_PROGRESS = (CONFLICT, "Request in progress", "idempotency_key_in_progress");
+    INVENTORY_CONFIGURATION_CONFLICT = (CONFLICT, "Inventory configuration conflict", "inventory_configuration_conflict");
+    // 410: the sales window of the session is not open
+    SALES_CLOSED = (GONE, "Sales closed", "sales_closed");
+    // 413 / 415: body limits and media type
+    CONTENT_TOO_LARGE = (PAYLOAD_TOO_LARGE, "Content too large", "content_too_large");
+    UNSUPPORTED_MEDIA_TYPE = (UNSUPPORTED_MEDIA_TYPE, "Unsupported media type", "unsupported_media_type");
+    // 422: well-formed request that breaks a validation rule
+    VALIDATION_FAILED = (UNPROCESSABLE_ENTITY, "Validation failed", "validation_failed");
+    IDEMPOTENCY_KEY_REUSED = (UNPROCESSABLE_ENTITY, "Idempotency-Key reused", "idempotency_key_reused");
+    // 5xx: our failures and unavailable dependencies
+    INTERNAL_ERROR = (INTERNAL_SERVER_ERROR, "Internal server error", "internal_error");
+    REQUEST_TIMEOUT = (SERVICE_UNAVAILABLE, "Request timed out", "request_timeout");
+    IDENTITY_PROVIDER_UNAVAILABLE = (SERVICE_UNAVAILABLE, "Identity provider unavailable", "identity_provider_unavailable");
+}
+
+/// A failure reported by a handler: its class, a human-readable detail for this occurrence and,
+/// for authentication failures, the `WWW-Authenticate` challenge (RFC 6750 §3).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Problem {
+    class: &'static ProblemClass,
+    detail: &'static str,
+    challenge: Option<&'static str>,
+}
+
+impl Problem {
+    pub(crate) const fn new(class: &'static ProblemClass, detail: &'static str) -> Self {
+        Self {
+            class,
+            detail,
+            challenge: None,
+        }
+    }
+
+    /// Sets the `WWW-Authenticate` value sent with this problem.
+    pub(crate) const fn with_challenge(mut self, challenge: &'static str) -> Self {
+        self.challenge = Some(challenge);
+        self
+    }
+}
+
+pub(crate) type Result<T> = std::result::Result<T, Problem>;
+
+impl IntoResponse for Problem {
+    /// Attaches the problem to the response so [`render_problems`] can add the request path as `instance`.
+    fn into_response(self) -> Response {
+        let mut response = self.class.status.into_response();
+        response.extensions_mut().insert(self);
+        response
+    }
+}
+
+/// Renders attached problems as `application/problem+json`, using the request path as the instance.
+pub(crate) async fn render_problems(request: axum::extract::Request, next: Next) -> Response {
+    let instance = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    let Some(Problem {
+        class,
+        detail,
+        challenge,
+    }) = response.extensions_mut().remove::<Problem>()
+    else {
+        return response;
+    };
+
+    let slug = class.code.replace('_', "-");
+    let mut rendered = (
+        class.status,
+        [(header::CONTENT_TYPE, "application/problem+json")],
+        Json(json!({
+            "type": format!("{PROBLEM_BASE_URI}/{slug}"),
+            "title": class.title,
+            "status": class.status.as_u16(),
+            "detail": detail,
+            "instance": instance,
+            "code": class.code
+        })),
+    )
+        .into_response();
+
+    // RFC 9110 §15.5.2: every 401 carries a challenge; a bare `Bearer` when none is more specific
+    let challenge = challenge.or((class.status == StatusCode::UNAUTHORIZED).then_some("Bearer"));
+    if let Some(challenge) = challenge {
+        rendered.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static(challenge),
+        );
+    }
+    rendered
+}
+
+/// Turns a panic in a handler into an opaque 500 problem document (L13: `CatchPanicLayer`),
+/// so the process keeps serving and the client only learns the failure class.
+pub(crate) fn panic_to_problem(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("unknown panic");
+    eprintln!("Handler panicked: {message}");
+    Problem::new(&INTERNAL_ERROR, "An unexpected internal error occurred").into_response()
+}
+
+/// Bounds the time spent on a request (L13: timeout budgets). A request still running when the
+/// deadline expires is cancelled and answered with a 503 problem document.
+pub(crate) async fn enforce_timeout(
+    axum::extract::State(budget): axum::extract::State<std::time::Duration>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    match tokio::time::timeout(budget, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => Problem::new(
+            &REQUEST_TIMEOUT,
+            "The request did not complete within its time budget",
+        )
+        .into_response(),
+    }
+}
+
+/// Answers requests to unknown paths with the same problem format.
+pub(crate) async fn route_not_found() -> Problem {
+    Problem::new(&NOT_FOUND, "No resource matches the request path")
+}
+
+/// Answers unsupported methods on known paths with the same problem format.
+pub(crate) async fn method_not_allowed() -> Problem {
+    Problem::new(
+        &METHOD_NOT_ALLOWED,
+        "The method is not supported for this resource",
+    )
+}
+
+impl From<JsonRejection> for Problem {
+    /// Classifies body extraction failures by the status Axum assigns to them.
+    fn from(rejection: JsonRejection) -> Self {
+        match rejection.status() {
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => Self::new(
+                &UNSUPPORTED_MEDIA_TYPE,
+                "Content-Type must be application/json",
+            ),
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                Self::new(&CONTENT_TOO_LARGE, "Request body is too large")
+            }
+            StatusCode::UNPROCESSABLE_ENTITY => Self::new(
+                &VALIDATION_FAILED,
+                "Request body does not match the expected schema",
+            ),
+            _ => Self::new(&MALFORMED_REQUEST, "Request body is not valid JSON"),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Problem {
+    /// Logs the database error and returns only the failure class to the client.
+    fn from(error: sqlx::Error) -> Self {
+        eprintln!("Database operation failed: {error}");
+        Self::new(&INTERNAL_ERROR, "An unexpected internal error occurred")
+    }
+}
 
 impl From<ServiceError> for Problem {
-    /// Converts a service error into the HTTP status and detail returned to the client.
+    /// Converts a service error into its problem class and detail.
     fn from(error: ServiceError) -> Self {
         use ServiceError::*;
 
-        let (status, message) = match error {
-            InvalidSeatSelection => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Supply 1 to 10 distinct seats",
+        match error {
+            InvalidSeatSelection => Self::new(&VALIDATION_FAILED, "Supply 1 to 10 distinct seats"),
+            HoldInProgress => Self::new(
+                &IDEMPOTENCY_KEY_IN_PROGRESS,
+                "Hold request still in progress",
             ),
-            HoldInProgress => (StatusCode::CONFLICT, "Hold request still in progress"),
-            InventoryNotFound => (StatusCode::NOT_FOUND, "Inventory not found"),
-            HoldKeyReused => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Key reused with different seats",
-            ),
-            SalesClosed => (StatusCode::GONE, "Sales window is closed"),
-            SeatAlreadyReserved => (
-                StatusCode::CONFLICT,
+            InventoryNotFound => Self::new(&INVENTORY_NOT_FOUND, "Inventory not found"),
+            HoldKeyReused => Self::new(&IDEMPOTENCY_KEY_REUSED, "Key reused with different seats"),
+            SalesClosed => Self::new(&SALES_CLOSED, "Sales window is closed"),
+            SeatAlreadyReserved => Self::new(
+                &SEAT_ALREADY_RESERVED,
                 "At least one seat is already reserved",
             ),
-            CustomerHoldLimitExceeded => (StatusCode::CONFLICT, "Customer hold limit exceeded"),
-            SeatNotFound => (StatusCode::NOT_FOUND, "Seat not found"),
-            OrderInProgress => (StatusCode::CONFLICT, "Order request still in progress"),
-            OrderKeyReused => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Key reused with a different hold",
+            CustomerHoldLimitExceeded => Self::new(
+                &CUSTOMER_HOLD_LIMIT_EXCEEDED,
+                "Active holds would exceed 10 seats for this session",
             ),
-            HoldNotFound => (StatusCode::NOT_FOUND, "Hold not found"),
-            HoldInactive => (StatusCode::CONFLICT, "Hold is no longer active"),
-            Database(error) => return Self::from(error),
-        };
+            SeatNotFound => Self::new(&SEAT_NOT_FOUND, "Seat not found"),
+            OrderInProgress => Self::new(
+                &IDEMPOTENCY_KEY_IN_PROGRESS,
+                "Order request still in progress",
+            ),
+            OrderKeyReused => {
+                Self::new(&IDEMPOTENCY_KEY_REUSED, "Key reused with a different hold")
+            }
+            HoldNotFound => Self::new(&HOLD_NOT_FOUND, "Hold not found"),
+            HoldInactive => Self::new(&HOLD_INACTIVE, "Hold is no longer active"),
+            Database(error) => Self::from(error),
+        }
+    }
+}
 
-        Self(status, message)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, body::Body, http::Request, routing::get};
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    async fn seat_taken() -> Problem {
+        Problem::from(ServiceError::SeatAlreadyReserved)
+    }
+
+    async fn no_token() -> Problem {
+        Problem::new(&UNAUTHORIZED, "Invalid or missing bearer token")
+    }
+
+    async fn invalid_token() -> crate::auth::AuthError {
+        crate::auth::AuthError::InvalidToken
+    }
+
+    async fn wrong_role() -> crate::auth::AuthError {
+        crate::auth::AuthError::Forbidden("Missing customer role")
+    }
+
+    async fn missing_token() -> crate::auth::AuthError {
+        crate::auth::AuthError::MissingToken
+    }
+
+    fn app() -> Router {
+        Router::new()
+            .route("/seat", get(seat_taken))
+            .route("/auth", get(no_token))
+            .route("/auth/missing", get(missing_token))
+            .route("/auth/invalid", get(invalid_token))
+            .route("/auth/role", get(wrong_role))
+            .fallback(route_not_found)
+            .method_not_allowed_fallback(method_not_allowed)
+            .layer(axum::middleware::from_fn(render_problems))
+    }
+
+    async fn call(method: &str, path: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, headers, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// A domain conflict carries its own type, title and stable code, not a generic CONFLICT.
+    #[tokio::test]
+    async fn domain_failure_is_rendered_with_its_own_class() {
+        let (status, headers, body) = call("GET", "/seat").await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/problem+json");
+        assert_eq!(
+            body["type"],
+            "https://api.example.com/problems/seat-already-reserved"
+        );
+        assert_eq!(body["title"], "Seat already reserved");
+        assert_eq!(body["status"], 409);
+        assert_eq!(body["code"], "seat_already_reserved");
+        assert_eq!(body["instance"], "/seat");
+    }
+
+    /// Distinct 409 causes are distinguishable by code.
+    #[test]
+    fn conflicts_have_distinct_codes() {
+        let codes = [
+            ServiceError::SeatAlreadyReserved,
+            ServiceError::CustomerHoldLimitExceeded,
+            ServiceError::HoldInProgress,
+            ServiceError::HoldInactive,
+        ]
+        .map(|error| Problem::from(error).class.code);
+
+        assert_eq!(
+            codes,
+            [
+                "seat_already_reserved",
+                "customer_hold_limit_exceeded",
+                "idempotency_key_in_progress",
+                "hold_inactive"
+            ]
+        );
+    }
+
+    /// A 401 includes the Bearer challenge.
+    #[tokio::test]
+    async fn unauthorized_includes_bearer_challenge() {
+        let (status, headers, body) = call("GET", "/auth").await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
+        assert_eq!(body["code"], "unauthorized");
+    }
+
+    /// RFC 6750 §3.1: no error code without credentials, invalid_token and insufficient_scope otherwise.
+    #[tokio::test]
+    async fn auth_failures_carry_rfc6750_challenges() {
+        let (status, headers, body) = call("GET", "/auth/missing").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(headers[header::WWW_AUTHENTICATE], "Bearer");
+        assert_eq!(body["code"], "unauthorized");
+
+        let (status, headers, body) = call("GET", "/auth/invalid").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let challenge = headers[header::WWW_AUTHENTICATE].to_str().unwrap();
+        assert!(
+            challenge.starts_with(r#"Bearer error="invalid_token""#),
+            "{challenge}"
+        );
+        assert_eq!(body["code"], "unauthorized");
+
+        let (status, headers, body) = call("GET", "/auth/role").await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let challenge = headers[header::WWW_AUTHENTICATE].to_str().unwrap();
+        assert!(
+            challenge.starts_with(r#"Bearer error="insufficient_scope""#),
+            "{challenge}"
+        );
+        assert_eq!(body["code"], "forbidden");
+        assert_eq!(body["detail"], "Missing customer role");
+    }
+
+    /// Unknown paths and unsupported methods use the same format.
+    #[tokio::test]
+    async fn router_fallbacks_are_problem_documents() {
+        let (status, _, body) = call("GET", "/missing").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+
+        let (status, _, body) = call("POST", "/seat").await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(body["code"], "method_not_allowed");
     }
 }

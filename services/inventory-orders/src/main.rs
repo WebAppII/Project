@@ -10,70 +10,22 @@ mod store;
 use axum::{
     Json, Router,
     extract::rejection::JsonRejection,
-    http::{HeaderMap, StatusCode},
-    middleware::{self, Next, from_fn_with_state},
-    response::{IntoResponse, Response},
+    http::HeaderMap,
+    middleware::{self, from_fn_with_state},
     routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
+use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth::{JwtVerifier, require_inventory_provisioner};
+use crate::error::{Problem, Result};
 
 #[derive(Clone)]
 struct App {
     db: PgPool,
     verifier: JwtVerifier,
-}
-
-#[derive(Clone, Debug)]
-struct Problem(StatusCode, &'static str);
-
-type Result<T> = std::result::Result<T, Problem>;
-
-impl IntoResponse for Problem {
-    /// Attaches the problem to the response so the middleware can render it as JSON.
-    fn into_response(self) -> Response {
-        let mut response = self.0.into_response();
-        response.extensions_mut().insert(self);
-        response
-    }
-}
-
-/// Renders attached errors as Problem Details using the request path as the instance.
-async fn render_problems(request: axum::extract::Request, next: Next) -> Response {
-    let instance = request.uri().path().to_owned();
-    let mut response = next.run(request).await;
-    if let Some(problem) = response.extensions_mut().remove::<Problem>() {
-        let title = problem.0.canonical_reason().unwrap_or("Request failed");
-        let code = title.to_ascii_uppercase().replace([' ', '-'], "_");
-        return (
-            problem.0,
-            [("content-type", "application/problem+json")],
-            Json(json!({
-                "type": "about:blank",
-                "title": title,
-                "status": problem.0.as_u16(),
-                "code": code,
-                "instance": instance,
-                "detail": problem.1
-            })),
-        )
-            .into_response();
-    }
-    response
-}
-
-impl From<sqlx::Error> for Problem {
-    /// Logs the database error and returns a generic internal server error to the client.
-    fn from(error: sqlx::Error) -> Self {
-        eprintln!("Database operation failed: {error}");
-        Self(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database operation failed",
-        )
-    }
 }
 
 /// Accepts API version 1.0 or an omitted version header.
@@ -82,16 +34,17 @@ fn version(headers: &HeaderMap) -> Result<()> {
         .get("x-api-version")
         .is_some_and(|value| value != "1.0")
     {
-        return Err(Problem(StatusCode::BAD_REQUEST, "Unsupported API version"));
+        return Err(Problem::new(
+            &error::UNSUPPORTED_API_VERSION,
+            "Supported X-API-Version is 1.0",
+        ));
     }
     Ok(())
 }
 
 /// Extracts the parsed JSON body and converts Axum rejections into API errors.
 fn body<T>(payload: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
-    payload
-        .map(|Json(value)| value)
-        .map_err(|error| Problem(error.status(), "Invalid JSON request"))
+    payload.map(|Json(value)| value).map_err(Problem::from)
 }
 
 /// Parses a EUR amount into integer cents with overflow checks.
@@ -133,8 +86,15 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .expect("PORT must be a valid port number");
 
     let database_url = std::env::var("DATABASE_URL")?;
+    // Timeout budget (L13): the caller (Catalogue) waits 5 s, so this service gives up earlier,
+    // and waiting for a pooled connection takes only part of the request budget.
+    let request_timeout = Duration::from_millis(env_millis("REQUEST_TIMEOUT_MS", 4000));
     let db = PgPoolOptions::new()
         .max_connections(12)
+        .acquire_timeout(Duration::from_millis(env_millis(
+            "DB_ACQUIRE_TIMEOUT_MS",
+            3000,
+        )))
         .connect(&database_url)
         .await?;
 
@@ -161,7 +121,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/orders", post(orders::create))
         .route("/orders/{id}", get(orders::get))
         .merge(internal_routes)
-        .layer(middleware::from_fn(render_problems))
+        .fallback(error::route_not_found)
+        .method_not_allowed_fallback(error::method_not_allowed)
+        // Layers run outside-in from the last one: problems are rendered for timeouts and panics too
+        .layer(CatchPanicLayer::custom(error::panic_to_problem))
+        .layer(from_fn_with_state(request_timeout, error::enforce_timeout))
+        .layer(middleware::from_fn(error::render_problems))
         .with_state(App { db, verifier });
 
     let address = SocketAddr::from(([0, 0, 0, 0], port));
@@ -172,5 +137,46 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     println!("Inventory & Orders listening on {address}");
 
-    axum::serve(listener, app).await.map_err(Into::into)
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .map_err(Into::into)
+}
+
+/// Reads a duration in milliseconds from the environment, falling back to [default].
+fn env_millis(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .map(|value| {
+            value
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} must be a number of milliseconds"))
+        })
+        .unwrap_or(default)
+}
+
+/// Completes on Ctrl+C or SIGTERM (sent by `docker compose stop`), so in-flight requests can finish
+/// and their transactions commit before the process exits (L10).
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("Could not install the Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("Could not install the SIGTERM handler")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+    println!("Shutdown signal received, draining in-flight requests");
 }

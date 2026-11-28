@@ -9,23 +9,15 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{App, Problem, Result, auth::AuthError, body, version};
+use crate::error::{self, Problem, Result};
+use crate::{App, body, version};
 
 /// Authenticates the customer and returns the token subject used for ownership checks.
 pub(crate) async fn customer_id(app: &App, headers: &HeaderMap) -> Result<String> {
     app.verifier
         .authenticate_customer(headers)
         .await
-        .map_err(|error| match error {
-            AuthError::Unauthorized => {
-                Problem(StatusCode::UNAUTHORIZED, "Invalid or missing bearer token")
-            }
-            AuthError::Forbidden => Problem(StatusCode::FORBIDDEN, "Missing customer role"),
-            AuthError::Unavailable => Problem(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Identity provider unavailable",
-            ),
-        })
+        .map_err(Problem::from)
 }
 
 #[derive(Deserialize)]
@@ -65,9 +57,9 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String> {
                     }
                 })
         })
-        .ok_or(Problem(
-            StatusCode::BAD_REQUEST,
-            "Valid Idempotency-Key required",
+        .ok_or(Problem::new(
+            &error::INVALID_IDEMPOTENCY_KEY,
+            "Idempotency-Key must be a UUID",
         ))
         .map(str::to_ascii_lowercase)
 }
@@ -95,14 +87,14 @@ pub(crate) async fn get_hold(
 ) -> Result<Response> {
     version(&headers)?;
     let owner = customer_id(&app, &headers).await?;
-    let missing = Problem(StatusCode::NOT_FOUND, "Hold not found");
+    let missing = Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
     let id = id
         .strip_prefix("hold_")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or(missing)?;
     let (mut response, expired, converted) = crate::store::find_hold(&app.db, id, &owner)
         .await?
-        .ok_or(Problem(StatusCode::NOT_FOUND, "Hold not found"))?;
+        .ok_or(missing)?;
 
     // The stored response is the original creation snapshot.
     // Reflect expiry or conversion in the current state and ETag.

@@ -1,15 +1,13 @@
 //! Verifies Keycloak access tokens using cached public keys and checks caller roles.
 
 use axum::{
-    Json,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
-use serde_json::json;
 use std::{
     collections::HashMap,
     env,
@@ -17,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, RwLock};
+
+use crate::error::{self, Problem};
 
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(60);
 const PROVISIONER_ROLE: &str = "INVENTORY_PROVISIONER";
@@ -93,12 +93,12 @@ impl JwtVerifier {
         &self,
         headers: &axum::http::HeaderMap,
     ) -> Result<String, AuthError> {
-        let token = bearer_token(headers).ok_or(AuthError::Unauthorized)?;
+        let token = bearer_token(headers).ok_or(AuthError::MissingToken)?;
         let claims = self.verify(token).await?;
         let customer_id = claims
             .sub
             .filter(|id| !id.trim().is_empty())
-            .ok_or(AuthError::Unauthorized)?;
+            .ok_or(AuthError::InvalidToken)?;
 
         if !claims
             .realm_access
@@ -106,7 +106,7 @@ impl JwtVerifier {
             .iter()
             .any(|role| role == "CUSTOMER")
         {
-            return Err(AuthError::Forbidden);
+            return Err(AuthError::Forbidden("Missing customer role"));
         }
 
         Ok(customer_id)
@@ -114,12 +114,12 @@ impl JwtVerifier {
 
     /// Verifies the token signature and checks its issuer, audience, and expiry.
     async fn verify(&self, token: &str) -> Result<AccessTokenClaims, AuthError> {
-        let header = decode_header(token).map_err(|_| AuthError::Unauthorized)?;
+        let header = decode_header(token).map_err(|_| AuthError::InvalidToken)?;
         if header.alg != Algorithm::RS256 {
-            return Err(AuthError::Unauthorized);
+            return Err(AuthError::InvalidToken);
         }
 
-        let kid = header.kid.ok_or(AuthError::Unauthorized)?;
+        let kid = header.kid.ok_or(AuthError::InvalidToken)?;
         let key = self.decoding_key(&kid).await?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[self.issuer.as_str()]);
@@ -127,7 +127,7 @@ impl JwtVerifier {
 
         decode::<AccessTokenClaims>(token, &key, &validation)
             .map(|data| data.claims)
-            .map_err(|_| AuthError::Unauthorized)
+            .map_err(|_| AuthError::InvalidToken)
     }
 
     /// Finds the public key matching the token's key ID and refreshes the cache when needed.
@@ -143,7 +143,7 @@ impl JwtVerifier {
                             DecodingKey::from_rsa_components(modulus, exponent)
                                 .map_err(|_| AuthError::Unavailable)
                         })
-                        .unwrap_or(Err(AuthError::Unauthorized));
+                        .unwrap_or(Err(AuthError::InvalidToken));
                 }
             }
         }
@@ -160,7 +160,7 @@ impl JwtVerifier {
                             DecodingKey::from_rsa_components(modulus, exponent)
                                 .map_err(|_| AuthError::Unavailable)
                         })
-                        .unwrap_or(Err(AuthError::Unauthorized));
+                        .unwrap_or(Err(AuthError::InvalidToken));
                 }
             }
         }
@@ -204,29 +204,28 @@ impl JwtVerifier {
                 DecodingKey::from_rsa_components(modulus, exponent)
                     .map_err(|_| AuthError::Unavailable)
             })
-            .unwrap_or(Err(AuthError::Unauthorized))
+            .unwrap_or(Err(AuthError::InvalidToken))
     }
 }
 
 /// Requires a valid access token with the inventory provisioner role before forwarding the request.
+/// Failures are reported as [`Problem`]s and rendered by the shared problem middleware.
 pub async fn require_inventory_provisioner(
     State(verifier): State<JwtVerifier>,
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    let instance = request.uri().path();
-
     let Some(token) = bearer_token(request.headers()) else {
-        return AuthError::Unauthorized.into_problem_response(instance);
+        return AuthError::MissingToken.into_response();
     };
 
     let claims = match verifier.verify(token).await {
         Ok(claims) => claims,
-        Err(error) => return error.into_problem_response(instance),
+        Err(error) => return error.into_response(),
     };
 
     if !has_inventory_provisioner_role(&claims) {
-        return AuthError::Forbidden.into_problem_response(instance);
+        return AuthError::Forbidden("Missing inventory provisioner role").into_response();
     }
 
     next.run(request).await
@@ -255,54 +254,51 @@ fn has_inventory_provisioner_role(claims: &AccessTokenClaims) -> bool {
 /// Describes failures when verifying an access token or checking a caller's role.
 #[derive(Debug)]
 pub enum AuthError {
-    Unauthorized,
-    Forbidden,
+    /// No bearer token in the request.
+    MissingToken,
+    /// A token is present but its signature, issuer, audience, expiry or subject is not valid.
+    InvalidToken,
+    /// The token is valid but lacks the role the operation requires.
+    Forbidden(&'static str),
+    /// The signing keys could not be fetched from Keycloak.
     Unavailable,
 }
 
-impl AuthError {
-    /// Builds a problem response using the request path and adds a Bearer challenge for 401 errors.
-    fn into_problem_response(self, instance: &str) -> Response {
-        let (status, code, detail) = match self {
-            Self::Unauthorized => (
-                StatusCode::UNAUTHORIZED,
-                "UNAUTHORIZED",
-                "Invalid or missing bearer token",
-            ),
-            Self::Forbidden => (
-                StatusCode::FORBIDDEN,
-                "FORBIDDEN",
-                "Missing inventory provisioner role",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "SERVICE_UNAVAILABLE",
+/// Challenges sent with authentication failures, with the RFC 6750 §3.1 error codes
+/// (the same values Spring Security sends from Catalogue).
+const INVALID_TOKEN_CHALLENGE: &str =
+    r#"Bearer error="invalid_token", error_description="The access token is invalid or expired""#;
+const INSUFFICIENT_SCOPE_CHALLENGE: &str = r#"Bearer error="insufficient_scope", error_description="The request requires higher privileges than provided by the access token.""#;
+
+impl From<AuthError> for Problem {
+    /// Maps an authentication or authorisation failure to its problem class and challenge.
+    fn from(error: AuthError) -> Self {
+        match error {
+            // RFC 6750 §3.1: a request without credentials gets a bare challenge, with no error code
+            AuthError::MissingToken => {
+                Problem::new(&error::UNAUTHORIZED, "A bearer token is required")
+                    .with_challenge("Bearer")
+            }
+            AuthError::InvalidToken => Problem::new(
+                &error::UNAUTHORIZED,
+                "The bearer token is invalid or expired",
+            )
+            .with_challenge(INVALID_TOKEN_CHALLENGE),
+            AuthError::Forbidden(detail) => {
+                Problem::new(&error::FORBIDDEN, detail).with_challenge(INSUFFICIENT_SCOPE_CHALLENGE)
+            }
+            AuthError::Unavailable => Problem::new(
+                &error::IDENTITY_PROVIDER_UNAVAILABLE,
                 "Identity provider unavailable",
             ),
-        };
-
-        let mut response = (
-            status,
-            [(header::CONTENT_TYPE, "application/problem+json")],
-            Json(json!({
-                "type": "about:blank",
-                "title": status.canonical_reason().unwrap_or("Request failed"),
-                "status": status.as_u16(),
-                "code": code,
-                "instance": instance,
-                "detail": detail
-            })),
-        )
-            .into_response();
-
-        if status == StatusCode::UNAUTHORIZED {
-            response.headers_mut().insert(
-                header::WWW_AUTHENTICATE,
-                header::HeaderValue::from_static("Bearer"),
-            );
         }
+    }
+}
 
-        response
+impl IntoResponse for AuthError {
+    /// Renders the failure through the shared problem middleware.
+    fn into_response(self) -> Response {
+        Problem::from(self).into_response()
     }
 }
 

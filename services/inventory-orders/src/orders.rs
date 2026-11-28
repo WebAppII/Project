@@ -9,8 +9,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::error::{self, Problem, Result};
 use crate::http::holds::{customer_id, idempotency_key};
-use crate::{App, Problem, Result, body, version};
+use crate::{App, body, version};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -46,7 +47,7 @@ pub(super) async fn create(
         .hold_id
         .strip_prefix("hold_")
         .and_then(|value| value.parse::<i64>().ok())
-        .ok_or(Problem(StatusCode::NOT_FOUND, "Hold not found"))?;
+        .ok_or(Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
     let order_id =
         crate::service::create_order(&app.db, &customer, &key, hold_id, &request.hold_id).await?;
     Ok(created(order_id))
@@ -63,10 +64,10 @@ pub(super) async fn get(
     let id = id
         .strip_prefix("ord_")
         .and_then(|id| id.parse::<i64>().ok())
-        .ok_or(Problem(StatusCode::NOT_FOUND, "Order not found"))?;
+        .ok_or(Problem::new(&error::ORDER_NOT_FOUND, "Order not found"))?;
     let order = crate::store::find_order(&app.db, id, &customer)
         .await?
-        .ok_or(Problem(StatusCode::NOT_FOUND, "Order not found"))?;
+        .ok_or(Problem::new(&error::ORDER_NOT_FOUND, "Order not found"))?;
     Ok((
         [("cache-control", "no-store"), ("etag", "\"1\"")],
         Json(order),
