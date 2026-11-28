@@ -2,7 +2,7 @@ name: M3 integration
 
 on:
   push:
-    branches: [main, catalogue, inventory-orders, tests]
+    branches: [main, catalogue, 'milestone/m3', tests]
   pull_request:
     branches: [main]
   workflow_dispatch:
