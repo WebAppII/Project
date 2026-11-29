@@ -178,6 +178,21 @@ async fn every_protected_route_refuses_a_request_without_a_token_with_401() {
 }
 
 #[tokio::test]
+async fn a_protected_route_rejects_an_unsupported_api_version_before_authentication() {
+    let client = client(unreachable_database()).await;
+    let request = Request::builder()
+        .uri("/holds/hold_1")
+        .header("x-api-version", "2.0")
+        .body(Body::empty())
+        .unwrap();
+
+    let response = client.app.oneshot(request).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_of(response).await["code"], "unsupported_api_version");
+}
+
+#[tokio::test]
 async fn every_protected_route_refuses_an_invalid_token_with_401() {
     let client = client(unreachable_database()).await;
 
@@ -302,6 +317,33 @@ async fn a_hold_reports_multiple_seat_id_violations() {
     assert_eq!(problem["errors"].as_array().unwrap().len(), 2);
     assert_eq!(problem["errors"][0]["field"], "seatIds[0]");
     assert_eq!(problem["errors"][1]["field"], "seatIds[2]");
+}
+
+#[tokio::test]
+async fn an_empty_hold_basket_answers_422() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": []})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = json_of(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(
+        problem["errors"],
+        json!([{
+            "field": "seatIds",
+            "code": "invalid_value",
+            "detail": "must contain 1 to 10 seat IDs"
+        }])
+    );
 }
 
 #[tokio::test]
@@ -445,11 +487,87 @@ async fn an_invalid_pagination_cursor_answers_400() {
     client.provision("s1", open_inventory(2)).await;
 
     // Not base64; base64 of a number that is not an offset of the list
-    for cursor in ["not-valid", "_w"] {
+    for cursor in ["not-valid", "_w", "YWJj"] {
         let response = client
             .get(&format!("/sessions/s1/seats?cursor={cursor}"), None)
             .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{cursor}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    let cursor = URL_SAFE_NO_PAD.encode("1");
+    let response = client
+        .get(
+            &format!("/sessions/s1/seats?sector=Main&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = json_of(response).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["seatId"], "seat-02");
+    assert_eq!(page["nextCursor"], Value::Null);
+
+    let cursor = URL_SAFE_NO_PAD.encode("2");
+    let response = client
+        .get(
+            &format!("/sessions/s1/seats?sector=Main&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = json_of(response).await;
+    assert_eq!(page["items"], json!([]));
+    assert_eq!(page["nextCursor"], Value::Null);
+
+    for offset in ["3", "9223372036854775808"] {
+        let cursor = URL_SAFE_NO_PAD.encode(offset);
+        let response = client
+            .get(
+                &format!("/sessions/s1/seats?sector=Main&cursor={cursor}"),
+                None,
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "offset={offset}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn seat_cursors_require_an_existing_anchor_in_the_requested_sector() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    for (anchor, sector) in [("missing", "Main"), ("seat-01", "Other")] {
+        let cursor = URL_SAFE_NO_PAD.encode(format!("seat:{anchor}"));
+        let response = client
+            .get(
+                &format!("/sessions/s1/seats?sector={sector}&cursor={cursor}"),
+                None,
+            )
+            .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "{anchor}/{sector}"
+        );
+        assert_eq!(json_of(response).await["code"], "invalid_parameter");
     }
 }
 

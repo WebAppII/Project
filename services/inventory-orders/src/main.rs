@@ -357,35 +357,28 @@ mod tests {
             body::Body,
             http::{Request, StatusCode},
         };
-        use std::{
-            io,
-            sync::{Arc, Mutex},
-        };
+        use std::{fs::OpenOptions, sync::Arc};
         use tower::ServiceExt;
         use tracing::instrument::WithSubscriber;
-
-        struct LogWriter(Arc<Mutex<Vec<u8>>>);
-
-        impl io::Write for LogWriter {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
 
         async fn failing_handler() -> StatusCode {
             panic!("test handler failure");
         }
 
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let output = Arc::clone(&logs);
+        let log_path = std::env::temp_dir().join(format!(
+            "inventory-orders-panic-{}-{}.log",
+            std::process::id(),
+            rand::random::<u64>(),
+        ));
+        let log_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&log_path)
+            .unwrap();
+
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
-            .with_writer(move || LogWriter(Arc::clone(&output)))
+            .with_writer(Arc::new(log_file))
             .finish();
 
         let app = axum::Router::new()
@@ -410,8 +403,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(response.headers()["x-request-id"], "l13-test-500");
 
-        let captured = logs.lock().unwrap();
-        let log = String::from_utf8_lossy(&captured);
+        let log = std::fs::read_to_string(&log_path).unwrap();
+        std::fs::remove_file(&log_path).unwrap();
         assert!(
             log.lines().any(|line| {
                 line.contains("ERROR")

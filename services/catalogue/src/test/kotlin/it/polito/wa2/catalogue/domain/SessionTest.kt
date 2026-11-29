@@ -30,6 +30,15 @@ import kotlin.test.assertNull
 
 /** A session: its configuration rules, its creation and reconfiguration, and the provisioning lifecycle (L15). */
 class SessionTest {
+
+    @Test
+    fun `an unknown session status is rejected`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            SessionStatus.fromName("UNKNOWN")
+        }
+
+        assertEquals("Unknown session status 'UNKNOWN'", error.message)
+    }
     private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat("seat-2", "Main", "A", "2")))
     private val draft = draftSession()
 

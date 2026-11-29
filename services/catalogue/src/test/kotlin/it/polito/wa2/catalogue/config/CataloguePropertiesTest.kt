@@ -3,12 +3,27 @@ package it.polito.wa2.catalogue.config
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.springframework.http.HttpHeaders
 import org.springframework.util.unit.DataSize
 import org.springframework.web.servlet.config.annotation.CorsRegistry
 
 class CataloguePropertiesTest {
+
+    @Test
+    fun `a lease equal to the combined outbound timeouts is rejected`() {
+        val error = assertFailsWith<IllegalArgumentException> {
+            CatalogueProperties(
+                inventoryOrders = CatalogueProperties.InventoryOrders("http://inventory"),
+                provisioningWorker = CatalogueProperties.ProvisioningWorker(
+                    lease = Duration.ofSeconds(7),
+                ),
+            )
+        }
+
+        assertTrue(error.message.orEmpty().contains("catalogue.provisioning-worker.lease"))
+    }
     @Test
     fun `configuration defaults are available and CORS is disabled for an empty origin list`() {
         val properties = CatalogueProperties(CatalogueProperties.InventoryOrders("http://inventory"))

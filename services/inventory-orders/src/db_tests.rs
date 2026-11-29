@@ -460,6 +460,73 @@ async fn an_order_converts_its_hold_and_keeps_the_seats_claimed() {
 
 #[tokio::test]
 #[ignore = "requires Docker"]
+async fn a_corrupt_hold_snapshot_cannot_be_converted_into_an_order() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+    let hold_id = hold_number(&held);
+
+    sqlx::query("UPDATE holds SET response = '{}'::jsonb WHERE id = $1")
+        .bind(hold_id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let outcome = order_of(&db, &held, "corrupt-hold-order").await;
+
+    assert!(matches!(outcome, Err(ServiceError::Database(_))));
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE hold_id = $1")
+        .bind(hold_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_invalid_stored_seat_price_does_not_create_a_hold() {
+    let (_container, db) = database().await;
+    provisioned(&db, "session-main", &open_inventory(1)).await;
+
+    sqlx::query(
+        "UPDATE inventory
+         SET configuration = jsonb_set(
+             configuration, '{seats,0,unitPrice,amount}', to_jsonb('invalid'::text)
+         )
+         WHERE session_id = $1",
+    )
+    .bind("session-main")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let result = hold(
+        &db,
+        "session-main",
+        "customer-1",
+        "invalid-price",
+        &[seat(1)],
+    )
+    .await;
+
+    assert!(matches!(result, Err(ServiceError::Database(_))));
+    assert!(
+        store::claimed_seats(&db, "session-main")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let hold_count: i64 = sqlx::query_scalar("SELECT count(*) FROM holds WHERE session_id = $1")
+        .bind("session-main")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(hold_count, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
 async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
     let (_container, db) = database().await;
     let held = held_seat(&db).await;

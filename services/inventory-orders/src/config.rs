@@ -282,6 +282,54 @@ mod tests {
     const DATABASE: (&str, &str) = ("DATABASE_URL", "postgres://user:secret@db:5432/inventory");
 
     #[test]
+    fn startup_configuration_reads_the_process_environment() {
+        const CHILD: &str = "INVENTORY_CONFIG_TEST_CHILD";
+
+        if std::env::var_os(CHILD).is_some() {
+            let config = Config::from_env().expect("the child configuration should be valid");
+            assert_eq!(config.database.url, DATABASE.1);
+            assert_eq!(config.port, 18082);
+            return;
+        }
+
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .arg("--exact")
+            .arg("config::tests::startup_configuration_reads_the_process_environment")
+            .env_clear()
+            .env(CHILD, "1")
+            .env(DATABASE.0, DATABASE.1)
+            .env("PORT", "18082");
+
+        if let Some(profile_file) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", profile_file);
+        }
+
+        let result = command
+            .output()
+            .expect("the configuration test should start");
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            result.status.success(),
+            "Child test failed:\n{stdout}\n{stderr}"
+        );
+    }
+
+    #[test]
+    fn startup_configuration_debug_lists_each_error_on_its_own_line() {
+        let error = ConfigError(vec![
+            "DATABASE_URL is required".into(),
+            "PORT is invalid".into(),
+        ]);
+
+        assert_eq!(
+            format!("{error:?}"),
+            "invalid configuration\n  - DATABASE_URL is required\n  - PORT is invalid\n"
+        );
+    }
+
+    #[test]
     fn only_the_database_url_is_required_and_the_rest_has_defaults() {
         let config = config(&[DATABASE]).unwrap();
 
