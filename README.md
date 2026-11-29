@@ -87,8 +87,7 @@ At start-up the Keycloak realm `ticketing` is imported with these users:
 | `customer`      | `customer`      | `CUSTOMER`  | holds and orders in Inventory & Orders        |
 | `administrator` | `administrator` | `ADMIN`     | managing any organiser's resources            |
 
-Catalogue calls Inventory & Orders with its own service account (`catalogue-service`, role
-`INVENTORY_PROVISIONER`), obtained with the client-credentials grant.
+Catalogue calls Inventory & Orders with an access token obtained through the client credentials grant. The token represents the `catalogue-service account, which has the `INVENTORY_PROVISIONER` role.
 
 ## 4. Implemented APIs
 
