@@ -13,6 +13,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
 use crate::service::{
     FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageOutcome, SessionInventory,
@@ -31,24 +32,24 @@ pub(crate) async fn provision_session_inventory(
     version(&headers)?;
     let configuration = body(payload)?;
 
-    let (status, configuration_version) = match provision_inventory(&app.db, &id, &configuration)
-        .await?
-    {
-        ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
-        ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
-        ProvisioningOutcome::Conflict => {
-            return Err(Problem::new(
-                &error::INVENTORY_CONFIGURATION_CONFLICT,
-                "Session already has a different configuration",
-            ));
-        }
-        ProvisioningOutcome::InvalidConfiguration(violations) => {
-            return Err(
-                Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration")
-                    .with_errors(violations),
-            );
-        }
-    };
+    let (status, configuration_version) =
+        match provision_inventory(&app.db, &SessionId::new(id.clone()), &configuration).await? {
+            ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
+            ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
+            ProvisioningOutcome::Conflict => {
+                return Err(Problem::new(
+                    &error::INVENTORY_CONFIGURATION_CONFLICT,
+                    "Session already has a different configuration",
+                ));
+            }
+            ProvisioningOutcome::InvalidConfiguration(violations) => {
+                return Err(Problem::new(
+                    &error::VALIDATION_FAILED,
+                    "Invalid inventory configuration",
+                )
+                .with_errors(violations));
+            }
+        };
 
     let response = json!({
         "sessionId": id,
@@ -111,26 +112,33 @@ pub(crate) async fn seats(
             .ok()
     });
 
-    let (configuration_version, items, next_offset) =
-        match get_seat_page(&app.db, &id, page.sector.as_deref(), offset, limit).await? {
-            SeatPageOutcome::Found {
-                configuration_version,
-                items,
-                next_offset,
-            } => (configuration_version, items, next_offset),
-            SeatPageOutcome::InventoryNotFound => {
-                return Err(Problem::new(
-                    &error::INVENTORY_NOT_FOUND,
-                    "Inventory not found",
-                ));
-            }
-            SeatPageOutcome::InvalidCursor => {
-                return Err(Problem::new(
-                    &error::INVALID_PARAMETER,
-                    "Invalid pagination cursor",
-                ));
-            }
-        };
+    let (configuration_version, items, next_offset) = match get_seat_page(
+        &app.db,
+        &SessionId::new(id.clone()),
+        page.sector.as_deref(),
+        offset,
+        limit,
+    )
+    .await?
+    {
+        SeatPageOutcome::Found {
+            configuration_version,
+            items,
+            next_offset,
+        } => (configuration_version, items, next_offset),
+        SeatPageOutcome::InventoryNotFound => {
+            return Err(Problem::new(
+                &error::INVENTORY_NOT_FOUND,
+                "Inventory not found",
+            ));
+        }
+        SeatPageOutcome::InvalidCursor => {
+            return Err(Problem::new(
+                &error::INVALID_PARAMETER,
+                "Invalid pagination cursor",
+            ));
+        }
+    };
 
     let items: Vec<_> = items
         .into_iter()

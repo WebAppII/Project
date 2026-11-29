@@ -7,67 +7,56 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
 
+use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::error::{self, Problem, Result};
-use crate::service::{HoldState, get_customer_hold};
+use crate::service::get_customer_hold;
 use crate::{App, body, version};
 
 /// Authenticates the customer and returns the token subject used for ownership checks.
-pub(crate) async fn customer_id(app: &App, headers: &HeaderMap) -> Result<String> {
+pub(crate) async fn customer_id(app: &App, headers: &HeaderMap) -> Result<CustomerId> {
     app.verifier
         .authenticate_customer(headers)
         .await
+        .map(CustomerId::new)
         .map_err(Problem::from)
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct HoldRequest {
-    seat_ids: Vec<String>,
+    seat_ids: Vec<SeatId>,
+}
+
+/// The ETag of a representation: its version (L11).
+pub(crate) fn etag(version: u32) -> String {
+    format!("\"{version}\"")
 }
 
 /// Builds the `201 Created` response with a `Location` header (L11).
-/// A replay uses the original response body returned by the service.
-fn hold_response(response: Value) -> Result<Response> {
-    let hold_id = response["holdId"]
-        .as_str()
-        .ok_or(Problem::new(
-            &error::INTERNAL_ERROR,
-            "An unexpected internal error occurred",
-        ))?
-        .to_owned();
-    Ok((
+/// A replay returns the hold as it was created.
+fn hold_response(hold: Hold) -> Response {
+    (
         StatusCode::CREATED,
         [
-            ("location", format!("/holds/{hold_id}")),
-            ("cache-control", "no-store".to_string()),
+            ("location", format!("/holds/{}", hold.hold_id)),
+            ("cache-control", "no-store".to_owned()),
         ],
-        Json(response),
+        Json(hold),
     )
-        .into_response())
+        .into_response()
 }
 
-/// Validates the UUID format and normalizes the key so letter case does not affect retries.
-pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String> {
+/// Parses the `Idempotency-Key` header into a key: a UUID, compared in lower case.
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<RequestKey> {
     headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
-        .filter(|value| {
-            value.len() == 36
-                && value.bytes().enumerate().all(|(index, byte)| {
-                    if [8, 13, 18, 23].contains(&index) {
-                        byte == b'-'
-                    } else {
-                        byte.is_ascii_hexdigit()
-                    }
-                })
-        })
+        .and_then(RequestKey::parse)
         .ok_or(Problem::new(
             &error::INVALID_IDEMPOTENCY_KEY,
             "Idempotency-Key must be a UUID",
         ))
-        .map(str::to_ascii_lowercase)
 }
 
 /// Handles POST /sessions/{id}/holds and delegates the reservation to the service layer.
@@ -81,8 +70,15 @@ pub(crate) async fn hold(
     let customer = customer_id(&app, &headers).await?;
     let key = idempotency_key(&headers)?;
     let requested = body(payload)?.seat_ids;
-    let response = crate::service::place_hold(&app.db, session, customer, key, requested).await?;
-    hold_response(response)
+    let hold = crate::service::place_hold(
+        &app.db,
+        &SessionId::new(session),
+        &customer,
+        &key,
+        requested,
+    )
+    .await?;
+    Ok(hold_response(hold))
 }
 
 /// Returns the current state of a hold owned by the authenticated customer.
@@ -93,26 +89,19 @@ pub(crate) async fn get_hold(
 ) -> Result<Response> {
     version(&headers)?;
     let owner = customer_id(&app, &headers).await?;
-    let missing = Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
-    let id = id
-        .strip_prefix("hold_")
-        .and_then(|id| id.parse::<i64>().ok())
-        .ok_or_else(|| missing.clone())?;
-    let (mut response, state) = get_customer_hold(&app.db, id, &owner)
+    let missing = || Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
+    let id = HoldId::parse(&id).ok_or_else(missing)?;
+    let hold = get_customer_hold(&app.db, id, &owner)
         .await?
-        .ok_or(missing)?;
+        .ok_or_else(missing)?;
 
-    // Render the current state and use its version as the ETag (L11).
-    let (state_label, version, etag) = match state {
-        HoldState::Active => ("ACTIVE", 1, "\"1\""),
-        HoldState::Expired => ("EXPIRED", 2, "\"2\""),
-        HoldState::Converted => ("CONVERTED", 2, "\"2\""),
-    };
-    response["state"] = json!(state_label);
-    response["version"] = json!(version);
+    // The state and its version come from the lifecycle of the hold (domain::HoldState)
     Ok((
-        [("cache-control", "no-store"), ("etag", etag)],
-        Json(response),
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("etag", etag(hold.version)),
+        ],
+        Json(hold),
     )
         .into_response())
 }

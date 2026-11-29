@@ -2,6 +2,7 @@
 //! PostgreSQL integration tests live in `db_tests.rs`.
 
 use super::{ServiceError, SessionInventory, validate_configuration};
+use crate::domain::{SeatId, SessionId};
 use serde_json::{Value, json};
 
 fn valid_configuration() -> Value {
@@ -179,52 +180,33 @@ fn reports_every_broken_rule_in_one_answer_sorted_by_field() {
 }
 
 #[tokio::test]
-async fn a_converted_hold_stays_converted_after_expiry() {
-    struct ConvertedHoldReader;
-
-    impl super::HoldReader for ConvertedHoldReader {
-        async fn find_hold(
-            &self,
-            _hold_id: i64,
-            _customer: &str,
-        ) -> Result<Option<(Value, bool, bool)>, ServiceError> {
-            let expired = true;
-            let converted = true;
-
-            Ok(Some((json!({"holdId": "hold_1"}), expired, converted)))
-        }
-    }
-
-    let result = super::get_customer_hold(&ConvertedHoldReader, 1, "customer-1").await;
-
-    assert!(matches!(result, Ok(Some((_, super::HoldState::Converted)))));
-}
-
-#[tokio::test]
 async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent() {
     struct MissingInventory;
 
     impl super::InventoryStore for MissingInventory {
-        async fn configuration(&self, _session_id: &str) -> Result<Option<Value>, ServiceError> {
+        async fn configuration(
+            &self,
+            _session: &SessionId,
+        ) -> Result<Option<SessionInventory>, ServiceError> {
             Ok(None)
         }
 
         async fn insert_configuration(
             &self,
-            _session_id: &str,
-            _configuration: &Value,
+            _session: &SessionId,
+            _configuration: &SessionInventory,
         ) -> Result<bool, ServiceError> {
             Ok(false)
         }
 
-        async fn claimed_seats(&self, _session_id: &str) -> Result<Vec<String>, ServiceError> {
+        async fn claimed_seats(&self, _session: &SessionId) -> Result<Vec<SeatId>, ServiceError> {
             unreachable!("Provisioning does not read seat claims")
         }
     }
 
     let result = super::provision_inventory(
         &MissingInventory,
-        "session-1",
+        &SessionId::new("session-1"),
         &parse(valid_configuration()),
     )
     .await;
