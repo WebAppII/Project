@@ -17,7 +17,7 @@ The implemented components are:
 | Component          | Stack                               | URL on your machine                |
 | ------------------ | ----------------------------------- | ---------------------------------- |
 | Catalogue          | Kotlin 2.3, Spring Boot 4.1, JDK 21 | http://localhost:8081              |
-| Inventory & Orders | Rust, Axum 0.8, SQLx 0.9            | http://localhost:8082              |
+| Inventory & Orders | Rust 1.94, Axum 0.8, SQLx 0.9       | http://localhost:8082              |
 | Keycloak           | Keycloak 26.7                       | http://localhost:8080              |
 | Databases          | PostgreSQL 18, one per service      | `localhost:5433`, `localhost:5434` |
 
