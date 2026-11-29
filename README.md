@@ -151,7 +151,7 @@ The build ends with `BUILD SUCCESSFUL`; the report is in
 The run ends with `test result: ok`. The same tests with a coverage summary, as in CI:
 
 ```bash
-rustup component add llvm-tools-preview && cargo install cargo-llvm-cov --locked   # once
+(cd services/inventory-orders && cargo install cargo-llvm-cov --locked)   # once
 (cd services/inventory-orders && cargo llvm-cov --locked --summary-only -- --include-ignored)
 ```
 
