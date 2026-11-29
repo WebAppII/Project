@@ -5,9 +5,9 @@
 //! - Fixtures use fixed dates for open and closed sales windows (L21).
 //!   The service checks those windows against the current PostgreSQL time.
 
-use serde_json::{json, Value};
-use sqlx::{postgres::PgPoolOptions, PgPool};
-use testcontainers::{core::IntoContainerPort, runners::AsyncRunner, ContainerAsync, ImageExt};
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use testcontainers::{ContainerAsync, ImageExt, core::IntoContainerPort, runners::AsyncRunner};
 use testcontainers_modules::postgres::Postgres;
 
 /// A migrated PostgreSQL 18 of its own; keep the container in a variable until the end of the test.

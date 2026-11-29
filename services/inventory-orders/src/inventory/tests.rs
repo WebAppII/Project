@@ -2,10 +2,10 @@
 //! PostgreSQL integration tests live in `db_tests.rs`.
 
 use super::ports::InventoryStore;
-use super::service::{provision_inventory, validate_configuration, SessionInventory};
+use super::service::{SessionInventory, provision_inventory, validate_configuration};
 use crate::domain::SessionId;
 use crate::service::ServiceError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn valid_configuration() -> Value {
     json!({

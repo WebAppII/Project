@@ -3,13 +3,13 @@
 //! of their own (see `test_support`).
 
 use crate::test_support::{database, open_inventory, seat, unreachable_database};
-use crate::{router, App};
+use crate::{App, router};
 use axum::{
-    body::{to_bytes, Body},
-    http::{Request, Response, StatusCode},
     Router,
+    body::{Body, to_bytes},
+    http::{Request, Response, StatusCode},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::time::Duration as StdDuration;
 use tower::ServiceExt;
@@ -498,7 +498,7 @@ async fn an_invalid_pagination_cursor_answers_400() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
     let (_container, db) = database().await;
     let client = client(db).await;
@@ -548,7 +548,7 @@ async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_cursors_require_an_existing_anchor_in_the_requested_sector() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
     let (_container, db) = database().await;
     let client = client(db).await;
