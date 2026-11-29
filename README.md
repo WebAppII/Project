@@ -32,7 +32,8 @@ The implemented components are:
 
 ## 1. Prerequisites
 
-Only Docker is needed to run the backend. The other tools are needed for the tests of section 5.
+Docker with Compose is enough to start the backend. The other tools are used
+for the health checks in section 3 and the automated tests in section 5.
 
 | Tool                                                                      | Needed for                                             | Check with                       |
 | ------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
