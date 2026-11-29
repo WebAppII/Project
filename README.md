@@ -3,7 +3,7 @@
 Group-03 · Web Applications 2
 
 The goal of M3 is to develop one feature working end to end across two services in two stacks, with its tests passing in CI.
-We have decide to implement the feature among the **Catalogue** and **Inventory & Orders** services, in particular:
+It was decided to implement the M3 feature across the **Catalogue** and **Inventory & Orders** services as follows:
 
 1. An **organiser** creates a venue, a seating plan, an event and a session in **Catalogue**
    (Kotlin, Spring Boot), then asks for the session to be published.
@@ -34,13 +34,13 @@ The implemented components are:
 
 Only Docker is needed to run the backend. The other tools are needed for the tests of section 5.
 
-| Tool                                                                      | Needed for                                                 | Check with                       |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------- |
-| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                 | `docker compose version`         |
-| `curl` and `jq`                                                           | Section 3 (`curl` is also required for section 5.3) | `curl --version`, `jq --version` |
-| Python 3                                                                  | Section 5.3 (prepare the Keycloak realm for E2E tests)     | `python3 --version`              |
-| JDK 21                                                                    | section 5 (Catalogue tests, end-to-end suite)              | `java -version`                  |
-| Rust 1.94 via `rustup`                                                    | Section 5.2 (Inventory & Orders tests)                     | `cargo --version`                |
+| Tool                                                                      | Needed for                                             | Check with                       |
+| ------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
+| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                             | `docker compose version`         |
+| `curl` and `jq`                                                           | Section 3 (`curl` is also required for section 5.3)    | `curl --version`, `jq --version` |
+| Python 3                                                                  | Section 5.3 (prepare the Keycloak realm for E2E tests) | `python3 --version`              |
+| JDK 21                                                                    | section 5 (Catalogue tests, end-to-end suite)          | `java -version`                  |
+| Rust 1.94 via `rustup`                                                    | Section 5.2 (Inventory & Orders tests)                 | `cargo --version`                |
 
 The commands of this guide are bash commands: run them in the terminal on Linux and macOS, and in
 Git Bash on Windows.
