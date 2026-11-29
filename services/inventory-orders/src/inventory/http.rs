@@ -10,12 +10,13 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::service::{
+    ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome, SessionInventory,
+    get_seat_page, provision_inventory,
+};
 use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
-use crate::service::{
-    FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome,
-    SessionInventory, get_seat_page, provision_inventory,
-};
+use crate::service::FieldViolation;
 use crate::{App, body, version};
 
 use std::sync::Arc;

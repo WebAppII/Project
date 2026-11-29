@@ -2,7 +2,9 @@
 //! depends on locks, constraints or transactions, one rule per test, each on a database of its own.
 
 use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
-use crate::service::{ServiceError, create_order, place_hold};
+use crate::holds::service::place_hold;
+use crate::orders::service::create_order;
+use crate::service::ServiceError;
 use crate::store;
 use crate::test_support::{
     closed_inventory, database, hold_number, open_inventory, seat, unreachable_database,
@@ -21,7 +23,7 @@ async fn provisioned(db: &PgPool, session: &str, configuration: &Value) {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn upgrading_the_schema_preserves_existing_seat_maps() {
-    use crate::service::{SeatPageCursor, SeatPageOutcome, get_seat_page};
+    use crate::inventory::service::{SeatPageCursor, SeatPageOutcome, get_seat_page};
     use crate::test_support::empty_database;
 
     let (_container, db) = empty_database().await;

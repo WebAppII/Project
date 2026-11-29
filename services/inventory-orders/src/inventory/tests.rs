@@ -1,8 +1,10 @@
 //! Unit tests for inventory validation, hold state, and error conversion (L15, L21).
 //! PostgreSQL integration tests live in `db_tests.rs`.
 
-use super::{ServiceError, SessionInventory, validate_configuration};
+use super::ports::InventoryStore;
+use super::service::{SessionInventory, provision_inventory, validate_configuration};
 use crate::domain::SessionId;
+use crate::service::ServiceError;
 use serde_json::{Value, json};
 
 fn valid_configuration() -> Value {
@@ -183,7 +185,7 @@ fn reports_every_broken_rule_in_one_answer_sorted_by_field() {
 async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent() {
     struct MissingInventory;
 
-    impl super::InventoryStore for MissingInventory {
+    impl InventoryStore for MissingInventory {
         async fn configuration(
             &self,
             _session: &SessionId,
@@ -200,7 +202,7 @@ async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent(
         }
     }
 
-    let result = super::provision_inventory(
+    let result = provision_inventory(
         &MissingInventory,
         &SessionId::new("session-1"),
         &parse(valid_configuration()),

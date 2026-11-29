@@ -8,11 +8,13 @@ use sqlx::PgPool;
 use crate::domain::{
     CustomerId, Hold, HoldId, HoldState, Order, OrderId, RequestKey, SeatId, SessionId,
 };
-use crate::service::{
-    HoldReader, HoldTransaction, HoldTransactions, InventoryStore, OrderReader, OrderTransaction,
-    OrderTransactions, SeatAvailability, SeatAvailabilityItem, SeatPageCursor, SeatPageOutcome,
-    SeatPageReader, ServiceError, SessionInventory, corrupt,
+use crate::holds::ports::{HoldReader, HoldTransaction, HoldTransactions};
+use crate::inventory::ports::{InventoryStore, SeatPageReader};
+use crate::inventory::service::{
+    SeatAvailability, SeatAvailabilityItem, SeatPageCursor, SeatPageOutcome, SessionInventory,
 };
+use crate::orders::ports::{OrderReader, OrderTransaction, OrderTransactions};
+use crate::service::{ServiceError, corrupt};
 
 impl From<sqlx::Error> for ServiceError {
     fn from(error: sqlx::Error) -> Self {

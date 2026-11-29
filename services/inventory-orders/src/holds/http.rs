@@ -10,11 +10,12 @@ use axum::{
 };
 use serde::Deserialize;
 
+use super::service::{get_customer_hold, place_hold};
 use crate::App;
 use crate::auth::AuthenticatedCustomer;
 use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::error::{self, Problem, Result};
-use crate::service::{FieldViolation, get_customer_hold};
+use crate::service::FieldViolation;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -111,7 +112,7 @@ pub(crate) async fn hold(
 ) -> Result<Response> {
     let key = idempotency_key(&headers)?;
     let ValidatedJson(request) = payload?;
-    let hold = crate::service::place_hold(
+    let hold = place_hold(
         &app.db,
         &SessionId::new(session),
         &CustomerId::new(customer),

@@ -9,7 +9,9 @@ mod cors;
 mod db_tests;
 mod domain;
 mod error;
-mod http;
+mod holds;
+mod inventory;
+mod orders;
 mod request_id;
 mod service;
 mod store;
@@ -197,25 +199,25 @@ fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> Router {
     let customer_routes = Router::new()
         .route(
             "/sessions/{id}/holds",
-            post(http::holds::hold).layer(axum::extract::DefaultBodyLimit::max(
+            post(holds::http::hold).layer(axum::extract::DefaultBodyLimit::max(
                 CUSTOMER_COMMAND_MAX_BYTES,
             )),
         )
-        .route("/holds/{id}", get(http::holds::get_hold))
+        .route("/holds/{id}", get(holds::http::get_hold))
         .route(
             "/orders",
-            post(http::orders::create).layer(axum::extract::DefaultBodyLimit::max(
+            post(orders::http::create).layer(axum::extract::DefaultBodyLimit::max(
                 CUSTOMER_COMMAND_MAX_BYTES,
             )),
         )
-        .route("/orders/{id}", get(http::orders::get))
+        .route("/orders/{id}", get(orders::http::get))
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
 
     // Apply the provisioner role check only to the internal inventory route.
     let internal_routes = Router::new()
         .route(
             "/internal/sessions/{session_id}/inventory",
-            put(http::inventory::provision_session_inventory).layer(
+            put(inventory::http::provision_session_inventory).layer(
                 axum::extract::DefaultBodyLimit::max(INVENTORY_PROVISIONING_MAX_BYTES),
             ),
         )
@@ -226,7 +228,7 @@ fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> Router {
 
     Router::new()
         .route("/health", get(health))
-        .route("/sessions/{id}/seats", get(http::inventory::seats))
+        .route("/sessions/{id}/seats", get(inventory::http::seats))
         .merge(customer_routes)
         .merge(internal_routes)
         .fallback(error::route_not_found)
