@@ -196,7 +196,8 @@ verifies five scenarios:
 The [CI workflow](.github/workflows/ci.yml) runs on GitHub Actions on pushes and pull requests,
 and repeats on a clean machine everything this guide does by hand. Its steps, in order:
 
-1. **Set-up**: installs JDK 21 and the stable Rust toolchain.
+1. **Set-up**: installs JDK 21 and the Rust toolchain pinned in
+   `services/inventory-orders/rust-toolchain.toml` (the same version as the Docker image).
 2. **Static checks of Inventory & Orders**: `cargo fmt --check` refuses unformatted code, and
    `cargo clippy -D warnings` refuses any warning, including an `unwrap()` outside the tests.
 3. **Stack**: starts the backend with Docker Compose, as in section 3.

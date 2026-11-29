@@ -29,18 +29,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # The compiler version and its components come from services/inventory-orders/rust-toolchain.toml:
+      # rustup applies it to every cargo command run from the crate folder (L08, "pin everything")
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+        working-directory: services/inventory-orders
+        run: rustup toolchain install
 
       - name: Install Rust coverage tool
-        run: |
-          rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --locked
+        working-directory: services/inventory-orders
+        run: cargo install cargo-llvm-cov --locked
 
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path services/inventory-orders/Cargo.toml -- --check
+        working-directory: services/inventory-orders
+        run: cargo fmt -- --check
 
       # From the crate folder, so that clippy.toml applies. Cargo.toml denies unwrap() outside tests (L08)
       - name: Lint Rust code

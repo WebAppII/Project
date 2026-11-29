@@ -113,7 +113,33 @@ paths:
           description: Operation completed.
           content:
             application/json:
-              { schema: { $ref: "#/components/schemas/SeatMapPage" } }
+              schema: { $ref: "#/components/schemas/SeatMapPage" }
+              example:
+                {
+                  sessionId: ses_1,
+                  configurationVersion: 3,
+                  items:
+                    [
+                      {
+                        seatId: seat_a1,
+                        sector: Main,
+                        row: A,
+                        number: "1",
+                        status: HELD,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                      {
+                        seatId: seat_a2,
+                        sector: Main,
+                        row: A,
+                        number: "2",
+                        status: FREE,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  nextCursor: null,
+                  limit: 2,
+                }
           headers:
             {
               Cache-Control:
