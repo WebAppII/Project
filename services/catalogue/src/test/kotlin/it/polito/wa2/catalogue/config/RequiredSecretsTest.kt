@@ -1,9 +1,9 @@
 package it.polito.wa2.catalogue.config
 
+import kotlin.test.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.mock.env.MockEnvironment
-import kotlin.test.assertEquals
 
 class RequiredSecretsTest {
 

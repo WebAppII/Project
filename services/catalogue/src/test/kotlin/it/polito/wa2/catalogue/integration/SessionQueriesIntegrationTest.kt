@@ -1,13 +1,13 @@
 package it.polito.wa2.catalogue.integration
 
-import it.polito.wa2.catalogue.domain.sessions.EventId
-import it.polito.wa2.catalogue.domain.sessions.Money
-import it.polito.wa2.catalogue.domain.sessions.PriceTier
-import it.polito.wa2.catalogue.domain.sessions.SeatPrice
-import it.polito.wa2.catalogue.domain.sessions.Session
-import it.polito.wa2.catalogue.domain.sessions.SessionId
-import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
-import it.polito.wa2.catalogue.domain.sessions.SessionStatus
+import it.polito.wa2.catalogue.common.domain.EventId
+import it.polito.wa2.catalogue.sessions.domain.Money
+import it.polito.wa2.catalogue.sessions.domain.PriceTier
+import it.polito.wa2.catalogue.sessions.domain.SeatPrice
+import it.polito.wa2.catalogue.sessions.domain.Session
+import it.polito.wa2.catalogue.sessions.domain.SessionId
+import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
+import it.polito.wa2.catalogue.sessions.domain.SessionStatus
 import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals

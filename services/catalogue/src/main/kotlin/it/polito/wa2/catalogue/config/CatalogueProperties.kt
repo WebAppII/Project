@@ -3,12 +3,12 @@ package it.polito.wa2.catalogue.config
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Positive
+import java.time.Duration
+import java.time.temporal.ChronoUnit
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.convert.DurationUnit
 import org.springframework.util.unit.DataSize
 import org.springframework.validation.annotation.Validated
-import java.time.Duration
-import java.time.temporal.ChronoUnit
 
 /**
  * Typed, validated configuration of the catalogue service (`catalogue.*`).

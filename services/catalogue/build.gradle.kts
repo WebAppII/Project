@@ -70,8 +70,8 @@ openApiGenerate {
     // As a file: URI, so that a Windows path is not read as a URI with a drive-letter scheme
     inputSpec = openApiDir.file("inventory-orders-api.yaml").asFile.toURI().toString()
     outputDir = generatedInventoryClient.get().asFile.path
-    apiPackage = "it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api"
-    modelPackage = "it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model"
+    apiPackage = "it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.api"
+    modelPackage = "it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model"
     // Only the service-to-service operations (tag Internal) and the schemas they use; no supporting files
     apiFilesConstrainedTo.set(listOf("Internal"))
     modelFilesConstrainedTo.set(
@@ -138,7 +138,7 @@ tasks.jacocoTestReport {
         sourceSets.main.get().output.asFileTree.matching {
             exclude("it/polito/wa2/catalogue/CatalogueApplicationKt.class")
             // Generated from the OpenAPI document of Inventory & Orders, not written by us
-            exclude("it/polito/wa2/catalogue/adapters/outbound/http/inventory/generated/**")
+            exclude("it/polito/wa2/catalogue/sessions/adapters/http/inventory/generated/**")
         }
     )
     reports {

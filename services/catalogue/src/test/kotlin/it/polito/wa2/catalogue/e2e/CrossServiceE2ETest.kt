@@ -1,9 +1,6 @@
 package it.polito.wa2.catalogue.e2e
 
 import it.polito.wa2.catalogue.contract.Contracts
-import org.junit.jupiter.api.Tag
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -22,6 +19,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Tag
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 
 @Tag("e2e")
 class CrossServiceE2ETest {

@@ -1,15 +1,15 @@
 package it.polito.wa2.catalogue.integration
 
-import it.polito.wa2.catalogue.application.access.Caller
-import it.polito.wa2.catalogue.application.events.EventCommandService
-import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyInProgressException
-import it.polito.wa2.catalogue.application.exceptions.IdempotencyKeyReusedException
-import it.polito.wa2.catalogue.application.ports.outbound.IdempotencyPort
-import it.polito.wa2.catalogue.application.ports.outbound.IdempotencyScope
-import it.polito.wa2.catalogue.domain.events.Event
-import it.polito.wa2.catalogue.domain.events.EventDetails
-import it.polito.wa2.catalogue.domain.events.EventPublicationState
-import it.polito.wa2.catalogue.domain.sessions.EventId
+import it.polito.wa2.catalogue.common.application.Caller
+import it.polito.wa2.catalogue.common.domain.EventId
+import it.polito.wa2.catalogue.events.application.EventCommandService
+import it.polito.wa2.catalogue.events.domain.Event
+import it.polito.wa2.catalogue.events.domain.EventDetails
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyInProgressException
+import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedException
+import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyPort
+import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyScope
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID

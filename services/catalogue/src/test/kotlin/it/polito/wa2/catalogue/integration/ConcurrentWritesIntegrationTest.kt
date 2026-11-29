@@ -1,8 +1,8 @@
 package it.polito.wa2.catalogue.integration
 
-import it.polito.wa2.catalogue.domain.common.ResourceConflictException
-import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
-import it.polito.wa2.catalogue.domain.sessions.PlanId
+import it.polito.wa2.catalogue.common.domain.PlanId
+import it.polito.wa2.catalogue.common.domain.ResourceConflictException
+import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test

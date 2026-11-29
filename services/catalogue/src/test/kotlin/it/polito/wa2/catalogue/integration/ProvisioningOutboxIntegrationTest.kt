@@ -1,9 +1,9 @@
 package it.polito.wa2.catalogue.integration
 
-import it.polito.wa2.catalogue.application.ports.outbound.OutboxStatus
-import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxPort
-import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxTask
-import it.polito.wa2.catalogue.domain.sessions.SessionId
+import it.polito.wa2.catalogue.sessions.application.ports.OutboxStatus
+import it.polito.wa2.catalogue.sessions.application.ports.ProvisioningOutboxPort
+import it.polito.wa2.catalogue.sessions.application.ports.ProvisioningOutboxTask
+import it.polito.wa2.catalogue.sessions.domain.SessionId
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.concurrent.Callable
