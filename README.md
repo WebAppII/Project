@@ -190,7 +190,7 @@ The [CI workflow](.github/workflows/ci.yml) runs the automated checks on GitHub 
 for configured branches and for pull requests targeting `main`. Its steps are:
 
 1. **Set-up**: installs the toolchains needed to build and test both services.
-2. **Static checks**: refuses unformatted code and any linter warning.
+2. **Rust static checks** — Checks formatting with `cargo fmt` and treats Clippy warnings as errors.
 3. **Stack**: starts the backend with Docker Compose, as in section 2.
 4. **Catalogue tests**: the tests of 5.1.
 5. **Inventory & Orders tests**: the tests of 5.2.
@@ -203,9 +203,6 @@ Coverage is reported but no threshold fails the build: it is used to find untest
 target. Any failed step fails the whole run.
 
 ## 6. Stop and clean up
-
-If you started the E2E stack in section 5.3, add `-p m3-e2e` before `down`
-to target that Compose project.
 
 ```bash
 docker compose -f infra/compose/compose.yaml down        # stop, keeping the data
