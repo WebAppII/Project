@@ -2,14 +2,16 @@
 //! Operations that participate in a transaction use the caller's transaction.
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 
+use crate::domain::{
+    CustomerId, Hold, HoldId, HoldState, Order, OrderId, RequestKey, SeatId, SessionId,
+};
 use crate::service::{
-    HoldForOrder, HoldOrderItem, HoldTransaction, HoldTransactions, Money, OrderTransaction,
-    OrderTransactions, PendingOrder, SeatAvailability, SeatAvailabilityItem, SeatPageCursor,
-    SeatPageOutcome, SeatPageReader, ServiceError,
+    HoldReader, HoldTransaction, HoldTransactions, InventoryStore, OrderReader, OrderTransaction,
+    OrderTransactions, SeatAvailability, SeatAvailabilityItem, SeatPageCursor, SeatPageOutcome,
+    SeatPageReader, ServiceError, SessionInventory, corrupt,
 };
 
 impl From<sqlx::Error> for ServiceError {
@@ -65,23 +67,6 @@ pub(crate) async fn insert_configuration(
     .await?;
 
     Ok(result.rows_affected() == 1)
-}
-
-impl crate::service::InventoryStore for PgPool {
-    async fn configuration(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<Value>, crate::service::ServiceError> {
-        Ok(configuration(self, session_id).await?)
-    }
-
-    async fn insert_configuration(
-        &self,
-        session_id: &str,
-        data: &Value,
-    ) -> Result<bool, crate::service::ServiceError> {
-        Ok(insert_configuration(self, session_id, data).await?)
-    }
 }
 
 impl SeatPageReader for PgPool {
@@ -201,7 +186,7 @@ impl SeatPageReader for PgPool {
             .into_iter()
             .map(
                 |(seat_id, sector, row, number, price_amount, held)| SeatAvailabilityItem {
-                    seat_id,
+                    seat_id: SeatId::new(seat_id),
                     sector,
                     row,
                     number,
@@ -239,16 +224,6 @@ pub(crate) async fn find_hold(
     .await
 }
 
-impl crate::service::HoldReader for PgPool {
-    async fn find_hold(
-        &self,
-        hold_id: i64,
-        customer: &str,
-    ) -> Result<Option<(Value, DateTime<Utc>, DateTime<Utc>, bool)>, ServiceError> {
-        Ok(find_hold(self, hold_id, customer).await?)
-    }
-}
-
 /// Loads the stored order response for the given customer and order ID.
 pub(crate) async fn find_order(
     db: &PgPool,
@@ -260,16 +235,6 @@ pub(crate) async fn find_order(
         .bind(customer)
         .fetch_optional(db)
         .await
-}
-
-impl crate::service::OrderReader for PgPool {
-    async fn find_order(
-        &self,
-        order_id: i64,
-        customer: &str,
-    ) -> Result<Option<Value>, crate::service::ServiceError> {
-        Ok(find_order(self, order_id, customer).await?)
-    }
 }
 
 /// Tries to lock the hold request key for the duration of the transaction.
@@ -299,7 +264,7 @@ async fn lock_basket(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     session: &str,
     customer: &str,
-    seats: &[String],
+    seats: &[&str],
 ) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))")
         .bind(session)
@@ -579,48 +544,17 @@ async fn find_hold_basket(
         .await
 }
 
-/// Reads the hold response and its expiry and conversion flags after the session is locked.
-#[derive(Deserialize)]
-struct StoredHoldForOrder {
-    items: Vec<StoredHoldItem>,
-    total: Money,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredHoldItem {
-    seat_id: String,
-    price_tier_id: String,
-    unit_price: Money,
-}
-
-pub(crate) async fn read_locked_hold(
+/// Reads the hold after the basket locks are held (L19).
+async fn read_locked_hold(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     hold_id: i64,
-) -> Result<HoldForOrder, sqlx::Error> {
-    let (sqlx::types::Json(snapshot), expires_at, checked_at, converted) =
-        sqlx::query_as::<_, (sqlx::types::Json<StoredHoldForOrder>, _, _, _)>(
-            "SELECT response, expires_at, clock_timestamp(), converted FROM holds WHERE id=$1",
-        )
-        .bind(hold_id)
-        .fetch_one(&mut **tx)
-        .await?;
-
-    Ok(HoldForOrder {
-        items: snapshot
-            .items
-            .into_iter()
-            .map(|item| HoldOrderItem {
-                seat_id: item.seat_id,
-                price_tier_id: item.price_tier_id,
-                unit_price: item.unit_price,
-            })
-            .collect(),
-        total: snapshot.total,
-        expires_at,
-        checked_at,
-        converted,
-    })
+) -> Result<(Value, DateTime<Utc>, DateTime<Utc>, bool), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT response, expires_at, clock_timestamp(), converted FROM holds WHERE id=$1",
+    )
+    .bind(hold_id)
+    .fetch_one(&mut **tx)
+    .await
 }
 
 /// Inserts the order and returns its generated ID and the current database time.
@@ -675,6 +609,85 @@ pub(crate) async fn save_order_and_convert_hold(
     Ok(())
 }
 
+// ------------------------------------------------------------ ports on PostgreSQL (L15, L17)
+//
+// The queries above work on columns; the implementations below translate between rows and the
+// domain types of the ports. A stored snapshot that does not parse is a fault of this service.
+
+/// Parses a stored JSON snapshot into its domain type.
+fn decode<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, ServiceError> {
+    serde_json::from_value(value).map_err(|_| corrupt(what))
+}
+
+/// Serialises a domain value into the JSON snapshot that is stored.
+fn encode<T: serde::Serialize>(value: &T) -> Result<Value, ServiceError> {
+    serde_json::to_value(value).map_err(|error| ServiceError::Database(Box::new(error)))
+}
+
+/// The seat identifiers as the text array of the columns.
+fn seat_texts(seats: &[SeatId]) -> Vec<String> {
+    seats.iter().map(|seat| seat.as_str().to_owned()).collect()
+}
+
+/// A stored hold in the state given by its conversion flag and its deadline.
+fn hold_in_state(
+    snapshot: Value,
+    expires_at: DateTime<Utc>,
+    checked_at: DateTime<Utc>,
+    converted: bool,
+) -> Result<Hold, ServiceError> {
+    let hold: Hold = decode(snapshot, "hold")?;
+    Ok(hold.in_state(HoldState::at(converted, expires_at, checked_at)))
+}
+
+impl InventoryStore for PgPool {
+    async fn configuration(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<SessionInventory>, ServiceError> {
+        configuration(self, session.as_str())
+            .await?
+            .map(|stored| decode(stored, "session configuration"))
+            .transpose()
+    }
+
+    async fn insert_configuration(
+        &self,
+        session: &SessionId,
+        configuration: &SessionInventory,
+    ) -> Result<bool, ServiceError> {
+        Ok(insert_configuration(self, session.as_str(), &encode(configuration)?).await?)
+    }
+}
+
+impl HoldReader for PgPool {
+    async fn find_hold(
+        &self,
+        hold: HoldId,
+        customer: &CustomerId,
+    ) -> Result<Option<Hold>, ServiceError> {
+        find_hold(self, hold.number(), customer.as_str())
+            .await?
+            .map(|(snapshot, expires_at, checked_at, converted)| {
+                hold_in_state(snapshot, expires_at, checked_at, converted)
+            })
+            .transpose()
+    }
+}
+
+impl OrderReader for PgPool {
+    async fn find_order(
+        &self,
+        order: OrderId,
+        customer: &CustomerId,
+    ) -> Result<Option<Order>, ServiceError> {
+        find_order(self, order.number(), customer.as_str())
+            .await?
+            .map(|stored| decode(stored, "order"))
+            .transpose()
+    }
+}
+
 impl HoldTransactions for PgPool {
     type Transaction = sqlx::Transaction<'static, sqlx::Postgres>;
 
@@ -686,9 +699,9 @@ impl HoldTransactions for PgPool {
 impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
     async fn try_lock_request(
         &mut self,
-        session: &str,
-        customer: &str,
-        key: &str,
+        session: &SessionId,
+        customer: &CustomerId,
+        key: &RequestKey,
     ) -> Result<bool, ServiceError> {
         let lock_key = format!("{session}:{customer}:{key}");
         Ok(try_lock_hold_key(self, &lock_key).await?)
@@ -696,27 +709,38 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
 
     async fn load_session_configuration(
         &mut self,
-        session: &str,
-    ) -> Result<Option<Value>, ServiceError> {
-        Ok(load_session_configuration(self, session).await?)
+        session: &SessionId,
+    ) -> Result<Option<SessionInventory>, ServiceError> {
+        load_session_configuration(self, session.as_str())
+            .await?
+            .map(|stored| decode(stored, "session configuration"))
+            .transpose()
     }
 
     async fn lock_basket(
         &mut self,
-        session: &str,
-        customer: &str,
-        seats: &[String],
+        session: &SessionId,
+        customer: &CustomerId,
+        seats: &[SeatId],
     ) -> Result<(), ServiceError> {
-        Ok(lock_basket(self, session, customer, seats).await?)
+        let seats: Vec<_> = seats.iter().map(SeatId::as_str).collect();
+        Ok(lock_basket(self, session.as_str(), customer.as_str(), &seats).await?)
     }
 
     async fn find_previous_hold(
         &mut self,
-        session: &str,
-        customer: &str,
-        key: &str,
-    ) -> Result<Option<(Vec<String>, Value)>, ServiceError> {
-        Ok(find_previous_hold(self, session, customer, key).await?)
+        session: &SessionId,
+        customer: &CustomerId,
+        key: &RequestKey,
+    ) -> Result<Option<(Vec<SeatId>, Hold)>, ServiceError> {
+        let Some((seats, snapshot)) =
+            find_previous_hold(self, session.as_str(), customer.as_str(), &key.to_string()).await?
+        else {
+            return Ok(None);
+        };
+        // A replay returns the hold as it was created, as the first answer did (L11)
+        let hold = decode(snapshot, "hold")?;
+        Ok(Some((seats.into_iter().map(SeatId::new).collect(), hold)))
     }
 
     async fn current_time(&mut self) -> Result<DateTime<Utc>, ServiceError> {
@@ -725,61 +749,82 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
 
     async fn any_seat_claimed(
         &mut self,
-        session: &str,
-        requested: &[String],
+        session: &SessionId,
+        requested: &[SeatId],
         now: DateTime<Utc>,
     ) -> Result<bool, ServiceError> {
-        Ok(any_seat_claimed(self, session, requested, now).await?)
+        Ok(any_seat_claimed(self, session.as_str(), &seat_texts(requested), now).await?)
     }
 
     async fn active_hold_seat_count(
         &mut self,
-        session: &str,
-        customer: &str,
+        session: &SessionId,
+        customer: &CustomerId,
         now: DateTime<Utc>,
     ) -> Result<i64, ServiceError> {
-        Ok(active_hold_seat_count(self, session, customer, now).await?)
+        Ok(active_hold_seat_count(self, session.as_str(), customer.as_str(), now).await?)
     }
 
     async fn insert_hold(
         &mut self,
-        session: &str,
-        customer: &str,
-        key: &str,
+        session: &SessionId,
+        customer: &CustomerId,
+        key: &RequestKey,
         expiry: DateTime<Utc>,
-        requested: &[String],
-    ) -> Result<i64, ServiceError> {
-        Ok(insert_hold(self, session, customer, key, expiry, requested).await?)
+        requested: &[SeatId],
+    ) -> Result<HoldId, ServiceError> {
+        let id = insert_hold(
+            self,
+            session.as_str(),
+            customer.as_str(),
+            &key.to_string(),
+            expiry,
+            &seat_texts(requested),
+        )
+        .await?;
+        Ok(HoldId::new(id))
     }
 
     async fn reserve_seats_for_hold(
         &mut self,
-        session: &str,
-        requested: &[String],
-        hold_id: i64,
+        session: &SessionId,
+        requested: &[SeatId],
+        hold: HoldId,
         now: DateTime<Utc>,
         expiry: DateTime<Utc>,
     ) -> Result<(), ServiceError> {
-        Ok(reserve_seats_for_hold(self, session, requested, hold_id, now, expiry).await?)
+        Ok(reserve_seats_for_hold(
+            self,
+            session.as_str(),
+            &seat_texts(requested),
+            hold.number(),
+            now,
+            expiry,
+        )
+        .await?)
     }
 
-    async fn save_hold_response(
-        &mut self,
-        hold_id: i64,
-        response: &Value,
-    ) -> Result<(), ServiceError> {
-        Ok(save_hold_response(self, hold_id, response).await?)
+    async fn save_hold(&mut self, hold: &Hold) -> Result<(), ServiceError> {
+        Ok(save_hold_response(self, hold.hold_id.number(), &encode(hold)?).await?)
     }
 
     async fn save_hold_idempotency(
         &mut self,
-        session: &str,
-        customer: &str,
-        key: &str,
-        hold_id: i64,
+        session: &SessionId,
+        customer: &CustomerId,
+        key: &RequestKey,
+        hold: HoldId,
         created_at: DateTime<Utc>,
     ) -> Result<(), ServiceError> {
-        Ok(save_hold_idempotency(self, session, customer, key, hold_id, created_at).await?)
+        Ok(save_hold_idempotency(
+            self,
+            session.as_str(),
+            customer.as_str(),
+            &key.to_string(),
+            hold.number(),
+            created_at,
+        )
+        .await?)
     }
 
     async fn commit(self) -> Result<(), ServiceError> {
@@ -796,98 +841,95 @@ impl OrderTransactions for PgPool {
 }
 
 impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
-    async fn try_lock_request(&mut self, customer: &str, key: &str) -> Result<bool, ServiceError> {
+    async fn try_lock_request(
+        &mut self,
+        customer: &CustomerId,
+        key: &RequestKey,
+    ) -> Result<bool, ServiceError> {
         let lock_key = format!("{customer}:{key}");
         Ok(try_lock_order_key(self, &lock_key).await?)
     }
 
     async fn find_previous_order(
         &mut self,
-        customer: &str,
-        key: &str,
-    ) -> Result<Option<(i64, i64)>, ServiceError> {
-        Ok(find_previous_order(self, customer, key).await?)
+        customer: &CustomerId,
+        key: &RequestKey,
+    ) -> Result<Option<(OrderId, HoldId)>, ServiceError> {
+        Ok(
+            find_previous_order(self, customer.as_str(), &key.to_string())
+                .await?
+                .map(|(order, hold)| (OrderId::new(order), HoldId::new(hold))),
+        )
     }
 
     async fn find_hold_basket(
         &mut self,
-        hold_id: i64,
-        customer: &str,
-    ) -> Result<Option<(String, Vec<String>)>, ServiceError> {
-        Ok(find_hold_basket(self, hold_id, customer).await?)
+        hold: HoldId,
+        customer: &CustomerId,
+    ) -> Result<Option<(SessionId, Vec<SeatId>)>, ServiceError> {
+        Ok(find_hold_basket(self, hold.number(), customer.as_str())
+            .await?
+            .map(|(session, seats)| {
+                (
+                    SessionId::new(session),
+                    seats.into_iter().map(SeatId::new).collect(),
+                )
+            }))
     }
 
     async fn lock_basket(
         &mut self,
-        session: &str,
-        customer: &str,
-        seats: &[String],
+        session: &SessionId,
+        customer: &CustomerId,
+        seats: &[SeatId],
     ) -> Result<(), ServiceError> {
-        Ok(lock_basket(self, session, customer, seats).await?)
+        let seats: Vec<_> = seats.iter().map(SeatId::as_str).collect();
+        Ok(lock_basket(self, session.as_str(), customer.as_str(), &seats).await?)
     }
 
-    async fn read_locked_hold(&mut self, hold_id: i64) -> Result<HoldForOrder, ServiceError> {
-        Ok(read_locked_hold(self, hold_id).await?)
+    async fn read_locked_hold(&mut self, hold: HoldId) -> Result<Hold, ServiceError> {
+        let (snapshot, expires_at, checked_at, converted) =
+            read_locked_hold(self, hold.number()).await?;
+        hold_in_state(snapshot, expires_at, checked_at, converted)
     }
 
     async fn insert_order(
         &mut self,
-        hold_id: i64,
-        customer: &str,
-        key: &str,
-    ) -> Result<(i64, DateTime<Utc>), ServiceError> {
-        Ok(insert_order(self, hold_id, customer, key).await?)
+        hold: HoldId,
+        customer: &CustomerId,
+        key: &RequestKey,
+    ) -> Result<(OrderId, DateTime<Utc>), ServiceError> {
+        let (id, now) =
+            insert_order(self, hold.number(), customer.as_str(), &key.to_string()).await?;
+        Ok((OrderId::new(id), now))
     }
 
-    async fn save_order_and_convert_hold(
-        &mut self,
-        order: &PendingOrder,
-    ) -> Result<(), ServiceError> {
-        let items: Vec<_> = order
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                json!({
-                    "orderItemId": format!("item_{}_{}", order.id, index + 1),
-                    "seatId": item.seat_id,
-                    "priceTierId": item.price_tier_id,
-                    "unitPrice": item.unit_price,
-                })
-            })
-            .collect();
-
-        let snapshot = json!({
-            "orderId": format!("ord_{}", order.id),
-            "customerId": order.customer,
-            "sessionId": order.session,
-            "holdId": order.hold_reference,
-            "items": items,
-            "total": order.total,
-            "state": "PENDING_PAYMENT",
-            "paymentId": null,
-            "paymentState": "NOT_STARTED",
-            "checkoutUrl": null,
-            "checkoutExpiresAt": null,
-            "createdAt": order.created_at,
-            "updatedAt": order.created_at,
-            "version": 1,
-        });
-
-        Ok(
-            save_order_and_convert_hold(self, order.id, &snapshot, &order.session, order.hold_id)
-                .await?,
+    async fn save_order_and_convert_hold(&mut self, order: &Order) -> Result<(), ServiceError> {
+        Ok(save_order_and_convert_hold(
+            self,
+            order.order_id.number(),
+            &encode(order)?,
+            order.session_id.as_str(),
+            order.hold_id.number(),
         )
+        .await?)
     }
 
     async fn save_order_idempotency(
         &mut self,
-        customer: &str,
-        key: &str,
-        order_id: i64,
+        customer: &CustomerId,
+        key: &RequestKey,
+        order: OrderId,
         created_at: DateTime<Utc>,
     ) -> Result<(), ServiceError> {
-        Ok(save_order_idempotency(self, customer, key, order_id, created_at).await?)
+        Ok(save_order_idempotency(
+            self,
+            customer.as_str(),
+            &key.to_string(),
+            order.number(),
+            created_at,
+        )
+        .await?)
     }
 
     async fn commit(self) -> Result<(), ServiceError> {

@@ -1,6 +1,7 @@
 //! Rules and transactions of holds and orders on PostgreSQL (L22, Lab03 db_tests): everything that
 //! depends on locks, constraints or transactions, one rule per test, each on a database of its own.
 
+use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
 use crate::service::{ServiceError, create_order, place_hold};
 use crate::store;
 use crate::test_support::{
@@ -53,7 +54,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
 
     assert_eq!(configuration_version, 1);
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].seat_id, seat(1));
+    assert_eq!(items[0].seat_id.as_str(), seat(1));
     assert_eq!(items[0].price_amount, "12.00");
     assert_eq!(next_seat_id.as_deref(), Some("seat-01"));
 
@@ -77,7 +78,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
     };
 
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].seat_id, seat(2));
+    assert_eq!(items[0].seat_id.as_str(), seat(2));
     assert!(next_seat_id.is_none());
 }
 
@@ -88,14 +89,16 @@ async fn hold(
     key: &str,
     seats: &[String],
 ) -> Result<Value, ServiceError> {
-    place_hold(
+    let hold = place_hold(
         db,
-        session.into(),
-        customer.into(),
-        key.into(),
-        seats.to_vec(),
+        &SessionId::new(session),
+        &CustomerId::new(customer),
+        &RequestKey::unchecked(key),
+        seats.iter().cloned().map(SeatId::new).collect(),
     )
-    .await
+    .await?;
+    // Assertions read the hold as clients do: its published JSON
+    Ok(serde_json::to_value(hold).unwrap())
 }
 
 /// Holds one seat for `customer-1` on `session-main` (3 open seats) and returns the hold.
@@ -109,12 +112,12 @@ async fn held_seat(db: &PgPool) -> Value {
 async fn order_of(db: &PgPool, hold: &Value, key: &str) -> Result<i64, ServiceError> {
     create_order(
         db,
-        "customer-1",
-        key,
-        hold_number(hold),
-        hold["holdId"].as_str().unwrap(),
+        &CustomerId::new("customer-1"),
+        &RequestKey::unchecked(key),
+        HoldId::new(hold_number(hold)),
     )
     .await
+    .map(OrderId::number)
 }
 
 #[tokio::test]
@@ -709,7 +712,13 @@ async fn holds_and_orders_belong_to_their_customer_only() {
     let held = held_seat(&db).await;
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
 
-    let foreign_order = create_order(&db, "customer-2", "key", hold_number(&held), "hold").await;
+    let foreign_order = create_order(
+        &db,
+        &CustomerId::new("customer-2"),
+        &RequestKey::unchecked("key"),
+        HoldId::new(hold_number(&held)),
+    )
+    .await;
 
     assert!(matches!(foreign_order, Err(ServiceError::HoldNotFound)));
     assert!(

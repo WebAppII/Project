@@ -7,6 +7,7 @@ mod contract_tests;
 mod cors;
 #[cfg(test)]
 mod db_tests;
+mod domain;
 mod error;
 mod http;
 mod request_id;

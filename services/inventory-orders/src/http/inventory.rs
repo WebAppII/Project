@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
 use crate::service::{
     FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome,
@@ -30,24 +31,24 @@ pub(crate) async fn provision_session_inventory(
     version(&headers)?;
     let configuration = body(payload)?;
 
-    let (status, configuration_version) = match provision_inventory(&app.db, &id, &configuration)
-        .await?
-    {
-        ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
-        ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
-        ProvisioningOutcome::Conflict => {
-            return Err(Problem::new(
-                &error::INVENTORY_CONFIGURATION_CONFLICT,
-                "Session already has a different configuration",
-            ));
-        }
-        ProvisioningOutcome::InvalidConfiguration(violations) => {
-            return Err(
-                Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration")
-                    .with_errors(violations),
-            );
-        }
-    };
+    let (status, configuration_version) =
+        match provision_inventory(&app.db, &SessionId::new(id.clone()), &configuration).await? {
+            ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
+            ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
+            ProvisioningOutcome::Conflict => {
+                return Err(Problem::new(
+                    &error::INVENTORY_CONFIGURATION_CONFLICT,
+                    "Session already has a different configuration",
+                ));
+            }
+            ProvisioningOutcome::InvalidConfiguration(violations) => {
+                return Err(Problem::new(
+                    &error::VALIDATION_FAILED,
+                    "Invalid inventory configuration",
+                )
+                .with_errors(violations));
+            }
+        };
 
     let response = json!({
         "sessionId": id,
