@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Formatting, unit, PostgreSQL integration, contract and E2E tests of both services, with coverage gates
+  # Formatting, unit, PostgreSQL integration, contract and E2E tests of both services, with coverage reports
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -31,6 +31,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Install Rust coverage tool
         run: |
@@ -39,6 +41,11 @@ jobs:
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path services/inventory-orders/Cargo.toml -- --check
+
+      # From the crate folder, so that clippy.toml applies. Cargo.toml denies unwrap() outside tests (L08)
+      - name: Lint Rust code
+        working-directory: services/inventory-orders
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Locate Docker Compose file
         id: compose
@@ -59,17 +66,24 @@ jobs:
 
       - name: Run Kotlin unit and PostgreSQL integration tests
         working-directory: services/catalogue
-        run: bash ./gradlew test jacocoTestCoverageVerification --no-daemon
+        run: bash ./gradlew test --no-daemon
 
       # From the crate folder, so that .cargo/config.toml (four test threads) applies.
-      # Coverage is a diagnostic, not a target (L21): the gate warns about large drops only.
-      - name: Run Rust tests with 99% line coverage
+      # Coverage is a diagnostic, not a target (L21): the summary is printed and no threshold fails the build.
+      - name: Run Rust tests with a coverage report
         working-directory: services/inventory-orders
         run: >-
           cargo llvm-cov --locked
           --summary-only
-          --fail-under-lines 99
           -- --include-ignored
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-reports
+          path: services/catalogue/build/reports/jacoco/test/html/
+          if-no-files-found: ignore
 
       - name: Run Kotlin cross-service end-to-end tests
         run: bash tests/run-e2e.sh

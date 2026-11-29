@@ -38,18 +38,16 @@ If the command prints the server version, proceed to
 
 ## 2. Run unit and integration tests
 
-Catalogue uses Kotlin/JUnit and JaCoCo to require 99% line coverage of
-the service code. The generated `main` launcher is excluded because
-Spring context startup is verified by integration tests. The 99%
-threshold allows the accessors Kotlin generates for request DTO
-properties to remain uncovered, as the application never calls them.
-
-Inventory & Orders uses `cargo-llvm-cov` to require 99% line coverage of the Rust service logic, with four test threads set in `services/inventory-orders/.cargo/config.toml` because every database test starts its own PostgreSQL container; the process entrypoint and OS signal handler are excluded from the Rust test build as process-boundary code. The end-to-end stack exercises service startup and API behavior, while signal delivery remains an OS/runtime integration concern. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
+Both services produce a line-coverage report, but no coverage threshold fails
+the build: coverage is a diagnostic used to find untested code, not a target
+(L21, "Measuring the suite"). Catalogue uses Kotlin/JUnit and JaCoCo; the report
+is written to `services/catalogue/build/reports/jacoco/test/html/index.html`.
+Inventory & Orders uses `cargo-llvm-cov`, which prints a summary, with four test threads set in `services/inventory-orders/.cargo/config.toml` because every database test starts its own PostgreSQL container. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
 
 Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
 
 Run the commands for your operating system to test both services and
-check that they meet the 99% line coverage threshold:
+print their coverage reports:
 
 **Windows PowerShell**
 
@@ -57,7 +55,7 @@ Set `JAVA_HOME` to your JDK 17 installation before running Gradle.
 
 ```powershell
 Push-Location services\catalogue
-.\gradlew.bat test jacocoTestCoverageVerification --no-daemon
+.\gradlew.bat test --no-daemon
 Pop-Location
 
 # Install the Rust coverage tools once
@@ -65,8 +63,7 @@ rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked
 
 Push-Location services\inventory-orders
-cargo llvm-cov --locked --summary-only `
-  --fail-under-lines 99 -- --include-ignored
+cargo llvm-cov --locked --summary-only -- --include-ignored
 Pop-Location
 ```
 
@@ -81,14 +78,14 @@ and start with the Gradle command.
 export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-(cd services/catalogue && bash ./gradlew test jacocoTestCoverageVerification --no-daemon)
+(cd services/catalogue && bash ./gradlew test --no-daemon)
 
 # Install the Rust coverage tools once
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked
 
 (cd services/inventory-orders && cargo llvm-cov --locked --summary-only \
-  --fail-under-lines 99 -- --include-ignored)
+  -- --include-ignored)
 ```
 
 **Linux**
@@ -96,14 +93,14 @@ cargo install cargo-llvm-cov --locked
 Set `JAVA_HOME` to your JDK 17 installation before running Gradle.
 
 ```bash
-(cd services/catalogue && bash ./gradlew test jacocoTestCoverageVerification --no-daemon)
+(cd services/catalogue && bash ./gradlew test --no-daemon)
 
 # Install the Rust coverage tools once
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked
 
 (cd services/inventory-orders && cargo llvm-cov --locked --summary-only \
-  --fail-under-lines 99 -- --include-ignored)
+  -- --include-ignored)
 ```
 
 ## 3. Start the stack
@@ -193,8 +190,8 @@ The suite verifies all four scenarios:
    the other seat remains `FREE`.
 
 The [CI workflow](.github/workflows/ci.yml) in GitHub Actions runs unit,
-PostgreSQL integration, contract, and end-to-end tests and enforces the
-coverage thresholds.
+PostgreSQL integration, contract, and end-to-end tests and publishes the
+coverage reports as a build artifact, without a threshold.
 
 ## 5. Stop the stack
 

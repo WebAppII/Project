@@ -147,21 +147,7 @@ tasks.jacocoTestReport {
     }
 }
 
-tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
-    dependsOn(tasks.test)
-    classDirectories.setFrom(tasks.jacocoTestReport.get().classDirectories)
-    sourceDirectories.setFrom(tasks.jacocoTestReport.get().sourceDirectories)
-    executionData.setFrom(tasks.jacocoTestReport.get().executionData)
-    violationRules {
-        rule {
-            element = "BUNDLE"
-            limit {
-                counter = "LINE"
-                value = "COVEREDRATIO"
-                // Coverage is a diagnostic, not a target (L21): the margin leaves out the accessors Kotlin
-                // generates for request DTO properties, which the application never calls
-                minimum = "0.99".toBigDecimal()
-            }
-        }
-    }
-}
+/*
+ * No coverage threshold: coverage is a diagnostic, not a target (L21, "Measuring the suite"). A mandatory
+ * percentage rewards assertion-free tests (Goodhart's law); the report is read to find untested code instead.
+ */
