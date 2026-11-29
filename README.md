@@ -204,6 +204,8 @@ target. Any failed step fails the whole run.
 
 ## 6. Stop and clean up
 
+If you started the E2E stack in section 5.3, add `-p m3-e2e` before `down`.
+
 ```bash
 docker compose -f infra/compose/compose.yaml down        # stop, keeping the data
 docker compose -f infra/compose/compose.yaml down -v     # stop and delete the databases
