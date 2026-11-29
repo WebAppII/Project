@@ -24,26 +24,23 @@ The implemented components are:
 ## Contents
 
 1. [Prerequisites](#1-prerequisites)
-2. [Extract the archive](#2-extract-the-archive)
-3. [Start the backend](#3-start-the-backend)
-4. [Check that everything is up](#4-check-that-everything-is-up)
-5. [Implemented APIs](#5-implemented-apis)
-6. [Run the automated tests](#6-run-the-automated-tests)
-7. [Walk through the M3 workflow by hand](#7-walk-through-the-m3-workflow-by-hand)
-8. [Stop and clean up](#8-stop-and-clean-up)
+2. [Start the backend](#2-start-the-backend)
+3. [Check that everything is up](#3-check-that-everything-is-up)
+4. [Implemented APIs](#4-implemented-apis)
+5. [Run the automated tests](#5-run-the-automated-tests)
+6. [Stop and clean up](#6-stop-and-clean-up)
 
 ## 1. Prerequisites
 
-Only Docker is needed to run the backend. The other tools are needed for the walkthrough of
-section 7 and for the tests of section 6.
+Only Docker is needed to run the backend. The other tools are needed for the tests of section 5.
 
 | Tool                                                                      | Needed for                                                 | Check with                       |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------- |
 | Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                 | `docker compose version`         |
-| `curl` and `jq`                                                           | Sections 4 and 7 (`curl` is also required for section 6.3) | `curl --version`, `jq --version` |
-| Python 3                                                                  | Section 6.3 (prepare the Keycloak realm for E2E tests)     | `python3 --version`              |
-| JDK 21                                                                    | section 6 (Catalogue tests, end-to-end suite)              | `java -version`                  |
-| Rust 1.94 via `rustup`                                                    | Section 6.2 (Inventory & Orders tests)                     | `cargo --version`                |
+| `curl` and `jq`                                                           | Section 3 (`curl` is also required for section 5.3) | `curl --version`, `jq --version` |
+| Python 3                                                                  | Section 5.3 (prepare the Keycloak realm for E2E tests)     | `python3 --version`              |
+| JDK 21                                                                    | section 5 (Catalogue tests, end-to-end suite)              | `java -version`                  |
+| Rust 1.94 via `rustup`                                                    | Section 5.2 (Inventory & Orders tests)                     | `cargo --version`                |
 
 The commands of this guide are bash commands: run them in the terminal on Linux and macOS, and in
 Git Bash on Windows.
@@ -53,17 +50,7 @@ then open a new Git Bash), `brew install jq` (macOS) or the package manager of y
 
 Ports 8080, 8081, 8082, 5433 and 5434 must be free.
 
-## 2. Extract the archive
-
-Extract the `.zip` file and open a terminal in the extracted folder, the one that contains this
-`README.md`, `infra/` and `services/`. Every command of this guide is run from there.
-
-```bash
-cd path/to/the/extracted/folder
-ls          # README.md  docs/  infra/  services/  tests/ ...
-```
-
-## 3. Start the backend
+## 2. Start the backend
 
 Start Docker Desktop and wait until it reports that the engine is running (on Linux, start the Docker
 daemon). Then build and start the whole backend with one command:
@@ -78,7 +65,7 @@ takes several minutes; later runs take seconds.
 
 `.env.example` contains the credentials of the local stack. They are for local development only.
 
-## 4. Check that everything is up
+## 3. Check that everything is up
 
 ```bash
 docker compose -f infra/compose/compose.yaml ps
@@ -102,7 +89,7 @@ At start-up the Keycloak realm `ticketing` is imported with these users:
 Catalogue calls Inventory & Orders with its own service account (`catalogue-service`, role
 `INVENTORY_PROVISIONER`), obtained with the client-credentials grant.
 
-## 5. Implemented APIs
+## 4. Implemented APIs
 
 These are the operations implemented for M3. The [OpenAPI documents](docs/openapi/) describe the whole
 API designed in M2; the operations not listed here belong to the next milestones.
@@ -137,12 +124,12 @@ request with the same key within 24 hours returns the original result. Reusing
 the key with different request data is rejected. API errors use RFC 9457 problem
 documents (`application/problem+json`).
 
-## 6. Run the automated tests
+## 5. Run the automated tests
 
 The database tests of both services start their own PostgreSQL 18 in Docker with Testcontainers, so
-Docker must be running; they do not use the stack of section 3.
+Docker must be running; they do not use the stack of section 2.
 
-### 6.1 Catalogue (unit, PostgreSQL integration and contract tests)
+### 5.1 Catalogue (unit, PostgreSQL integration and contract tests)
 
 Set `JAVA_HOME` to a JDK 21, then:
 
@@ -154,7 +141,7 @@ The build ends with `BUILD SUCCESSFUL`; the report is in
 `services/catalogue/build/reports/tests/test/index.html`, and the coverage report in
 `services/catalogue/build/reports/jacoco/test/html/index.html`.
 
-### 6.2 Inventory & Orders (unit, PostgreSQL integration and contract tests)
+### 5.2 Inventory & Orders (unit, PostgreSQL integration and contract tests)
 
 ```bash
 (cd services/inventory-orders && cargo test --locked -- --include-ignored)
@@ -168,11 +155,11 @@ rustup component add llvm-tools-preview && cargo install cargo-llvm-cov --locked
 (cd services/inventory-orders && cargo llvm-cov --locked --summary-only -- --include-ignored)
 ```
 
-### 6.3 End-to-end suite (both services and Keycloak)
+### 5.3 End-to-end suite (both services and Keycloak)
 
 The default Keycloak realm disables the password grant. For local E2E tests,
 start a separate Compose project with a temporary realm that enables the grant
-for `ticketing-cli`. If the stack from section 3 is using the default ports,
+for `ticketing-cli`. If the stack from section 2 is using the default ports,
 stop it first.
 
 Run these commands from the repository root with Bash and Python 3:
@@ -193,23 +180,21 @@ response. The suite covers five scenarios:
 1. Keycloak issues tokens for the organiser and the customer with the expected subject and role.
 2. The internal provisioning endpoint of Inventory & Orders answers `401` without a token and `403` with
    a customer token, as problem documents.
-3. The workflow of section 7: publication, `READY`, a hold of two seats, an order in `PENDING_PAYMENT`.
+3. The M3 workflow: publication, `READY`, a hold of two seats, an order in `PENDING_PAYMENT`.
 4. Fifty concurrent holds of one seat: one succeeds and 49 get `409 seat_already_reserved`.
 5. Axum exposes the active HTTP methods declared in the Inventory & Orders OpenAPI contract.
 
-### 6.4 Continuous integration
+### 5.4 Continuous integration
 
 The [CI workflow](.github/workflows/ci.yml) runs the automated checks on GitHub Actions
 for configured branches and for pull requests targeting `main`. Its steps are:
 
-1. **Set-up**: installs JDK 21 and the Rust toolchain pinned in
-   `services/inventory-orders/rust-toolchain.toml` (the same version as the Docker image).
-2. **Static checks of Inventory & Orders**: `cargo fmt --check` refuses unformatted code, and
-   `cargo clippy -D warnings` refuses any warning, including an `unwrap()` outside the tests.
-3. **Stack**: starts the backend with Docker Compose, as in section 3.
-4. **Catalogue tests**: the tests of 6.1.
-5. **Inventory & Orders tests**: the tests of 6.2.
-6. **End-to-end suite** — Runs the automated tests described in section 6.3.
+1. **Set-up**: installs the toolchains needed to build and test both services.
+2. **Static checks**: refuses unformatted code and any linter warning.
+3. **Stack**: starts the backend with Docker Compose, as in section 2.
+4. **Catalogue tests**: the tests of 5.1.
+5. **Inventory & Orders tests**: the tests of 5.2.
+6. **End-to-end suite** — Runs the automated tests described in section 5.3.
 7. **Reports and clean-up** — Uploads the Catalogue JaCoCo HTML report and prints the
    Rust coverage summary in the job log. On failure, it collects and uploads the
    Docker Compose logs. The clean-up step runs even if an earlier step fails.
@@ -217,152 +202,9 @@ for configured branches and for pull requests targeting `main`. Its steps are:
 Coverage is reported but no threshold fails the build: it is used to find untested code, not as a
 target. Any failed step fails the whole run.
 
-## 7. Walk through the M3 workflow by hand
+## 6. Stop and clean up
 
-These commands reproduce the M3 workflow step by step: the automated end-to-end suite of section 6
-checks the same steps. Run them in order, in the same terminal, since each step reuses the variables
-set by the previous ones.
-
-### 7.1 Get the access tokens
-
-Use the E2E stack from section 6.3 for this walkthrough. Its test realm
-enables the password grant for `ticketing-cli`.
-
-```bash
-KC=http://localhost:8080; CAT=http://localhost:8081; INV=http://localhost:8082
-JSON='Content-Type: application/json'
-
-token() {
-  curl -s "$KC/realms/ticketing/protocol/openid-connect/token" \
-    -d grant_type=password -d client_id=ticketing-cli \
-    -d username="$1" -d password="$1" | jq -r .access_token
-}
-ORG=$(token organiser)
-CUS=$(token customer)
-```
-
-Tokens last a few minutes: if a later command answers `401`, run the last two lines again.
-
-### 7.2 Create a venue, a seating plan, an event and a session (organiser)
-
-Each command below sends an `Idempotency-Key`. Within the default 24-hour replay
-window, repeating the same request with the same key returns the original result.
-
-```bash
-VENUE=$(curl -s -X POST "$CAT/venues" -H "Authorization: Bearer $ORG" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000001' \
-  -d '{"name":"Teatro Demo","address":"1 Via Roma, Turin","timeZone":"Europe/Rome"}' | jq -r .venueId)
-
-PLAN=$(curl -s -X POST "$CAT/venues/$VENUE/seating-plans" -H "Authorization: Bearer $ORG" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000002' \
-  -d '{"name":"Main hall","seats":[
-        {"seatId":"seat_a1","sector":"Main","row":"A","number":"1"},
-        {"seatId":"seat_a2","sector":"Main","row":"A","number":"2"},
-        {"seatId":"seat_a3","sector":"Main","row":"A","number":"3"}]}' | jq -r .planId)
-
-EVENT=$(curl -s -X POST "$CAT/events" -H "Authorization: Bearer $ORG" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000003' \
-  -d '{"title":"Demo concert","description":"M3 walkthrough","publicationState":"PUBLISHED"}' | jq -r .eventId)
-
-SESSION=$(curl -s -X POST "$CAT/events/$EVENT/sessions" -H "Authorization: Bearer $ORG" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000004' \
-  -d '{"venueId":"'"$VENUE"'","planId":"'"$PLAN"'",
-       "startsAt":"2027-07-10T21:00:00+02:00","endsAt":"2027-07-10T23:00:00+02:00",
-       "salesOpenAt":"2026-01-01T10:00:00+01:00","salesCloseAt":"2027-07-10T21:00:00+02:00",
-       "priceTiers":[{"priceTierId":"tier_std","name":"Standard","price":{"amount":"12.00","currency":"EUR"}}],
-       "seatPrices":[{"seatId":"seat_a1","priceTierId":"tier_std"},
-                     {"seatId":"seat_a2","priceTierId":"tier_std"},
-                     {"seatId":"seat_a3","priceTierId":"tier_std"}]}' | jq -r .sessionId)
-
-echo "venue=$VENUE plan=$PLAN event=$EVENT session=$SESSION"
-```
-
-The four identifiers are printed. The session is in `DRAFT`, at version 1.
-
-### 7.3 Publish the session (Catalogue → Inventory & Orders)
-
-```bash
-curl -s -X POST "$CAT/sessions/$SESSION/publication" -H "Authorization: Bearer $ORG" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000005' -H 'If-Match: "1"' | jq -c '{state}'
-sleep 3
-curl -s "$CAT/sessions/$SESSION" -H "Authorization: Bearer $ORG" | jq -r .state
-```
-
-Publication answers `202 Accepted` with `{"state":"PROVISIONING"}`: Catalogue records the request and
-a background worker sends the seats to Inventory & Orders. A few seconds later the session is
-`READY`. `If-Match` carries the version of the session, so a stale request is refused with `412`.
-
-### 7.4 Hold two seats (customer)
-
-```bash
-curl -s "$INV/sessions/$SESSION/seats" | jq -c '[.items[] | {seatId, status}]'
-
-HOLD=$(curl -s -X POST "$INV/sessions/$SESSION/holds" -H "Authorization: Bearer $CUS" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000006' \
-  -d '{"seatIds":["seat_a1","seat_a2"]}' | jq -r .holdId)
-
-curl -s "$INV/holds/$HOLD" -H "Authorization: Bearer $CUS" | jq -c '{holdId, state, total, expiresAt}'
-curl -s "$INV/sessions/$SESSION/seats" | jq -c '[.items[] | {seatId, status}]'
-```
-
-The three seats are `FREE` at first. The hold is `ACTIVE`, costs `24.00` EUR and expires ten minutes
-later; afterwards `seat_a1` and `seat_a2` are `HELD` and `seat_a3` is still `FREE`.
-
-### 7.5 Turn the hold into an order
-
-```bash
-ORDER=$(curl -s -X POST "$INV/orders" -H "Authorization: Bearer $CUS" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000007' \
-  -d '{"holdId":"'"$HOLD"'"}' | jq -r .orderId)
-
-curl -s "$INV/orders/$ORDER" -H "Authorization: Bearer $CUS" | jq -c '{orderId, state, paymentState, total}'
-```
-
-The order is `PENDING_PAYMENT`, with the payment `NOT_STARTED` and the prices of the hold. The payment
-itself belongs to milestone M4. The seats stay reserved for the order.
-
-### 7.6 Twenty concurrent requests, one seat
-
-Twenty requests for `seat_a3` are sent at the same time, each with its own idempotency key:
-
-```bash
-(
-  CUS=$(token customer)
-  export INV SESSION CUS
-
-  seq 1 20 | xargs -P 20 -n 1 sh -c '
-    curl -s -o /dev/null -w "%{http_code}\n" \
-      -X POST "$INV/sessions/$SESSION/holds" \
-      -H "Authorization: Bearer $CUS" \
-      -H "Content-Type: application/json" \
-      -H "Idempotency-Key: $(printf "00000000-0000-4000-8000-1%011d" "$1")" \
-      -d "{\"seatIds\":[\"seat_a3\"]}"
-  ' sh | sort | uniq -c
-)
-```
-
-Exactly one request gets the seat (`201`), the other nineteen get `409 Conflict`:
-
-```
-      1 201
-     19 409
-```
-
-### 7.7 Check the error response
-
-```bash
-curl -s -X POST "$INV/sessions/$SESSION/holds" -H "Authorization: Bearer $CUS" -H "$JSON" \
-  -H 'Idempotency-Key: 00000000-0000-4000-8000-000000000008' \
-  -d '{"seatIds":["seat_a1"]}' | jq -c '{status, code, detail}'
-```
-
-`seat_a1` is already reserved for the order, so the API returns a `409 Conflict`
-as an RFC 9457 problem document (`application/problem+json`) with the code
-`seat_already_reserved`.
-
-## 8. Stop and clean up
-
-If you started the E2E stack in section 6.3, add `-p m3-e2e` before `down`
+If you started the E2E stack in section 5.3, add `-p m3-e2e` before `down`
 to target that Compose project.
 
 ```bash
