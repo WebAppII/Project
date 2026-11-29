@@ -3,6 +3,10 @@ server:
   shutdown: graceful
 
 spring:
+  # Run Spring MVC requests on virtual threads (L04).
+  threads:
+    virtual:
+      enabled: true
   application:
     name: catalogue
 
@@ -27,7 +31,10 @@ spring:
     hikari:
       pool-name: catalogue-pool
       maximum-pool-size: ${CATALOGUE_DB_MAX_POOL_SIZE:10}
-      connection-timeout: ${CATALOGUE_DB_CONN_TIMEOUT_MS:5000}
+      connection-timeout:
+        ${CATALOGUE_DB_CONN_TIMEOUT_MS:5000}
+        # Log connections held for more than 30 seconds (L17).
+      leak-detection-threshold: 30000
 
   jpa:
     # The persistence context must not outlive the service transaction (L17)
@@ -65,6 +72,12 @@ management:
       probes:
         enabled: true
       show-details: when_authorized
+      # Check the database for readiness and the process for liveness (L07).
+      group:
+        readiness:
+          include: readinessState,db
+        liveness:
+          include: livenessState
 
 logging:
   pattern:

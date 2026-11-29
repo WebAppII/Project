@@ -1,6 +1,4 @@
-
 services:
-
   # DATABASE CATALOGUE
   catalogue-db:
     image: postgres:18
@@ -55,7 +53,7 @@ services:
     ports:
       - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
     volumes:
-      - ./keycloak:/opt/keycloak/data/import:ro
+      - "${KEYCLOAK_REALM_IMPORT_DIR:-./keycloak}:/opt/keycloak/data/import:ro"
     networks:
       - ticketing-network
     healthcheck:
@@ -76,8 +74,6 @@ services:
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
       KEYCLOAK_AUDIENCE: inventory-orders
-    ports:
-      - "127.0.0.1:${INVENTORY_ORDERS_HOST_PORT:-8082}:8082"
     depends_on:
       inventory-db:
         condition: service_healthy
@@ -113,8 +109,6 @@ services:
       CATALOGUE_CLIENT_ID: catalogue-service
       CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:-password}
       INVENTORY_ORDERS_BASE_URL: http://inventory-orders:8082
-    ports:
-      - "127.0.0.1:${CATALOGUE_HOST_PORT:-8081}:8081"
     depends_on:
       catalogue-db:
         condition: service_healthy
@@ -130,6 +124,21 @@ services:
       timeout: 3s
       retries: 30
       start_period: 30s
+
+  http-edge:
+    image: haproxy:3.2-alpine
+    ports:
+      - "127.0.0.1:${CATALOGUE_HOST_PORT:-8081}:8081"
+      - "127.0.0.1:${INVENTORY_ORDERS_HOST_PORT:-8082}:8082"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      catalogue:
+        condition: service_healthy
+      inventory-orders:
+        condition: service_healthy
+    networks:
+      - ticketing-network
 
 volumes:
   catalogue_pg18_data:

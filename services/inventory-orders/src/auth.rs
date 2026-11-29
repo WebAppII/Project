@@ -208,6 +208,30 @@ impl JwtVerifier {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct AuthenticatedCustomer(pub(crate) String);
+
+/// Authenticates customer requests before dispatching to the handler (L02).
+pub(crate) async fn require_customer(
+    State(verifier): State<JwtVerifier>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if let Err(problem) = crate::version(request.headers()) {
+        return problem.into_response();
+    }
+
+    match verifier.authenticate_customer(request.headers()).await {
+        Ok(customer_id) => {
+            request
+                .extensions_mut()
+                .insert(AuthenticatedCustomer(customer_id));
+            next.run(request).await
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
 /// Requires a valid access token with the inventory provisioner role before forwarding the request.
 /// Failures are reported as [`Problem`]s and rendered by the shared problem middleware.
 pub async fn require_inventory_provisioner(

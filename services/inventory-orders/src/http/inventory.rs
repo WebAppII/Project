@@ -2,11 +2,8 @@
 
 use axum::{
     Json,
-    extract::{
-        Path, Query, State,
-        rejection::{JsonRejection, QueryRejection},
-    },
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, Query, State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,15 +12,17 @@ use serde_json::json;
 
 use crate::error::{self, Problem, Result};
 use crate::service::{
-    FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageOutcome, SessionInventory,
-    get_seat_page, provision_inventory,
+    FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome,
+    SessionInventory, get_seat_page, provision_inventory,
 };
 use crate::{App, body, version};
+
+use std::sync::Arc;
 
 /// Creates the session inventory on the first PUT and accepts identical retries (L11).
 /// A different configuration for the same session produces a conflict.
 pub(crate) async fn provision_session_inventory(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     payload: std::result::Result<Json<SessionInventory>, JsonRejection>,
@@ -84,40 +83,87 @@ fn page_limit() -> i64 {
     50
 }
 
+/// Parses seat-map pagination at the HTTP boundary (L10).
+pub(crate) struct Pagination {
+    limit: usize,
+    cursor: SeatPageCursor,
+    sector: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Pagination {
+    type Rejection = Problem;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let Query(page) = Query::<Page>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| Problem::new(&error::INVALID_PARAMETER, "Invalid query parameters"))?;
+
+        if page.limit < 1 {
+            return Err(
+                Problem::new(&error::VALIDATION_FAILED, "Limit must be positive").with_errors(
+                    vec![FieldViolation::new(
+                        "limit",
+                        "invalid_value",
+                        "must be at least 1",
+                    )],
+                ),
+            );
+        }
+
+        // A missing cursor starts on the first page. The service handles invalid cursors.
+        let cursor = match page.cursor.as_deref() {
+            None => SeatPageCursor::First,
+            Some(encoded) => {
+                let decoded = URL_SAFE_NO_PAD
+                    .decode(encoded)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+
+                match decoded.as_deref() {
+                    Some(value) if value.starts_with("seat:") && value.len() > 5 => {
+                        SeatPageCursor::AfterSeat(value[5..].to_owned())
+                    }
+                    Some(value) => match value.parse::<usize>() {
+                        Ok(offset) => SeatPageCursor::LegacyOffset(offset),
+                        Err(_) => SeatPageCursor::Invalid,
+                    },
+                    None => SeatPageCursor::Invalid,
+                }
+            }
+        };
+
+        Ok(Self {
+            limit: page.limit.min(100) as usize,
+            cursor,
+            sector: page.sector,
+        })
+    }
+}
+
 /// Lists seats with their current availability, with optional sector filtering and cursor pagination.
 pub(crate) async fn seats(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    query: std::result::Result<Query<Page>, QueryRejection>,
+    pagination: std::result::Result<Pagination, Problem>,
 ) -> Result<Response> {
     version(&headers)?;
-    let Query(page) =
-        query.map_err(|_| Problem::new(&error::INVALID_PARAMETER, "Invalid query parameters"))?;
-    if page.limit < 1 {
-        return Err(
-            Problem::new(&error::VALIDATION_FAILED, "Limit must be positive").with_errors(vec![
-                FieldViolation::new("limit", "invalid_value", "must be at least 1"),
-            ]),
-        );
-    }
+    let Pagination {
+        limit,
+        cursor,
+        sector,
+    } = pagination?;
 
-    let limit = page.limit.min(100) as usize;
-    // The cursor encodes an offset into the filtered and sorted seat list (L11).
-    let offset = page.cursor.as_deref().map_or(Some(0), |cursor| {
-        String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?)
-            .ok()?
-            .parse::<usize>()
-            .ok()
-    });
-
-    let (configuration_version, items, next_offset) =
-        match get_seat_page(&app.db, &id, page.sector.as_deref(), offset, limit).await? {
+    let (configuration_version, items, next_seat_id) =
+        match get_seat_page(&app.db, &id, sector.as_deref(), cursor, limit).await? {
             SeatPageOutcome::Found {
                 configuration_version,
                 items,
-                next_offset,
-            } => (configuration_version, items, next_offset),
+                next_seat_id,
+            } => (configuration_version, items, next_seat_id),
             SeatPageOutcome::InventoryNotFound => {
                 return Err(Problem::new(
                     &error::INVENTORY_NOT_FOUND,
@@ -156,7 +202,7 @@ pub(crate) async fn seats(
         "sessionId": id,
         "configurationVersion": configuration_version,
         "items": items,
-        "nextCursor": next_offset.map(|offset| URL_SAFE_NO_PAD.encode(offset.to_string())),
+        "nextCursor": next_seat_id.map(|seat_id| URL_SAFE_NO_PAD.encode(format!("seat:{seat_id}"))),
         "limit": limit
     });
 

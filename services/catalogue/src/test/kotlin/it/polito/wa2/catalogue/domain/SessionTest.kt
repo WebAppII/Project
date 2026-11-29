@@ -15,22 +15,21 @@ import it.polito.wa2.catalogue.domain.sessions.SessionNotEditableException
 import it.polito.wa2.catalogue.domain.sessions.SessionStatus
 import it.polito.wa2.catalogue.domain.sessions.VenueId
 import it.polito.wa2.catalogue.domain.venues.Venue
+import org.junit.jupiter.api.Named.named
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.Arguments.arguments
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import org.junit.jupiter.api.Named.named
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.Arguments.arguments
-import org.junit.jupiter.params.provider.EnumSource
-import org.junit.jupiter.params.provider.MethodSource
 
 /** A session: its configuration rules, its creation and reconfiguration, and the provisioning lifecycle (L15). */
 class SessionTest {
-
     private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat("seat-2", "Main", "A", "2")))
     private val draft = draftSession()
 
@@ -94,10 +93,11 @@ class SessionTest {
 
     @Test
     fun `pricing is stored in identifier order whatever the order of the request`() {
-        val unordered = configuration(
-            tiers = listOf(PriceTier("z", "Z", Money.parseEur("2.00")), PriceTier("a", "A", Money.parseEur("1.00"))),
-            prices = listOf(SeatPrice("seat-2", "z"), SeatPrice("seat-1", "a"))
-        )
+        val unordered =
+            configuration(
+                tiers = listOf(PriceTier("z", "Z", Money.parseEur("2.00")), PriceTier("a", "A", Money.parseEur("1.00"))),
+                prices = listOf(SeatPrice("seat-2", "z"), SeatPrice("seat-1", "a")),
+            )
 
         val session = Session.createDraft(SessionId("session-2"), eventId, organiserId, unordered, venue, twoSeatPlan)
 
@@ -140,14 +140,16 @@ class SessionTest {
     // ---------------------------------------------------------------- provisioning lifecycle
 
     @ParameterizedTest(name = "from {0}")
-    @EnumSource(SessionStatus::class, names = ["DRAFT", "FAILED"])
-    fun `provisioning starts from a draft or after a failure`(from: SessionStatus) {
+    @ValueSource(strings = ["DRAFT", "FAILED"])
+    fun `provisioning starts from a draft or after a failure`(fromName: String) {
+        val from = SessionStatus.fromName(fromName)
         assertEquals(SessionStatus.PROVISIONING, draft.copy(state = from).startProvisioning().state)
     }
 
     @ParameterizedTest(name = "from {0}")
-    @EnumSource(SessionStatus::class, names = ["PROVISIONING", "READY", "CANCELLED"])
-    fun `provisioning cannot start from any other state`(from: SessionStatus) {
+    @ValueSource(strings = ["PROVISIONING", "READY", "CANCELLED"])
+    fun `provisioning cannot start from any other state`(fromName: String) {
+        val from = SessionStatus.fromName(fromName)
         assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).startProvisioning() }
     }
 
@@ -160,32 +162,35 @@ class SessionTest {
     }
 
     @ParameterizedTest(name = "from {0}")
-    @EnumSource(SessionStatus::class, names = ["PROVISIONING"], mode = EnumSource.Mode.EXCLUDE)
-    fun `only a provisioning session becomes ready or failed`(from: SessionStatus) {
+    @ValueSource(strings = ["DRAFT", "READY", "FAILED", "CANCELLED"])
+    fun `only a provisioning session becomes ready or failed`(fromName: String) {
+        val from = SessionStatus.fromName(fromName)
         assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markReady() }
         assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markProvisioningFailed() }
     }
 
     companion object {
         @JvmStatic
-        fun invalidChanges(): List<Arguments> = listOf<Pair<String, SessionConfiguration.() -> SessionConfiguration>>(
-            "another venue" to { copy(venueId = VenueId("other")) },
-            "another plan" to { copy(planId = PlanId("other")) },
-            "an end before the start" to { copy(endsAt = startsAt.minusMinutes(1)) },
-            "an empty sales window" to { copy(salesOpenAt = salesCloseAt) },
-            "sales closing after the start" to { copy(salesCloseAt = startsAt.toInstant().plusSeconds(1)) },
-            "no price tiers" to { copy(priceTiers = emptyList()) },
-            "a duplicated price tier" to { copy(priceTiers = priceTiers + priceTiers) },
-            "no seat prices" to { copy(seatPrices = emptyList()) },
-            "a seat priced twice" to { copy(seatPrices = seatPrices + seatPrices) },
-            "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice("seat-1", "unknown"))) },
-            "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice("other", "tier-1"))) }
-        ).map { (case, change) -> arguments(named(case, change)) }
+        fun invalidChanges(): List<Arguments> =
+            listOf<Pair<String, SessionConfiguration.() -> SessionConfiguration>>(
+                "another venue" to { copy(venueId = VenueId("other")) },
+                "another plan" to { copy(planId = PlanId("other")) },
+                "an end before the start" to { copy(endsAt = startsAt.minusMinutes(1)) },
+                "an empty sales window" to { copy(salesOpenAt = salesCloseAt) },
+                "sales closing after the start" to { copy(salesCloseAt = startsAt.toInstant().plusSeconds(1)) },
+                "no price tiers" to { copy(priceTiers = emptyList()) },
+                "a duplicated price tier" to { copy(priceTiers = priceTiers + priceTiers) },
+                "no seat prices" to { copy(seatPrices = emptyList()) },
+                "a seat priced twice" to { copy(seatPrices = seatPrices + seatPrices) },
+                "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice("seat-1", "unknown"))) },
+                "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice("other", "tier-1"))) },
+            ).map { (case, change) -> arguments(named(case, change)) }
 
         @JvmStatic
-        fun versionsBelowOne(): List<Arguments> = listOf<Pair<String, Session.() -> Session>>(
-            "configuration version 0" to { copy(configurationVersion = 0) },
-            "version 0" to { copy(version = 0) }
-        ).map { (case, change) -> arguments(named(case, change)) }
+        fun versionsBelowOne(): List<Arguments> =
+            listOf<Pair<String, Session.() -> Session>>(
+                "configuration version 0" to { copy(configurationVersion = 0) },
+                "version 0" to { copy(version = 0) },
+            ).map { (case, change) -> arguments(named(case, change)) }
     }
 }

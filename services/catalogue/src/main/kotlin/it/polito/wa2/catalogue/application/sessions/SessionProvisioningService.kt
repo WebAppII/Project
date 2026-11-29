@@ -4,6 +4,7 @@ import it.polito.wa2.catalogue.application.ports.outbound.InventoryProvisioningP
 import it.polito.wa2.catalogue.application.ports.outbound.OutboxStatus
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxPort
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxTask
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningRejectedException
 import it.polito.wa2.catalogue.application.ports.outbound.SeatingPlanPort
 import it.polito.wa2.catalogue.application.ports.outbound.SessionPort
 import it.polito.wa2.catalogue.config.CatalogueProperties
@@ -32,7 +33,7 @@ class SessionProvisioningService(
     private val outboxPort: ProvisioningOutboxPort,
     private val inventoryProvisioningPort: InventoryProvisioningPort,
     transactionManager: PlatformTransactionManager,
-    properties: CatalogueProperties
+    properties: CatalogueProperties,
 ) {
     private val logger = LoggerFactory.getLogger(SessionProvisioningService::class.java)
     private val maxAttempts = properties.provisioningWorker.maxAttempts
@@ -58,14 +59,17 @@ class SessionProvisioningService(
         // Correlation id for the logs of this task and for the outbound call (L13, L25)
         MDC.put(REQUEST_ID_MDC_KEY, task.outboxId)
         try {
-            val (session, seats) = readTx.execute { loadConfiguration(task) }!!
+            val (session, seats) =
+                readTx.execute { loadConfiguration(task) }
+                    ?: error("Missing configuration for outbox '${task.outboxId}'")
 
             // Remote I/O runs strictly outside any database transaction
             inventoryProvisioningPort.provisionSessionInventory(session, seats)
 
             writeTx.executeWithoutResult {
-                val current = sessionPort.findById(sessionId)
-                    ?: error("Session '${sessionId.value}' not found when marking READY")
+                val current =
+                    sessionPort.findById(sessionId)
+                        ?: error("Session '${sessionId.value}' not found when marking READY")
                 sessionPort.save(current.markReady())
                 outboxPort.markCompleted(task.outboxId)
             }
@@ -75,25 +79,32 @@ class SessionProvisioningService(
                 "Provisioning attempt failed for session '{}' (outbox '{}'): {}",
                 sessionId.value,
                 task.outboxId,
-                ex.message
+                ex.message,
             )
-            handleFailedAttempt(task.outboxId, sessionId, ex.message ?: ex.javaClass.simpleName)
+            val attemptLimit = if (ex is ProvisioningRejectedException) 1 else maxAttempts
+            handleFailedAttempt(task.outboxId, sessionId, ex.message ?: ex.javaClass.simpleName, attemptLimit)
         } finally {
             MDC.remove(REQUEST_ID_MDC_KEY)
         }
     }
 
     private fun loadConfiguration(task: ProvisioningOutboxTask): Pair<Session, List<PlanSeat>> {
-        val session = sessionPort.findById(task.sessionId)
-            ?: error("Session '${task.sessionId.value}' not found for outbox '${task.outboxId}'")
+        val session =
+            sessionPort.findById(task.sessionId)
+                ?: error("Session '${task.sessionId.value}' not found for outbox '${task.outboxId}'")
         return session to seatingPlanPort.findSeats(session.planId)
     }
 
-    private fun handleFailedAttempt(outboxId: String, sessionId: SessionId, errorMessage: String) {
+    private fun handleFailedAttempt(
+        outboxId: String,
+        sessionId: SessionId,
+        errorMessage: String,
+        attemptLimit: Int,
+    ) {
         writeTx.executeWithoutResult {
-            val outboxStatus = outboxPort.recordFailure(outboxId, errorMessage, maxAttempts)
+            val outboxStatus = outboxPort.recordFailure(outboxId, errorMessage, attemptLimit)
             if (outboxStatus == OutboxStatus.FAILED) {
-                logger.error("Provisioning of session '{}' failed permanently after {} attempts", sessionId.value, maxAttempts)
+                logger.error("Provisioning of session '{}' failed permanently", sessionId.value)
                 val current = sessionPort.findById(sessionId) ?: return@executeWithoutResult
                 sessionPort.save(current.markProvisioningFailed())
             }

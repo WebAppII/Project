@@ -11,7 +11,7 @@ mod ports;
 
 pub(crate) use ports::{
     HoldReader, HoldTransaction, HoldTransactions, InventoryStore, OrderReader, OrderTransaction,
-    OrderTransactions,
+    OrderTransactions, SeatPageReader,
 };
 
 /// Describes failures that can occur while reserving seats or creating an order.
@@ -29,6 +29,7 @@ pub(crate) enum ServiceError {
     OrderKeyReused,
     HoldNotFound,
     HoldInactive,
+    DatabasePoolTimedOut,
     Database(Box<dyn std::error::Error + Send + Sync>),
 }
 
@@ -241,67 +242,49 @@ pub(crate) struct SeatAvailabilityItem {
     pub availability: SeatAvailability,
 }
 
+/// Identifies where to resume a seat-map page (L11).
+pub(crate) enum SeatPageCursor {
+    First,
+    AfterSeat(String),
+    LegacyOffset(usize),
+    Invalid,
+}
+
 pub(crate) enum SeatPageOutcome {
     Found {
         configuration_version: i64,
         items: Vec<SeatAvailabilityItem>,
-        next_offset: Option<usize>,
+        next_seat_id: Option<String>,
     },
     InventoryNotFound,
     InvalidCursor,
 }
 
-/// Builds a page of seats with their current availability (L15).
+/// Reads a page of seats with their current availability (L18).
 pub(crate) async fn get_seat_page(
-    inventory: &impl InventoryStore,
+    inventory: &impl SeatPageReader,
     session_id: &str,
     sector: Option<&str>,
-    offset: Option<usize>,
+    cursor: SeatPageCursor,
     limit: usize,
 ) -> Result<SeatPageOutcome, ServiceError> {
-    let Some(stored) = inventory.configuration(session_id).await? else {
-        return Ok(SeatPageOutcome::InventoryNotFound);
-    };
-    let config = stored_configuration(stored)?;
-    let claimed: HashSet<String> = inventory
-        .claimed_seats(session_id)
-        .await?
-        .into_iter()
-        .collect();
+    inventory.seat_page(session_id, sector, cursor, limit).await
+}
 
-    let mut seats: Vec<&InventorySeat> = config
-        .seats
-        .iter()
-        .filter(|seat| sector.is_none_or(|sector| seat.sector == sector))
-        .collect();
-    seats.sort_by_key(|seat| (&seat.sector, &seat.row, &seat.number, &seat.seat_id));
+/// A non-empty seat identifier (L16).
+pub(crate) struct SeatId<'a>(&'a str);
 
-    let Some(offset) = offset.filter(|offset| *offset <= seats.len()) else {
-        return Ok(SeatPageOutcome::InvalidCursor);
-    };
+impl<'a> SeatId<'a> {
+    pub(crate) fn parse(value: &'a str) -> Option<Self> {
+        if value.is_empty() {
+            return None;
+        }
+        Some(Self(value))
+    }
 
-    let end = offset.saturating_add(limit).min(seats.len());
-    let items = seats[offset..end]
-        .iter()
-        .map(|seat| SeatAvailabilityItem {
-            seat_id: seat.seat_id.clone(),
-            sector: seat.sector.clone(),
-            row: seat.row.clone(),
-            number: seat.number.clone(),
-            price_amount: seat.unit_price.amount.clone(),
-            availability: if claimed.contains(&seat.seat_id) {
-                SeatAvailability::Held
-            } else {
-                SeatAvailability::Free
-            },
-        })
-        .collect();
-
-    Ok(SeatPageOutcome::Found {
-        configuration_version: config.configuration_version,
-        items,
-        next_offset: (end < seats.len()).then_some(end),
-    })
+    pub(crate) fn as_str(&self) -> &'a str {
+        self.0
+    }
 }
 
 /// Reserves the requested seats for ten minutes.
@@ -314,22 +297,22 @@ pub(crate) async fn place_hold(
     mut requested: Vec<String>,
 ) -> Result<Value, ServiceError> {
     requested.sort();
-    if !(1..=10).contains(&requested.len())
-        || requested.iter().any(String::is_empty)
-        || requested.windows(2).any(|pair| pair[0] == pair[1])
-    {
+    if !(1..=10).contains(&requested.len()) || requested.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(ServiceError::InvalidSeatSelection);
     }
-
+    let seat_ids = requested
+        .iter()
+        .map(|id| SeatId::parse(id))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(ServiceError::InvalidSeatSelection)?;
     let mut tx = holds.begin_hold().await?;
     let available_key = tx.try_lock_request(&session, &customer, &key).await?;
     if !available_key {
         return Err(ServiceError::HoldInProgress);
     }
 
-    // Hold and order creation lock the same session row to serialize seat-claim updates (L19).
     let stored = tx
-        .lock_session_configuration(&session)
+        .load_session_configuration(&session)
         .await?
         .ok_or(ServiceError::InventoryNotFound)?;
     let config = stored_configuration(stored)?;
@@ -341,6 +324,7 @@ pub(crate) async fn place_hold(
         tx.commit().await?;
         return Ok(response);
     }
+    tx.lock_basket(&session, &customer, &requested).await?;
     let now = tx.current_time().await?;
     if now < config.sales_open_at || now >= config.sales_close_at {
         return Err(ServiceError::SalesClosed);
@@ -355,11 +339,12 @@ pub(crate) async fn place_hold(
     }
     let mut total = 0;
     let mut items = Vec::new();
-    for seat_id in &requested {
+    for seat_id in seat_ids {
+        let seat_id = seat_id.as_str();
         let seat = config
             .seats
             .iter()
-            .find(|seat| &seat.seat_id == seat_id)
+            .find(|seat| seat.seat_id.as_str() == seat_id)
             .ok_or(ServiceError::SeatNotFound)?;
         total += seat
             .unit_price
@@ -383,6 +368,33 @@ pub(crate) async fn place_hold(
         .await?;
     tx.commit().await?;
     Ok(response)
+}
+
+/// Hold data needed to decide whether an order can be created (L15).
+pub(crate) struct HoldForOrder {
+    pub items: Vec<HoldOrderItem>,
+    pub total: Money,
+    pub expires_at: DateTime<Utc>,
+    pub checked_at: DateTime<Utc>,
+    pub converted: bool,
+}
+
+pub(crate) struct HoldOrderItem {
+    pub seat_id: String,
+    pub price_tier_id: String,
+    pub unit_price: Money,
+}
+
+/// Data needed to persist a pending-payment order (L15).
+pub(crate) struct PendingOrder {
+    pub id: i64,
+    pub customer: String,
+    pub session: String,
+    pub hold_id: i64,
+    pub hold_reference: String,
+    pub items: Vec<HoldOrderItem>,
+    pub total: Money,
+    pub created_at: DateTime<Utc>,
 }
 
 /// Converts an active hold into a pending-payment order.
@@ -409,33 +421,32 @@ pub(crate) async fn create_order(
         return Ok(order_id);
     }
 
-    let session = tx
-        .lock_session_for_hold(hold_id, customer)
+    let (session, seats) = tx
+        .find_hold_basket(hold_id, customer)
         .await?
         .ok_or(ServiceError::HoldNotFound)?;
-    let (hold, expired, converted) = tx.read_locked_hold(hold_id).await?;
-    if expired || converted {
+
+    tx.lock_basket(&session, customer, &seats).await?;
+    let hold = tx.read_locked_hold(hold_id).await?;
+    if !matches!(
+        hold_state(hold.expires_at, hold.checked_at, hold.converted),
+        HoldState::Active
+    ) {
         return Err(ServiceError::HoldInactive);
     }
 
     let (order_id, now) = tx.insert_order(hold_id, customer, key).await?;
-    let items: Vec<Value> = hold["items"]
-        .as_array()
-        .ok_or_else(|| corrupt("hold items"))?
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let mut item = item.clone();
-            item["orderItemId"] = json!(format!("item_{order_id}_{}", index + 1));
-            item
-        })
-        .collect();
-    let order = json!({"orderId":format!("ord_{order_id}"),"customerId":customer,
-        "sessionId":session,"holdId":hold_reference,"items":items,"total":hold["total"],
-        "state":"PENDING_PAYMENT","paymentId":null,"paymentState":"NOT_STARTED",
-        "checkoutUrl":null,"checkoutExpiresAt":null,"createdAt":now,"updatedAt":now,"version":1});
-    tx.save_order_and_convert_hold(order_id, &order, &session, hold_id)
-        .await?;
+    let order = PendingOrder {
+        id: order_id,
+        customer: customer.to_owned(),
+        session,
+        hold_id,
+        hold_reference: hold_reference.to_owned(),
+        items: hold.items,
+        total: hold.total,
+        created_at: now,
+    };
+    tx.save_order_and_convert_hold(&order).await?;
     tx.save_order_idempotency(customer, key, order_id, now)
         .await?;
     tx.commit().await?;
@@ -463,18 +474,27 @@ pub(crate) async fn get_customer_hold(
     hold_id: i64,
     customer: &str,
 ) -> Result<Option<(Value, HoldState)>, ServiceError> {
-    let Some((response, expired, converted)) = holds.find_hold(hold_id, customer).await? else {
+    let Some((response, expires_at, checked_at, converted)) =
+        holds.find_hold(hold_id, customer).await?
+    else {
         return Ok(None);
     };
-    let state = if converted {
+
+    Ok(Some((
+        response,
+        hold_state(expires_at, checked_at, converted),
+    )))
+}
+
+/// Determines hold state from its deadline and conversion status (L15).
+fn hold_state(expires_at: DateTime<Utc>, checked_at: DateTime<Utc>, converted: bool) -> HoldState {
+    if converted {
         HoldState::Converted
-    } else if expired {
+    } else if expires_at <= checked_at {
         HoldState::Expired
     } else {
         HoldState::Active
-    };
-
-    Ok(Some((response, state)))
+    }
 }
 
 #[cfg(test)]

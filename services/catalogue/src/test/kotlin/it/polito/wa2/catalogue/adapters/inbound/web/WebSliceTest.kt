@@ -10,8 +10,8 @@ import it.polito.wa2.catalogue.application.sessions.SessionPublicationService
 import it.polito.wa2.catalogue.application.sessions.SessionQueryService
 import it.polito.wa2.catalogue.application.venues.VenueCommandService
 import it.polito.wa2.catalogue.config.CatalogueProperties
+import it.polito.wa2.catalogue.config.JacksonConfig
 import it.polito.wa2.catalogue.contract.Contracts
-import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer
 import it.polito.wa2.catalogue.domain.events.Event
 import it.polito.wa2.catalogue.domain.events.EventDetails
 import it.polito.wa2.catalogue.domain.events.EventPublicationState
@@ -29,11 +29,10 @@ import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.VenueId
 import it.polito.wa2.catalogue.domain.venues.Venue
 import it.polito.wa2.catalogue.domain.venues.VenueDetails
-import java.time.Instant
-import java.time.OffsetDateTime
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
@@ -49,6 +48,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockHttpServletRequestDsl
 import org.springframework.test.web.servlet.MockMvc
+import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Base of the HTTP-layer tests (L21 Part 03): a `@WebMvcTest` slice with the controllers, the
@@ -62,9 +63,8 @@ import org.springframework.test.web.servlet.MockMvc
  * - Every subclass shares this configuration, so Spring builds the slice once.
  */
 @WebMvcTest
-@Import(Keycloak::class, ProblemResponseWriter::class, WebSliceTest.TestTokens::class)
+@Import(Keycloak::class, ProblemResponseWriter::class, WebSliceTest.TestTokens::class, JacksonConfig::class)
 abstract class WebSliceTest {
-
     @Autowired
     protected lateinit var mvc: MockMvc
 
@@ -95,14 +95,11 @@ abstract class WebSliceTest {
 
     // ---------------------------------------------------------------- request helpers
 
-    protected fun MockHttpServletRequestDsl.asOrganiser() =
-        header(HttpHeaders.AUTHORIZATION, "Bearer $ORGANISER_TOKEN")
+    protected fun MockHttpServletRequestDsl.asOrganiser() = header(HttpHeaders.AUTHORIZATION, "Bearer $ORGANISER_TOKEN")
 
-    protected fun MockHttpServletRequestDsl.bearer(token: String) =
-        header(HttpHeaders.AUTHORIZATION, "Bearer $token")
+    protected fun MockHttpServletRequestDsl.bearer(token: String) = header(HttpHeaders.AUTHORIZATION, "Bearer $token")
 
-    protected fun MockHttpServletRequestDsl.idempotencyKey() =
-        header("Idempotency-Key", IDEMPOTENCY_KEY)
+    protected fun MockHttpServletRequestDsl.idempotencyKey() = header("Idempotency-Key", IDEMPOTENCY_KEY)
 
     protected fun MockHttpServletRequestDsl.jsonBody(json: String) {
         contentType = MediaType.APPLICATION_JSON
@@ -125,39 +122,42 @@ abstract class WebSliceTest {
          * and the committed document fails the test that shows it.
          */
         @Bean
-        fun openApiContractCheck() = MockMvcBuilderCustomizer { builder ->
-            builder.alwaysDo { result ->
-                val request = result.request
-                val response = result.response
-                Contracts.catalogue.verifyResponse(
-                    request.method.orEmpty(),
-                    request.requestURI.orEmpty(),
-                    response.status,
-                    response.contentType,
-                    { response.getHeader(it) },
-                    response.contentAsByteArray.toString(Charsets.UTF_8)
-                )
-                if (response.status in 200..299) {
-                    Contracts.catalogue.verifyRequestBody(
+        fun openApiContractCheck() =
+            MockMvcBuilderCustomizer { builder ->
+                builder.alwaysDo { result ->
+                    val request = result.request
+                    val response = result.response
+                    Contracts.catalogue.verifyResponse(
                         request.method.orEmpty(),
                         request.requestURI.orEmpty(),
-                        request.contentType,
-                        request.contentAsByteArray?.toString(Charsets.UTF_8).orEmpty()
+                        response.status,
+                        response.contentType,
+                        { response.getHeader(it) },
+                        response.contentAsByteArray.toString(Charsets.UTF_8),
                     )
+                    if (response.status in 200..299) {
+                        Contracts.catalogue.verifyRequestBody(
+                            request.method.orEmpty(),
+                            request.requestURI.orEmpty(),
+                            request.contentType,
+                            request.contentAsByteArray?.toString(Charsets.UTF_8).orEmpty(),
+                        )
+                    }
                 }
             }
-        }
 
         @Bean
         @Primary
-        fun testJwtDecoder(): JwtDecoder = JwtDecoder { token ->
-            val (subject, role) = TOKENS[token] ?: throw BadJwtException("invalid test bearer")
-            Jwt.withTokenValue(token)
-                .header("alg", "none")
-                .subject(subject)
-                .claim("realm_access", mapOf("roles" to listOf(role)))
-                .build()
-        }
+        fun testJwtDecoder(): JwtDecoder =
+            JwtDecoder { token ->
+                val (subject, role) = TOKENS[token] ?: throw BadJwtException("invalid test bearer")
+                Jwt
+                    .withTokenValue(token)
+                    .header("alg", "none")
+                    .subject(subject)
+                    .claim("realm_access", mapOf("roles" to listOf(role)))
+                    .build()
+            }
     }
 
     companion object {
@@ -166,11 +166,12 @@ abstract class WebSliceTest {
         const val CUSTOMER_TOKEN = "customer-token"
         const val IDEMPOTENCY_KEY = "11111111-1111-4111-8111-111111111111"
 
-        private val TOKENS = mapOf(
-            ORGANISER_TOKEN to ("organiser-1" to "ORGANIZER"),
-            ADMIN_TOKEN to ("admin-1" to "ADMIN"),
-            CUSTOMER_TOKEN to ("customer-1" to "CUSTOMER")
-        )
+        private val TOKENS =
+            mapOf(
+                ORGANISER_TOKEN to ("organiser-1" to "ORGANIZER"),
+                ADMIN_TOKEN to ("admin-1" to "ADMIN"),
+                CUSTOMER_TOKEN to ("customer-1" to "CUSTOMER"),
+            )
 
         /** The caller the controllers must derive from [ORGANISER_TOKEN]. */
         val ORGANISER = Caller("organiser-1", false)
@@ -182,20 +183,22 @@ abstract class WebSliceTest {
         val VENUE = Venue.create(VenueId("venue-1"), organiserId, VenueDetails("Hall", "Turin", "Europe/Rome"))
         val PLAN = SeatingPlan.create(PlanId("plan-1"), VENUE.venueId, 1, "Main", listOf(SEAT))
         val EVENT = Event.create(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED))
-        val CONFIGURATION = SessionConfiguration(
-            venueId = VENUE.venueId,
-            planId = PLAN.planId,
-            startsAt = OffsetDateTime.parse("2027-07-10T21:00:00+02:00"),
-            endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
-            salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
-            salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-            priceTiers = listOf(PriceTier("tier-1", "Standard", Money.parseEur("12.00"))),
-            seatPrices = listOf(SeatPrice(SEAT.seatId, "tier-1"))
-        )
+        val CONFIGURATION =
+            SessionConfiguration(
+                venueId = VENUE.venueId,
+                planId = PLAN.planId,
+                startsAt = OffsetDateTime.parse("2027-07-10T21:00:00+02:00"),
+                endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
+                salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
+                salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
+                priceTiers = listOf(PriceTier("tier-1", "Standard", Money.parseEur("12.00"))),
+                seatPrices = listOf(SeatPrice(SEAT.seatId, "tier-1")),
+            )
         val SESSION: Session = Session.createDraft(SessionId("ses-1"), EVENT.eventId, organiserId, CONFIGURATION, VENUE, PLAN)
 
         /** The JSON body that [CONFIGURATION] is parsed from. */
-        val SESSION_REQUEST = """
+        val SESSION_REQUEST =
+            """
             {
               "venueId": "venue-1",
               "planId": "plan-1",
@@ -206,6 +209,6 @@ abstract class WebSliceTest {
               "priceTiers": [{"priceTierId": "tier-1", "name": "Standard", "price": {"amount": "12.00", "currency": "EUR"}}],
               "seatPrices": [{"seatId": "seat-1", "priceTierId": "tier-1"}]
             }
-        """.trimIndent()
+            """.trimIndent()
     }
 }

@@ -1,7 +1,7 @@
 //! HTTP handlers for creating orders from holds and reading them as their owner.
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -9,9 +9,12 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::auth::AuthenticatedCustomer;
 use crate::error::{self, Problem, Result};
-use crate::http::holds::{customer_id, idempotency_key};
-use crate::{App, body, version};
+use crate::http::holds::idempotency_key;
+use crate::{App, body};
+
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,12 +39,11 @@ fn created(id: i64) -> Response {
 
 /// Handles order creation by passing the customer's hold and idempotency key to the service layer.
 pub(crate) async fn create(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
+    Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
     headers: HeaderMap,
     payload: std::result::Result<Json<CreateOrder>, JsonRejection>,
 ) -> Result<Response> {
-    version(&headers)?;
-    let customer = customer_id(&app, &headers).await?;
     let key = idempotency_key(&headers)?;
     let request = body(payload)?;
     let hold_id = request
@@ -56,12 +58,10 @@ pub(crate) async fn create(
 
 /// Returns the order details if the order belongs to the authenticated customer.
 pub(crate) async fn get(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
 ) -> Result<Response> {
-    version(&headers)?;
-    let customer = customer_id(&app, &headers).await?;
     let id = id
         .strip_prefix("ord_")
         .and_then(|id| id.parse::<i64>().ok())

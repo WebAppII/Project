@@ -2,16 +2,23 @@
 //! Operations that participate in a transaction use the caller's transaction.
 
 use chrono::{DateTime, Utc};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::service::{
-    HoldTransaction, HoldTransactions, OrderTransaction, OrderTransactions, ServiceError,
+    HoldForOrder, HoldOrderItem, HoldTransaction, HoldTransactions, Money, OrderTransaction,
+    OrderTransactions, PendingOrder, SeatAvailability, SeatAvailabilityItem, SeatPageCursor,
+    SeatPageOutcome, SeatPageReader, ServiceError,
 };
 
-impl From<sqlx::Error> for crate::service::ServiceError {
+impl From<sqlx::Error> for ServiceError {
     fn from(error: sqlx::Error) -> Self {
-        Self::Database(Box::new(error))
+        // Classify an acquisition timeout separately from query failures (L17).
+        match error {
+            sqlx::Error::PoolTimedOut => Self::DatabasePoolTimedOut,
+            other => Self::Database(Box::new(other)),
+        }
     }
 }
 
@@ -28,6 +35,7 @@ pub(crate) async fn configuration(
 
 /// Returns seats with an unexpired hold or a claim assigned to an order.
 /// A claim with no expiry remains reserved after the original hold expires.
+#[cfg(test)]
 pub(crate) async fn claimed_seats(
     db: &PgPool,
     id: &str,
@@ -74,12 +82,144 @@ impl crate::service::InventoryStore for PgPool {
     ) -> Result<bool, crate::service::ServiceError> {
         Ok(insert_configuration(self, session_id, data).await?)
     }
+}
 
-    async fn claimed_seats(
+impl SeatPageReader for PgPool {
+    async fn seat_page(
         &self,
         session_id: &str,
-    ) -> Result<Vec<String>, crate::service::ServiceError> {
-        Ok(claimed_seats(self, session_id).await?)
+        sector: Option<&str>,
+        cursor: SeatPageCursor,
+        limit: usize,
+    ) -> Result<SeatPageOutcome, ServiceError> {
+        let version = sqlx::query_scalar::<_, i64>(
+            "SELECT configuration_version FROM inventory WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_optional(self)
+        .await?;
+
+        let Some(configuration_version) = version else {
+            return Ok(SeatPageOutcome::InventoryNotFound);
+        };
+
+        let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+            "WITH page AS MATERIALIZED (
+                SELECT session_id, seat_id, sector, row_label, seat_number, price_amount
+                FROM inventory_seats WHERE session_id = ",
+        );
+        query.push_bind(session_id);
+        if let Some(sector) = sector {
+            query.push(" AND sector = ").push_bind(sector);
+        }
+
+        let mut legacy_offset = None;
+        match cursor {
+            SeatPageCursor::First => {}
+            SeatPageCursor::AfterSeat(seat_id) => {
+                let anchor = sqlx::query_as::<_, (String, String, String)>(
+                    "SELECT sector, row_label, seat_number FROM inventory_seats
+                     WHERE session_id = $1 AND seat_id = $2",
+                )
+                .bind(session_id)
+                .bind(&seat_id)
+                .fetch_optional(self)
+                .await?;
+
+                let Some((anchor_sector, row, number)) = anchor else {
+                    return Ok(SeatPageOutcome::InvalidCursor);
+                };
+                if sector.is_some_and(|filter| filter != anchor_sector.as_str()) {
+                    return Ok(SeatPageOutcome::InvalidCursor);
+                }
+
+                // Seek past the previous page's final seat (L18).
+                query
+                    .push(" AND (sector, row_label, seat_number, seat_id) > (")
+                    .push_bind(anchor_sector)
+                    .push(", ")
+                    .push_bind(row)
+                    .push(", ")
+                    .push_bind(number)
+                    .push(", ")
+                    .push_bind(seat_id)
+                    .push(")");
+            }
+            SeatPageCursor::LegacyOffset(offset) => {
+                let Ok(offset) = i64::try_from(offset) else {
+                    return Ok(SeatPageOutcome::InvalidCursor);
+                };
+                legacy_offset = Some(offset);
+            }
+            SeatPageCursor::Invalid => return Ok(SeatPageOutcome::InvalidCursor),
+        }
+
+        query
+            .push(" ORDER BY sector, row_label, seat_number, seat_id LIMIT ")
+            .push_bind((limit + 1) as i64);
+        if let Some(offset) = legacy_offset {
+            query.push(" OFFSET ").push_bind(offset);
+        }
+        query.push(
+            ")
+            SELECT p.seat_id, p.sector, p.row_label, p.seat_number, p.price_amount,
+                   c.seat_id IS NOT NULL
+            FROM page p
+            LEFT JOIN seat_claims c ON c.session_id = p.session_id AND c.seat_id = p.seat_id
+                AND (c.expires_at IS NULL OR c.expires_at > now())
+            ORDER BY p.sector, p.row_label, p.seat_number, p.seat_id",
+        );
+
+        let mut rows = query
+            .build_query_as::<(String, String, String, String, String, bool)>()
+            .fetch_all(self)
+            .await?;
+
+        // Older cursors allowed an offset exactly at the end of the list.
+        if let Some(offset) = legacy_offset.filter(|offset| *offset > 0 && rows.is_empty()) {
+            let mut count = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+                "SELECT count(*) FROM inventory_seats WHERE session_id = ",
+            );
+            count.push_bind(session_id);
+            if let Some(sector) = sector {
+                count.push(" AND sector = ").push_bind(sector);
+            }
+            let total = count.build_query_scalar::<i64>().fetch_one(self).await?;
+            if offset > total {
+                return Ok(SeatPageOutcome::InvalidCursor);
+            }
+        }
+
+        let next_seat_id = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last().map(|row| row.0.clone())
+        } else {
+            None
+        };
+
+        let items = rows
+            .into_iter()
+            .map(
+                |(seat_id, sector, row, number, price_amount, held)| SeatAvailabilityItem {
+                    seat_id,
+                    sector,
+                    row,
+                    number,
+                    price_amount,
+                    availability: if held {
+                        SeatAvailability::Held
+                    } else {
+                        SeatAvailability::Free
+                    },
+                },
+            )
+            .collect();
+
+        Ok(SeatPageOutcome::Found {
+            configuration_version,
+            items,
+            next_seat_id,
+        })
     }
 }
 
@@ -88,9 +228,9 @@ pub(crate) async fn find_hold(
     db: &PgPool,
     id: i64,
     owner: &str,
-) -> Result<Option<(Value, bool, bool)>, sqlx::Error> {
+) -> Result<Option<(Value, DateTime<Utc>, DateTime<Utc>, bool)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT response, expires_at <= now(), converted
+        "SELECT response, expires_at, now(), converted
          FROM holds WHERE id=$1 AND customer_id=$2",
     )
     .bind(id)
@@ -104,7 +244,7 @@ impl crate::service::HoldReader for PgPool {
         &self,
         hold_id: i64,
         customer: &str,
-    ) -> Result<Option<(Value, bool, bool)>, crate::service::ServiceError> {
+    ) -> Result<Option<(Value, DateTime<Utc>, DateTime<Utc>, bool)>, ServiceError> {
         Ok(find_hold(self, hold_id, customer).await?)
     }
 }
@@ -143,15 +283,42 @@ pub(crate) async fn try_lock_hold_key(
         .await
 }
 
-/// Locks the session row shared by hold and order creation before seat claims change (L19).
-pub(crate) async fn lock_session_configuration(
+/// Loads the immutable configuration of a provisioned session.
+async fn load_session_configuration(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     session: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    sqlx::query_scalar("SELECT configuration FROM inventory WHERE session_id=$1 FOR UPDATE")
+    sqlx::query_scalar("SELECT configuration FROM inventory WHERE session_id = $1")
         .bind(session)
         .fetch_optional(&mut **tx)
         .await
+}
+
+/// Locks the customer quota first, then the basket seats in stable order (L19).
+async fn lock_basket(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    session: &str,
+    customer: &str,
+    seats: &[String],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))")
+        .bind(session)
+        .bind(customer)
+        .execute(&mut **tx)
+        .await?;
+
+    sqlx::query_scalar::<_, String>(
+        "SELECT seat_id FROM inventory_seats
+         WHERE session_id = $1 AND seat_id = ANY($2)
+         ORDER BY seat_id
+         FOR NO KEY UPDATE",
+    )
+    .bind(session)
+    .bind(seats)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    Ok(())
 }
 
 /// Loads the original hold response and requested seats while the request key is valid (L11).
@@ -399,33 +566,61 @@ pub(crate) async fn purge_expired_idempotency_keys(db: &sqlx::PgPool) -> Result<
     tx.commit().await
 }
 
-/// Locks the session row associated with a hold owned by the customer.
-pub(crate) async fn lock_session_for_hold(
+/// Finds the session and seats of a hold owned by the customer.
+async fn find_hold_basket(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     hold_id: i64,
     customer: &str,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT i.session_id FROM inventory i JOIN holds h ON h.session_id=i.session_id
-         WHERE h.id=$1 AND h.customer_id=$2 FOR UPDATE OF i",
-    )
-    .bind(hold_id)
-    .bind(customer)
-    .fetch_optional(&mut **tx)
-    .await
+) -> Result<Option<(String, Vec<String>)>, sqlx::Error> {
+    sqlx::query_as("SELECT session_id, seat_ids FROM holds WHERE id = $1 AND customer_id = $2")
+        .bind(hold_id)
+        .bind(customer)
+        .fetch_optional(&mut **tx)
+        .await
 }
 
 /// Reads the hold response and its expiry and conversion flags after the session is locked.
+#[derive(Deserialize)]
+struct StoredHoldForOrder {
+    items: Vec<StoredHoldItem>,
+    total: Money,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredHoldItem {
+    seat_id: String,
+    price_tier_id: String,
+    unit_price: Money,
+}
+
 pub(crate) async fn read_locked_hold(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     hold_id: i64,
-) -> Result<(Value, bool, bool), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT response, expires_at <= clock_timestamp(), converted FROM holds WHERE id=$1",
-    )
-    .bind(hold_id)
-    .fetch_one(&mut **tx)
-    .await
+) -> Result<HoldForOrder, sqlx::Error> {
+    let (sqlx::types::Json(snapshot), expires_at, checked_at, converted) =
+        sqlx::query_as::<_, (sqlx::types::Json<StoredHoldForOrder>, _, _, _)>(
+            "SELECT response, expires_at, clock_timestamp(), converted FROM holds WHERE id=$1",
+        )
+        .bind(hold_id)
+        .fetch_one(&mut **tx)
+        .await?;
+
+    Ok(HoldForOrder {
+        items: snapshot
+            .items
+            .into_iter()
+            .map(|item| HoldOrderItem {
+                seat_id: item.seat_id,
+                price_tier_id: item.price_tier_id,
+                unit_price: item.unit_price,
+            })
+            .collect(),
+        total: snapshot.total,
+        expires_at,
+        checked_at,
+        converted,
+    })
 }
 
 /// Inserts the order and returns its generated ID and the current database time.
@@ -499,11 +694,20 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         Ok(try_lock_hold_key(self, &lock_key).await?)
     }
 
-    async fn lock_session_configuration(
+    async fn load_session_configuration(
         &mut self,
         session: &str,
     ) -> Result<Option<Value>, ServiceError> {
-        Ok(lock_session_configuration(self, session).await?)
+        Ok(load_session_configuration(self, session).await?)
+    }
+
+    async fn lock_basket(
+        &mut self,
+        session: &str,
+        customer: &str,
+        seats: &[String],
+    ) -> Result<(), ServiceError> {
+        Ok(lock_basket(self, session, customer, seats).await?)
     }
 
     async fn find_previous_hold(
@@ -605,18 +809,24 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         Ok(find_previous_order(self, customer, key).await?)
     }
 
-    async fn lock_session_for_hold(
+    async fn find_hold_basket(
         &mut self,
         hold_id: i64,
         customer: &str,
-    ) -> Result<Option<String>, ServiceError> {
-        Ok(lock_session_for_hold(self, hold_id, customer).await?)
+    ) -> Result<Option<(String, Vec<String>)>, ServiceError> {
+        Ok(find_hold_basket(self, hold_id, customer).await?)
     }
 
-    async fn read_locked_hold(
+    async fn lock_basket(
         &mut self,
-        hold_id: i64,
-    ) -> Result<(Value, bool, bool), ServiceError> {
+        session: &str,
+        customer: &str,
+        seats: &[String],
+    ) -> Result<(), ServiceError> {
+        Ok(lock_basket(self, session, customer, seats).await?)
+    }
+
+    async fn read_locked_hold(&mut self, hold_id: i64) -> Result<HoldForOrder, ServiceError> {
         Ok(read_locked_hold(self, hold_id).await?)
     }
 
@@ -631,12 +841,43 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
 
     async fn save_order_and_convert_hold(
         &mut self,
-        order_id: i64,
-        order: &Value,
-        session: &str,
-        hold_id: i64,
+        order: &PendingOrder,
     ) -> Result<(), ServiceError> {
-        Ok(save_order_and_convert_hold(self, order_id, order, session, hold_id).await?)
+        let items: Vec<_> = order
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                json!({
+                    "orderItemId": format!("item_{}_{}", order.id, index + 1),
+                    "seatId": item.seat_id,
+                    "priceTierId": item.price_tier_id,
+                    "unitPrice": item.unit_price,
+                })
+            })
+            .collect();
+
+        let snapshot = json!({
+            "orderId": format!("ord_{}", order.id),
+            "customerId": order.customer,
+            "sessionId": order.session,
+            "holdId": order.hold_reference,
+            "items": items,
+            "total": order.total,
+            "state": "PENDING_PAYMENT",
+            "paymentId": null,
+            "paymentState": "NOT_STARTED",
+            "checkoutUrl": null,
+            "checkoutExpiresAt": null,
+            "createdAt": order.created_at,
+            "updatedAt": order.created_at,
+            "version": 1,
+        });
+
+        Ok(
+            save_order_and_convert_hold(self, order.id, &snapshot, &order.session, order.hold_id)
+                .await?,
+        )
     }
 
     async fn save_order_idempotency(

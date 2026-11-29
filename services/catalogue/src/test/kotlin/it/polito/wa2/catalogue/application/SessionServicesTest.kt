@@ -10,6 +10,7 @@ import it.polito.wa2.catalogue.application.ports.outbound.InventoryProvisioningP
 import it.polito.wa2.catalogue.application.ports.outbound.OutboxStatus
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxPort
 import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningOutboxTask
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningRejectedException
 import it.polito.wa2.catalogue.application.ports.outbound.SeatingPlanPort
 import it.polito.wa2.catalogue.application.ports.outbound.SessionPort
 import it.polito.wa2.catalogue.application.ports.outbound.VenuePort
@@ -32,13 +33,6 @@ import it.polito.wa2.catalogue.domain.sessions.SessionNotFoundException
 import it.polito.wa2.catalogue.domain.sessions.SessionPageKey
 import it.polito.wa2.catalogue.domain.sessions.SessionStatus
 import it.polito.wa2.catalogue.domain.sessions.SessionValidationException
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
 import org.junit.jupiter.api.Nested
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
@@ -52,6 +46,13 @@ import org.slf4j.MDC
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.SimpleTransactionStatus
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * Use cases of sessions (L21 Part 02): creation and replacement, publication, background provisioning and
@@ -59,26 +60,28 @@ import org.springframework.transaction.support.SimpleTransactionStatus
  * point of a test are verified.
  */
 class SessionServicesTest {
-
     private val provisioningSession = draftSession.copy(state = SessionStatus.PROVISIONING)
 
     // ---------------------------------------------------------------- creation and replacement
 
     @Nested
     inner class Commands {
-        private val sessions = mock<SessionPort>().also {
-            whenever(it.create(any())).thenAnswer { call -> call.getArgument(0) }
-            whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
-            whenever(it.findById(sessionId)).thenReturn(draftSession)
-        }
+        private val sessions =
+            mock<SessionPort>().also {
+                whenever(it.create(any())).thenAnswer { call -> call.getArgument(0) }
+                whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
+                whenever(it.findById(sessionId)).thenReturn(draftSession)
+            }
         private val events = mock<EventPort>().also { whenever(it.findById(eventId)).thenReturn(event) }
         private val venues = mock<VenuePort>().also { whenever(it.findById(venueId)).thenReturn(venue) }
         private val plans = mock<SeatingPlanPort>().also { whenever(it.findById(planId)).thenReturn(plan) }
         private val service = SessionCommandService(sessions, events, venues, plans, createdIds, commandRunner())
         private val foreignVenue = venue.copy(organiserId = OrganiserId("other"))
 
-        private fun create(caller: Caller = owner, event: EventId = eventId) =
-            inTransaction { service.createSession(caller, event, KEY, configuration) }
+        private fun create(
+            caller: Caller = owner,
+            event: EventId = eventId,
+        ) = inTransaction { service.createSession(caller, event, KEY, configuration) }
 
         @Test
         fun `a created session gets a generated id`() {
@@ -164,28 +167,34 @@ class SessionServicesTest {
 
     @Nested
     inner class Publication {
-        private val sessions = mock<SessionPort>().also {
-            whenever(it.findById(sessionId)).thenReturn(draftSession)
-            whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
-        }
-        private val events = mock<EventPort>().also {
-            whenever(it.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
-        }
+        private val sessions =
+            mock<SessionPort>().also {
+                whenever(it.findById(sessionId)).thenReturn(draftSession)
+                whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
+            }
+        private val events =
+            mock<EventPort>().also {
+                whenever(it.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
+            }
         private val plans = mock<SeatingPlanPort>().also { whenever(it.findSeats(planId)).thenReturn(listOf(seat)) }
         private val outbox = mock<ProvisioningOutboxPort>()
         private val idempotency = mock<IdempotencyPort>()
-        private val service = SessionPublicationService(
-            sessions,
-            events,
-            plans,
-            outbox,
-            idempotency,
-            IdempotencyRetentionService(idempotency, fixedClock, properties),
-            commandRunner(idempotency)
-        )
+        private val service =
+            SessionPublicationService(
+                sessions,
+                events,
+                plans,
+                outbox,
+                idempotency,
+                IdempotencyRetentionService(idempotency, fixedClock, properties),
+                commandRunner(idempotency),
+            )
 
-        private fun publish(version: Long = 1, caller: Caller = owner, session: SessionId = sessionId) =
-            inTransaction { service.publishSession(caller, session, KEY, version) }
+        private fun publish(
+            version: Long = 1,
+            caller: Caller = owner,
+            session: SessionId = sessionId,
+        ) = inTransaction { service.publishSession(caller, session, KEY, version) }
 
         private fun storedSession(session: Session) = whenever(sessions.findById(sessionId)).thenReturn(session)
 
@@ -287,31 +296,33 @@ class SessionServicesTest {
 
     @Nested
     inner class Provisioning {
-        private val sessions = mock<SessionPort>().also {
-            whenever(it.findById(sessionId)).thenReturn(provisioningSession)
-            whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
-        }
+        private val sessions =
+            mock<SessionPort>().also {
+                whenever(it.findById(sessionId)).thenReturn(provisioningSession)
+                whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
+            }
         private val plans = mock<SeatingPlanPort>().also { whenever(it.findSeats(planId)).thenReturn(listOf(seat)) }
         private val outbox = mock<ProvisioningOutboxPort>()
         private val inventory = mock<InventoryProvisioningPort>()
-        private val transactions = mock<PlatformTransactionManager>().also {
-            whenever(it.getTransaction(any<TransactionDefinition>())).thenReturn(SimpleTransactionStatus())
-        }
-        private val service = SessionProvisioningService(
-            sessions,
-            plans,
-            outbox,
-            inventory,
-            transactions,
-            CatalogueProperties(
-                CatalogueProperties.InventoryOrders("http://inventory"),
-                provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS)
+        private val transactions =
+            mock<PlatformTransactionManager>().also {
+                whenever(it.getTransaction(any<TransactionDefinition>())).thenReturn(SimpleTransactionStatus())
+            }
+        private val service =
+            SessionProvisioningService(
+                sessions,
+                plans,
+                outbox,
+                inventory,
+                transactions,
+                CatalogueProperties(
+                    CatalogueProperties.InventoryOrders("http://inventory"),
+                    provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS),
+                ),
             )
-        )
         private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1)
 
-        private fun inventoryFails(error: Exception) =
-            doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
+        private fun inventoryFails(error: Exception) = doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
 
         private fun savedState(): SessionStatus {
             val saved = argumentCaptor<Session>()
@@ -346,6 +357,20 @@ class SessionServicesTest {
 
             verify(outbox).recordFailure(task.outboxId, "inventory unavailable", MAX_ATTEMPTS)
             verify(sessions, never()).save(any())
+        }
+
+        @Test
+        fun `a rejected provisioning request fails without retrying`() {
+            val rejection = ProvisioningRejectedException(409, IllegalStateException("Conflict"))
+            val message = "Inventory & Orders rejected provisioning with HTTP 409"
+            inventoryFails(rejection)
+            whenever(outbox.recordFailure(task.outboxId, message, 1))
+                .thenReturn(OutboxStatus.FAILED)
+
+            service.processSingleTask(task)
+
+            verify(outbox).recordFailure(task.outboxId, message, 1)
+            assertEquals(SessionStatus.FAILED, savedState())
         }
 
         @Test
@@ -395,9 +420,10 @@ class SessionServicesTest {
     inner class Queries {
         private val readySession = draftSession.copy(state = SessionStatus.READY)
         private val sessions = mock<SessionPort>().also { whenever(it.findById(sessionId)).thenReturn(draftSession) }
-        private val events = mock<EventPort>().also {
-            whenever(it.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
-        }
+        private val events =
+            mock<EventPort>().also {
+                whenever(it.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
+            }
         private val service = SessionQueryService(sessions, events)
         private val key = SessionPageKey(readySession.startsAt, readySession.sessionId)
 
@@ -441,8 +467,8 @@ class SessionServicesTest {
                 listOf(
                     readySession,
                     readySession.copy(sessionId = SessionId("session-2")),
-                    readySession.copy(sessionId = SessionId("session-3"))
-                )
+                    readySession.copy(sessionId = SessionId("session-3")),
+                ),
             )
 
             val page = service.listPublicSessions(eventId, key, 2)

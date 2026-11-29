@@ -7,10 +7,11 @@ import it.polito.wa2.catalogue.domain.sessions.Session
 import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.SessionStatus
 import it.polito.wa2.catalogue.domain.sessions.VenueId
+import jakarta.persistence.AttributeConverter
 import jakarta.persistence.Column
+import jakarta.persistence.Convert
+import jakarta.persistence.Converter
 import jakarta.persistence.Entity
-import jakarta.persistence.EnumType
-import jakarta.persistence.Enumerated
 import jakarta.persistence.FetchType
 import jakarta.persistence.Id
 import jakarta.persistence.OneToMany
@@ -30,61 +31,44 @@ class SessionEntity(
     @Id
     @Column(name = "session_id", nullable = false, updatable = false)
     val sessionId: String,
-
     @Column(name = "event_id", nullable = false)
     val eventId: String,
-
     @Column(name = "organiser_id", nullable = false)
     val organiserId: String,
-
     @Column(name = "venue_id", nullable = false)
     var venueId: String,
-
     @Column(name = "plan_id", nullable = false)
     var planId: String,
-
-    @Enumerated(EnumType.STRING)
+    @Convert(converter = SessionStatusConverter::class)
     @Column(name = "state", nullable = false)
     var state: SessionStatus,
-
     @Column(name = "starts_at", nullable = false)
     var startsAt: Instant,
-
     @Column(name = "ends_at", nullable = true)
     var endsAt: Instant?,
-
     @Column(name = "time_zone", nullable = false)
     var timeZone: String,
-
     @Column(name = "starts_local", nullable = false)
     var startsLocal: String,
-
     @Column(name = "sales_open_at", nullable = false)
     var salesOpenAt: Instant,
-
     @Column(name = "sales_close_at", nullable = false)
     var salesCloseAt: Instant,
-
     @Column(name = "configuration_version", nullable = false)
     var configurationVersion: Long = 1,
-
     @Version
     @Column(name = "version", nullable = false)
     var version: Long = 1,
-
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant,
-
     @Column(name = "updated_at", nullable = false)
     var updatedAt: Instant,
-
     @OneToMany(mappedBy = "session", fetch = FetchType.LAZY)
     @OrderBy("priceTierId ASC")
     val priceTiers: MutableList<SessionPriceTierEntity> = mutableListOf(),
-
     @OneToMany(mappedBy = "session", fetch = FetchType.LAZY)
     @OrderBy("seatId ASC")
-    val seatPrices: MutableList<SessionSeatPriceEntity> = mutableListOf()
+    val seatPrices: MutableList<SessionSeatPriceEntity> = mutableListOf(),
 ) {
     /** Converts this JPA entity into a [Session] domain aggregate. */
     fun toDomain(): Session =
@@ -104,7 +88,7 @@ class SessionEntity(
             priceTiers = priceTiers.map { it.toDomain() },
             seatPrices = seatPrices.map { it.toDomain() },
             configurationVersion = configurationVersion,
-            version = version
+            version = version,
         )
 
     override fun equals(other: Any?): Boolean {
@@ -114,4 +98,11 @@ class SessionEntity(
     }
 
     override fun hashCode(): Int = sessionId.hashCode()
+}
+
+@Converter
+class SessionStatusConverter : AttributeConverter<SessionStatus, String> {
+    override fun convertToDatabaseColumn(attribute: SessionStatus?): String? = attribute?.name
+
+    override fun convertToEntityAttribute(dbData: String?): SessionStatus? = dbData?.let(SessionStatus::fromName)
 }

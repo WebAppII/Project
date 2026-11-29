@@ -11,7 +11,9 @@ import java.time.format.DateTimeFormatter
 
 /** Strongly-typed identifier for a session. */
 @JvmInline
-value class SessionId(val value: String) {
+value class SessionId(
+    val value: String,
+) {
     init {
         require(value.isNotBlank()) { "sessionId must not be blank" }
     }
@@ -19,7 +21,9 @@ value class SessionId(val value: String) {
 
 /** Strongly-typed identifier for an event. */
 @JvmInline
-value class EventId(val value: String) {
+value class EventId(
+    val value: String,
+) {
     init {
         require(value.isNotBlank()) { "eventId must not be blank" }
     }
@@ -27,7 +31,9 @@ value class EventId(val value: String) {
 
 /** Strongly-typed identifier for an organiser. */
 @JvmInline
-value class OrganiserId(val value: String) {
+value class OrganiserId(
+    val value: String,
+) {
     init {
         require(value.isNotBlank()) { "organiserId must not be blank" }
     }
@@ -35,7 +41,9 @@ value class OrganiserId(val value: String) {
 
 /** Strongly-typed identifier for a venue. */
 @JvmInline
-value class VenueId(val value: String) {
+value class VenueId(
+    val value: String,
+) {
     init {
         require(value.isNotBlank()) { "venueId must not be blank" }
     }
@@ -43,19 +51,41 @@ value class VenueId(val value: String) {
 
 /** Strongly-typed identifier for a seating plan. */
 @JvmInline
-value class PlanId(val value: String) {
+value class PlanId(
+    val value: String,
+) {
     init {
         require(value.isNotBlank()) { "planId must not be blank" }
     }
 }
 
-/** Lifecycle state of a scheduled event session. */
-enum class SessionStatus {
-    DRAFT,
-    PROVISIONING,
-    READY,
-    FAILED,
-    CANCELLED
+/** Lifecycle state of a scheduled event session (L05). */
+sealed class SessionStatus(
+    val name: String,
+) {
+    object DRAFT : SessionStatus("DRAFT")
+
+    object PROVISIONING : SessionStatus("PROVISIONING")
+
+    object READY : SessionStatus("READY")
+
+    object FAILED : SessionStatus("FAILED")
+
+    object CANCELLED : SessionStatus("CANCELLED")
+
+    override fun toString(): String = name
+
+    companion object {
+        fun fromName(name: String): SessionStatus =
+            when (name) {
+                "DRAFT" -> DRAFT
+                "PROVISIONING" -> PROVISIONING
+                "READY" -> READY
+                "FAILED" -> FAILED
+                "CANCELLED" -> CANCELLED
+                else -> throw IllegalArgumentException("Unknown session status '$name'")
+            }
+    }
 }
 
 /**
@@ -63,7 +93,7 @@ enum class SessionStatus {
  */
 data class Money(
     val amount: BigDecimal,
-    val currency: String = "EUR"
+    val currency: String = "EUR",
 ) {
     init {
         validate(amount >= BigDecimal.ZERO) { "Money amount must be non-negative" }
@@ -71,12 +101,14 @@ data class Money(
     }
 
     /** Returns the amount formatted as a plain decimal string with two fractional digits. */
-    fun formattedAmount(): String =
-        amount.setScale(2, RoundingMode.UNNECESSARY).toPlainString()
+    fun formattedAmount(): String = amount.setScale(2, RoundingMode.UNNECESSARY).toPlainString()
 
     companion object {
         /** Parses a decimal string matching `^(0|[1-9][0-9]*)\.[0-9]{2}$` into a [Money] instance. */
-        fun parseEur(rawAmount: String, currency: String = "EUR"): Money {
+        fun parseEur(
+            rawAmount: String,
+            currency: String = "EUR",
+        ): Money {
             val regex = Regex("^(0|[1-9][0-9]*)\\.[0-9]{2}$")
             validate(regex.matches(rawAmount)) { "Invalid monetary amount format: $rawAmount" }
             return Money(BigDecimal(rawAmount), currency)
@@ -88,7 +120,7 @@ data class Money(
 data class PriceTier(
     val priceTierId: String,
     val name: String,
-    val price: Money
+    val price: Money,
 ) {
     init {
         validate(priceTierId.isNotBlank()) { "priceTierId must not be blank" }
@@ -99,7 +131,7 @@ data class PriceTier(
 /** Assignment of a physical seat to a price tier for a session. */
 data class SeatPrice(
     val seatId: String,
-    val priceTierId: String
+    val priceTierId: String,
 ) {
     init {
         validate(seatId.isNotBlank()) { "seatId must not be blank" }
@@ -119,14 +151,17 @@ data class SessionConfiguration(
     val salesOpenAt: Instant,
     val salesCloseAt: Instant,
     val priceTiers: List<PriceTier>,
-    val seatPrices: List<SeatPrice>
+    val seatPrices: List<SeatPrice>,
 ) {
     /**
      * Checks the configuration against the selected [venue] and [plan]: the plan belongs to the venue,
      * the schedule and sales window are consistent, and every seat of the plan has exactly one existing tier.
      * Throws `DomainValidationException` (HTTP 422) on the first violation.
      */
-    fun validateAgainst(venue: Venue, plan: SeatingPlan) {
+    fun validateAgainst(
+        venue: Venue,
+        plan: SeatingPlan,
+    ) {
         validate(venue.venueId == venueId) { "Venue '${venue.venueId.value}' does not match '${venueId.value}'" }
         validate(plan.planId == planId) { "Seating plan '${plan.planId.value}' does not match '${planId.value}'" }
         validate(plan.venueId == venueId) {
@@ -171,7 +206,12 @@ data class SessionConfiguration(
     }
 
     private fun firstDuplicate(values: List<String>): String? =
-        values.groupingBy { it }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        values
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .firstOrNull { it.value > 1 }
+            ?.key
 }
 
 /** Domain aggregate representing a scheduled event session and its pricing configuration. */
@@ -196,7 +236,7 @@ data class Session(
      * configuration does, so provisioning the same configuration again is an identical, idempotent retry.
      */
     val configurationVersion: Long,
-    val version: Long
+    val version: Long,
 ) {
     init {
         require(configurationVersion >= 1) { "configurationVersion must be >= 1" }
@@ -207,7 +247,11 @@ data class Session(
      * Replaces the configuration of a `DRAFT` session after validating it against [venue] and [plan].
      * Published configuration is immutable, so any other state throws [SessionNotEditableException].
      */
-    fun reconfigure(configuration: SessionConfiguration, venue: Venue, plan: SeatingPlan): Session {
+    fun reconfigure(
+        configuration: SessionConfiguration,
+        venue: Venue,
+        plan: SeatingPlan,
+    ): Session {
         if (state != SessionStatus.DRAFT) {
             throw SessionNotEditableException(sessionId, state)
         }
@@ -215,7 +259,10 @@ data class Session(
         return applying(configuration, venue)
     }
 
-    private fun applying(configuration: SessionConfiguration, venue: Venue): Session =
+    private fun applying(
+        configuration: SessionConfiguration,
+        venue: Venue,
+    ): Session =
         copy(
             venueId = configuration.venueId,
             planId = configuration.planId,
@@ -226,7 +273,7 @@ data class Session(
             salesOpenAt = configuration.salesOpenAt,
             salesCloseAt = configuration.salesCloseAt,
             priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
-            seatPrices = configuration.seatPrices.sortedBy { it.seatId }
+            seatPrices = configuration.seatPrices.sortedBy { it.seatId },
         ).let { updated ->
             if (updated == this) updated else updated.copy(configurationVersion = configurationVersion + 1)
         }
@@ -266,8 +313,14 @@ data class Session(
         /** Local wall-clock start, without offset (e.g. `2027-07-10T21:00:00`), always with seconds. */
         private val LOCAL_START_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
 
-        private fun localStart(configuration: SessionConfiguration, venue: Venue): String =
-            configuration.startsAt.atZoneSameInstant(venue.zoneId).toLocalDateTime().format(LOCAL_START_FORMAT)
+        private fun localStart(
+            configuration: SessionConfiguration,
+            venue: Venue,
+        ): String =
+            configuration.startsAt
+                .atZoneSameInstant(venue.zoneId)
+                .toLocalDateTime()
+                .format(LOCAL_START_FORMAT)
 
         /**
          * Creates a `DRAFT` session of [eventId] at version 1, after validating [configuration]
@@ -279,7 +332,7 @@ data class Session(
             organiserId: OrganiserId,
             configuration: SessionConfiguration,
             venue: Venue,
-            plan: SeatingPlan
+            plan: SeatingPlan,
         ): Session {
             configuration.validateAgainst(venue, plan)
             val startsAt = configuration.startsAt.toInstant()
@@ -299,7 +352,7 @@ data class Session(
                 priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
                 seatPrices = configuration.seatPrices.sortedBy { it.seatId },
                 configurationVersion = 1,
-                version = 1
+                version = 1,
             )
         }
     }

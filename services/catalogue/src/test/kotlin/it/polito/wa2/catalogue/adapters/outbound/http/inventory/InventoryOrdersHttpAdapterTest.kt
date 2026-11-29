@@ -1,8 +1,11 @@
 package it.polito.wa2.catalogue.adapters.outbound.http.inventory
 
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api.InternalApi
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.InventorySeat
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.ProvisionInventoryRequest
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningRejectedException
 import it.polito.wa2.catalogue.domain.seatingplans.SeatingPlan
 import it.polito.wa2.catalogue.domain.sessions.EventId
-import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.Money as InventoryMoney
 import it.polito.wa2.catalogue.domain.sessions.Money
 import it.polito.wa2.catalogue.domain.sessions.OrganiserId
 import it.polito.wa2.catalogue.domain.sessions.PlanId
@@ -15,47 +18,52 @@ import it.polito.wa2.catalogue.domain.sessions.SessionId
 import it.polito.wa2.catalogue.domain.sessions.VenueId
 import it.polito.wa2.catalogue.domain.venues.Venue
 import it.polito.wa2.catalogue.domain.venues.VenueDetails
-import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.api.InternalApi
-import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.InventorySeat
-import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.ProvisionInventoryRequest
-import java.time.Instant
-import java.time.OffsetDateTime
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import org.springframework.http.HttpStatus
+import org.springframework.web.client.HttpClientErrorException
+import java.time.Instant
+import java.time.OffsetDateTime
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.Money as InventoryMoney
 
 class InventoryOrdersHttpAdapterTest {
     private val seat = PlanSeat("seat-1", "Main", "A", "1")
     private val tier = PriceTier("tier-1", "Standard", Money.parseEur("12.00"))
-    private val configuration = SessionConfiguration(
-        venueId = VenueId("venue-1"),
-        planId = PlanId("plan-1"),
-        startsAt = OffsetDateTime.parse("2027-07-10T21:00:00+02:00"),
-        endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
-        salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
-        salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-        priceTiers = listOf(tier),
-        seatPrices = listOf(SeatPrice(seat.seatId, tier.priceTierId))
-    )
-    private val venue = Venue.create(
-        VenueId("venue-1"),
-        OrganiserId("organiser-1"),
-        VenueDetails("Hall", "Turin", "Europe/Rome")
-    )
+    private val configuration =
+        SessionConfiguration(
+            venueId = VenueId("venue-1"),
+            planId = PlanId("plan-1"),
+            startsAt = OffsetDateTime.parse("2027-07-10T21:00:00+02:00"),
+            endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
+            salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
+            salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
+            priceTiers = listOf(tier),
+            seatPrices = listOf(SeatPrice(seat.seatId, tier.priceTierId)),
+        )
+    private val venue =
+        Venue.create(
+            VenueId("venue-1"),
+            OrganiserId("organiser-1"),
+            VenueDetails("Hall", "Turin", "Europe/Rome"),
+        )
     private val plan = SeatingPlan.create(PlanId("plan-1"), VenueId("venue-1"), 1, "Main", listOf(seat))
-    private val session = Session.createDraft(
-        SessionId("session-1"),
-        EventId("event-1"),
-        OrganiserId("organiser-1"),
-        configuration,
-        venue,
-        plan
-    )
+    private val session =
+        Session.createDraft(
+            SessionId("session-1"),
+            EventId("event-1"),
+            OrganiserId("organiser-1"),
+            configuration,
+            venue,
+            plan,
+        )
 
     @Test
     fun `adapter maps session pricing and seat location to the generated contract model`() {
@@ -72,7 +80,7 @@ class InventoryOrdersHttpAdapterTest {
         assertEquals(OffsetDateTime.parse("2027-07-10T19:00:00Z"), request.firstValue.startsAt)
         assertEquals(
             InventorySeat("seat-1", "Main", "A", "1", "tier-1", InventoryMoney("12.00", InventoryMoney.CurrencyEnum.EUR)),
-            request.firstValue.seats.single()
+            request.firstValue.seats.single(),
         )
     }
 
@@ -83,11 +91,26 @@ class InventoryOrdersHttpAdapterTest {
         assertFailsWith<IllegalStateException> {
             adapter.provisionSessionInventory(session, emptyList())
         }
-        val unknownTierSession = session.copy(
-            seatPrices = listOf(SeatPrice("seat-1", "missing-tier"))
-        )
+        val unknownTierSession =
+            session.copy(
+                seatPrices = listOf(SeatPrice("seat-1", "missing-tier")),
+            )
         assertFailsWith<IllegalStateException> {
             adapter.provisionSessionInventory(unknownTierSession, listOf(seat))
         }
+    }
+
+    @Test
+    fun `adapter classifies HTTP 409 as a permanent rejection`() {
+        val api = mock<InternalApi>()
+        whenever(api.provisionSessionInventory(eq("session-1"), any(), isNull()))
+            .thenThrow(HttpClientErrorException(HttpStatus.CONFLICT))
+
+        val rejection =
+            assertFailsWith<ProvisioningRejectedException> {
+                InventoryOrdersHttpAdapter(api).provisionSessionInventory(session, listOf(seat))
+            }
+
+        assertEquals("Inventory & Orders rejected provisioning with HTTP 409", rejection.message)
     }
 }

@@ -84,41 +84,46 @@ paths:
         "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /sessions/{sessionId}/seats:
     get:
-      tags: ["Inventory"]
-      operationId: "getSessionSeats"
-      summary: "Get seat availability"
-      description: "Public paginated availability with optional sector filter. Allocation is only decided by createHold; concurrent buyers may change availability."
+      tags: [Inventory]
+      operationId: getSessionSeats
+      summary: Get seat availability
+      description: >-
+        Public paginated availability with optional sector filtering.
+        Availability may change between requests. Only createHold reserves seats.
+        An invalid pagination cursor returns 400.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/SessionId" }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
         - {
-            name: "sector",
-            in: "query",
+            name: sector,
+            in: query,
             required: false,
-            schema: { type: "string" },
-            description: "Filter by sector.",
+            schema: { type: string },
+            description: Filter by sector.,
           }
       responses:
         "200":
-          description: "Operation completed."
+          description: Operation completed.
           content:
             application/json:
               { schema: { $ref: "#/components/schemas/SeatMapPage" } }
           headers:
             {
               Cache-Control:
-                { schema: { type: "string" }, description: "Caching policy." },
+                { schema: { type: string }, description: Caching policy. },
             }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -194,8 +199,10 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/SalesClosed" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /holds/{holdId}:
@@ -256,11 +263,13 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
     delete:
       tags: [Holds]
       operationId: releaseHold
+      x-status: planned
       summary: Release a seat hold
       description: >-
         Only the customer who created the hold can release it.
@@ -335,13 +344,16 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
     get:
       tags: [Orders]
       operationId: listMyOrders
+      x-status: planned
       summary: List the customer's orders
       description: >-
         Returns a page of orders belonging to the authenticated customer.
@@ -476,12 +488,14 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /orders/{orderId}/cancellation:
     post:
       tags: [Cancellations]
       operationId: requestOrderCancellation
+      x-status: planned
       summary: Request full order cancellation
       description: >-
         The order owner or an administrator can request full cancellation
@@ -553,6 +567,7 @@ paths:
     get:
       tags: [Cancellations]
       operationId: getOrderCancellation
+      x-status: planned
       summary: Get cancellation progress
       description: >-
         The order owner or an administrator can retrieve the cancellation.
@@ -596,6 +611,7 @@ paths:
     get:
       tags: [Sales]
       operationId: getSessionSalesSummary
+      x-status: planned
       summary: Get session sales summary
       description: >-
         The session organiser or an administrator can retrieve the sales summary.
@@ -636,6 +652,7 @@ paths:
     get:
       tags: [Internal]
       operationId: getTicketOrderContext
+      x-status: planned
       summary: Get order context for Ticketing
       description: >-
         Ticketing verifies the customer's JWT and extracts the customerId.
@@ -704,7 +721,8 @@ components:
       required: false
       description: >-
         Opaque nextCursor returned by the previous page.
-        Omit it to request the first page. An invalid cursor returns 422.
+        Omit it to request the first page.
+        See the operation's responses for invalid cursor errors.
       schema: { type: string }
 
     Limit:
@@ -1216,6 +1234,16 @@ components:
 
     UnexpectedError:
       description: Other errors use the same Problem format.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+    ServiceOverloaded:
+      description: The service is at capacity. Retry after the indicated delay.
+      headers:
+        Retry-After:
+          description: Suggested delay before retrying, in seconds.
+          schema: { type: integer, example: 1 }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

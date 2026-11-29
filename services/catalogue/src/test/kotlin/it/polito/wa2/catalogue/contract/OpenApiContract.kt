@@ -23,8 +23,10 @@ import java.util.concurrent.ConcurrentHashMap
  * media type of the body is one of the documented ones, the body matches its schema (JSON Schema 2020-12,
  * formats included), and every header the document marks `required` is present.
  */
-class OpenApiContract(private val name: String, file: Path) {
-
+class OpenApiContract(
+    private val name: String,
+    file: Path,
+) {
     private val document: JsonNode = ObjectMapper(YAMLFactory()).readTree(file.toFile())
     private val documentUri = file.toUri().toString()
     private val schemaFactory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
@@ -34,16 +36,44 @@ class OpenApiContract(private val name: String, file: Path) {
 
     /** Every documented operation, as `METHOD /path/{template}`. */
     val operations: Set<String> =
-        document.path("paths").properties().flatMap { (path, item) ->
-            item.properties().map { it.key }.filter { it in HTTP_METHODS }.map { "${it.uppercase()} $path" }
-        }.toSet()
+        document
+            .path("paths")
+            .properties()
+            .flatMap { (path, item) ->
+                item
+                    .properties()
+                    .map { it.key }
+                    .filter { it in HTTP_METHODS }
+                    .map { "${it.uppercase()} $path" }
+            }.toSet()
+
+    /** Operations available in the running service (L14). */
+    val activeOperations: Set<String> =
+        operations.filterTo(mutableSetOf()) { entry ->
+            val method = entry.substringBefore(' ').lowercase()
+            val path = entry.substringAfter(' ')
+            document
+                .path("paths")
+                .path(path)
+                .path(method)
+                .path("x-status")
+                .asText() != "planned"
+        }
 
     /** Checks a received response, if the operation is documented. */
-    fun verifyResponse(method: String, path: String, status: Int, contentType: String?, header: (String) -> String?, body: String) {
+    fun verifyResponse(
+        method: String,
+        path: String,
+        status: Int,
+        contentType: String?,
+        header: (String) -> String?,
+        body: String,
+    ) {
         val (operation, operationPointer) = operation(method, path) ?: return
         val label = "$name: $method $path -> $status"
-        val (response, responsePointer) = documentedResponse(operation, "$operationPointer/responses", status)
-            ?: fail("$label: status $status is not documented")
+        val (response, responsePointer) =
+            documentedResponse(operation, "$operationPointer/responses", status)
+                ?: fail("$label: status $status is not documented")
 
         response.path("headers").properties().forEach { (headerName, declared) ->
             val (headerNode, _) = resolve(declared, "")
@@ -57,8 +87,9 @@ class OpenApiContract(private val name: String, file: Path) {
             if (!content.isEmpty && status !in NO_BODY_STATUSES) fail("$label: the document describes a body, but none was sent")
             return
         }
-        val mediaType = contentType?.substringBefore(';')?.trim()
-            ?: fail("$label: a body was sent without Content-Type")
+        val mediaType =
+            contentType?.substringBefore(';')?.trim()
+                ?: fail("$label: a body was sent without Content-Type")
         if (!content.has(mediaType)) {
             fail("$label: media type $mediaType is not documented (documented: ${content.properties().map { it.key }})")
         }
@@ -66,7 +97,12 @@ class OpenApiContract(private val name: String, file: Path) {
     }
 
     /** Checks a request body that the service accepted, if the operation is documented. */
-    fun verifyRequestBody(method: String, path: String, contentType: String?, body: String) {
+    fun verifyRequestBody(
+        method: String,
+        path: String,
+        contentType: String?,
+        body: String,
+    ) {
         val (operation, operationPointer) = operation(method, path) ?: return
         // A body on an operation that documents none (e.g. the {} a client sends with a GET) is not checked
         if (body.isBlank() || !operation.has("requestBody")) return
@@ -78,10 +114,15 @@ class OpenApiContract(private val name: String, file: Path) {
     }
 
     /** Validates [body] against the schema at [pointer] in this document. */
-    fun validate(pointer: String, body: String, label: String = "$name $pointer") {
-        val schema = schemas.computeIfAbsent(pointer) {
-            schemaFactory.getSchema(SchemaLocation.of("$documentUri#$pointer"), schemaConfig)
-        }
+    fun validate(
+        pointer: String,
+        body: String,
+        label: String = "$name $pointer",
+    ) {
+        val schema =
+            schemas.computeIfAbsent(pointer) {
+                schemaFactory.getSchema(SchemaLocation.of("$documentUri#$pointer"), schemaConfig)
+            }
         val errors = schema.validate(json.readTree(body))
         if (errors.isNotEmpty()) {
             fail("$label: the body does not match the documented schema\n  ${errors.joinToString("\n  ")}\n  body: $body")
@@ -91,24 +132,38 @@ class OpenApiContract(private val name: String, file: Path) {
     // ---------------------------------------------------------------- navigation
 
     /** The documented operation for a concrete [path], and its JSON pointer; `null` if it is not documented. */
-    private fun operation(method: String, path: String): Pair<JsonNode, String>? {
-        val template = document.path("paths").properties().map { it.key }
-            .filter { templateRegex(it).matches(path) }
-            .minByOrNull { template -> template.count { it == '{' } }
-            ?: return null
+    private fun operation(
+        method: String,
+        path: String,
+    ): Pair<JsonNode, String>? {
+        val template =
+            document
+                .path("paths")
+                .properties()
+                .map { it.key }
+                .filter { templateRegex(it).matches(path) }
+                .minByOrNull { template -> template.count { it == '{' } }
+                ?: return null
         val operation = document.path("paths").path(template).path(method.lowercase())
         if (operation.isMissingNode) return null
         return operation to "/paths/${escape(template)}/${method.lowercase()}"
     }
 
-    private fun documentedResponse(operation: JsonNode, responsesPointer: String, status: Int): Pair<JsonNode, String>? {
+    private fun documentedResponse(
+        operation: JsonNode,
+        responsesPointer: String,
+        status: Int,
+    ): Pair<JsonNode, String>? {
         val responses = operation.path("responses")
         val key = listOf(status.toString(), "${status / 100}XX", "default").firstOrNull { responses.has(it) } ?: return null
         return resolve(responses.path(key), "$responsesPointer/$key")
     }
 
     /** Follows a local `$ref`, returning the target node and its pointer. */
-    private fun resolve(node: JsonNode, pointer: String): Pair<JsonNode, String> {
+    private fun resolve(
+        node: JsonNode,
+        pointer: String,
+    ): Pair<JsonNode, String> {
         val ref = node.path("\$ref").asText("")
         if (!ref.startsWith("#/")) return node to pointer
         val target = ref.removePrefix("#")
@@ -128,8 +183,9 @@ class OpenApiContract(private val name: String, file: Path) {
 
         /** Loads `docs/openapi/<fileName>`; Gradle passes the folder in the system property `openapi.dir`. */
         fun load(fileName: String): OpenApiContract {
-            val directory = System.getProperty("openapi.dir")
-                ?: error("System property 'openapi.dir' is not set: run the tests through Gradle")
+            val directory =
+                System.getProperty("openapi.dir")
+                    ?: error("System property 'openapi.dir' is not set: run the tests through Gradle")
             return OpenApiContract(fileName, Path.of(directory, fileName))
         }
     }

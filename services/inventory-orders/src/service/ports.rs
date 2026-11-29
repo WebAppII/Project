@@ -3,7 +3,18 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::ServiceError;
+use super::{HoldForOrder, PendingOrder, SeatPageCursor, SeatPageOutcome, ServiceError};
+
+/// Reads an indexed page of the seat map (L18).
+pub(crate) trait SeatPageReader {
+    async fn seat_page(
+        &self,
+        session_id: &str,
+        sector: Option<&str>,
+        cursor: SeatPageCursor,
+        limit: usize,
+    ) -> Result<SeatPageOutcome, ServiceError>;
+}
 
 /// Provides the inventory data needed by provisioning and seat availability (L15).
 pub(crate) trait InventoryStore {
@@ -14,8 +25,6 @@ pub(crate) trait InventoryStore {
         session_id: &str,
         configuration: &Value,
     ) -> Result<bool, ServiceError>;
-
-    async fn claimed_seats(&self, session_id: &str) -> Result<Vec<String>, ServiceError>;
 }
 
 /// Reads the creation snapshot and status flags for a customer's hold (L15).
@@ -24,7 +33,7 @@ pub(crate) trait HoldReader {
         &self,
         hold_id: i64,
         customer: &str,
-    ) -> Result<Option<(Value, bool, bool)>, ServiceError>;
+    ) -> Result<Option<(Value, DateTime<Utc>, DateTime<Utc>, bool)>, ServiceError>;
 }
 
 /// Reads orders visible to their owner (L15).
@@ -52,10 +61,17 @@ pub(crate) trait HoldTransaction {
         key: &str,
     ) -> Result<bool, ServiceError>;
 
-    async fn lock_session_configuration(
+    async fn load_session_configuration(
         &mut self,
         session: &str,
     ) -> Result<Option<Value>, ServiceError>;
+
+    async fn lock_basket(
+        &mut self,
+        session: &str,
+        customer: &str,
+        seats: &[String],
+    ) -> Result<(), ServiceError>;
 
     async fn find_previous_hold(
         &mut self,
@@ -133,14 +149,20 @@ pub(crate) trait OrderTransaction {
         key: &str,
     ) -> Result<Option<(i64, i64)>, ServiceError>;
 
-    async fn lock_session_for_hold(
+    async fn find_hold_basket(
         &mut self,
         hold_id: i64,
         customer: &str,
-    ) -> Result<Option<String>, ServiceError>;
+    ) -> Result<Option<(String, Vec<String>)>, ServiceError>;
 
-    async fn read_locked_hold(&mut self, hold_id: i64)
-    -> Result<(Value, bool, bool), ServiceError>;
+    async fn lock_basket(
+        &mut self,
+        session: &str,
+        customer: &str,
+        seats: &[String],
+    ) -> Result<(), ServiceError>;
+
+    async fn read_locked_hold(&mut self, hold_id: i64) -> Result<HoldForOrder, ServiceError>;
 
     async fn insert_order(
         &mut self,
@@ -151,10 +173,7 @@ pub(crate) trait OrderTransaction {
 
     async fn save_order_and_convert_hold(
         &mut self,
-        order_id: i64,
-        order: &Value,
-        session: &str,
-        hold_id: i64,
+        order: &PendingOrder,
     ) -> Result<(), ServiceError>;
 
     async fn save_order_idempotency(

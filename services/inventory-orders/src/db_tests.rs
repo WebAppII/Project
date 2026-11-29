@@ -17,6 +17,70 @@ async fn provisioned(db: &PgPool, session: &str, configuration: &Value) {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn upgrading_the_schema_preserves_existing_seat_maps() {
+    use crate::service::{SeatPageCursor, SeatPageOutcome, get_seat_page};
+    use crate::test_support::empty_database;
+
+    let (_container, db) = empty_database().await;
+    let migrations = sqlx::migrate!();
+
+    // Store a seat map using the schema before the projection (L20).
+    migrations.run_to(4, &db).await.unwrap();
+    provisioned(&db, "existing-session", &open_inventory(2)).await;
+
+    migrations.run(&db).await.unwrap();
+
+    let first = get_seat_page(
+        &db,
+        "existing-session",
+        Some("Main"),
+        SeatPageCursor::First,
+        1,
+    )
+    .await
+    .unwrap();
+
+    let SeatPageOutcome::Found {
+        configuration_version,
+        items,
+        next_seat_id,
+    } = first
+    else {
+        panic!("the migrated session should have a seat page");
+    };
+
+    assert_eq!(configuration_version, 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].seat_id, seat(1));
+    assert_eq!(items[0].price_amount, "12.00");
+    assert_eq!(next_seat_id.as_deref(), Some("seat-01"));
+
+    let second = get_seat_page(
+        &db,
+        "existing-session",
+        Some("Main"),
+        SeatPageCursor::AfterSeat(next_seat_id.unwrap()),
+        1,
+    )
+    .await
+    .unwrap();
+
+    let SeatPageOutcome::Found {
+        items,
+        next_seat_id,
+        ..
+    } = second
+    else {
+        panic!("the migrated session should have a second seat page");
+    };
+
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].seat_id, seat(2));
+    assert!(next_seat_id.is_none());
+}
+
 async fn hold(
     db: &PgPool,
     session: &str,
@@ -288,6 +352,80 @@ async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
+    let (_container, db) = database().await;
+    provisioned(&db, "session-main", &open_inventory(2)).await;
+
+    let mut locked_seat = db.begin().await.unwrap();
+    sqlx::query(
+        "SELECT seat_id FROM inventory_seats
+         WHERE session_id = $1 AND seat_id = $2 FOR NO KEY UPDATE",
+    )
+    .bind("session-main")
+    .bind(seat(1))
+    .fetch_one(&mut *locked_seat)
+    .await
+    .unwrap();
+
+    // The second seat can be reserved while the first row is still locked (L19).
+    let requested = [seat(2)];
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        hold(&db, "session-main", "customer-2", "other-seat", &requested),
+    )
+    .await
+    .expect("the hold on the second seat should not wait for the first seat lock")
+    .unwrap();
+
+    assert_eq!(result["items"][0]["seatId"], "seat-02");
+    locked_seat.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn concurrent_holds_for_one_customer_respect_the_session_limit() {
+    let (_container, db) = database().await;
+    provisioned(&db, "session-main", &open_inventory(12)).await;
+
+    let first_basket: Vec<String> = (1..=6).map(seat).collect();
+    let second_basket: Vec<String> = (7..=12).map(seat).collect();
+
+    let (first, second) = tokio::join!(
+        hold(
+            &db,
+            "session-main",
+            "customer-1",
+            "first-basket",
+            &first_basket
+        ),
+        hold(
+            &db,
+            "session-main",
+            "customer-1",
+            "second-basket",
+            &second_basket
+        ),
+    );
+
+    assert!(
+        matches!(
+            (&first, &second),
+            (Ok(_), Err(ServiceError::CustomerHoldLimitExceeded))
+                | (Err(ServiceError::CustomerHoldLimitExceeded), Ok(_))
+        ),
+        "expected one accepted basket and one rejected by the customer limit"
+    );
+    assert_eq!(
+        store::claimed_seats(&db, "session-main")
+            .await
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
 // ------------------------------------------------------------ orders
 
 #[tokio::test]
@@ -304,16 +442,62 @@ async fn an_order_converts_its_hold_and_keeps_the_seats_claimed() {
         .unwrap();
     assert_eq!(stored["orderId"], format!("ord_{order_id}"));
     assert_eq!(stored["state"], "PENDING_PAYMENT");
-    let (_, expired, converted) = store::find_hold(&db, hold_number(&held), "customer-1")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!expired);
+    let (_, expires_at, checked_at, converted) =
+        store::find_hold(&db, hold_number(&held), "customer-1")
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(expires_at > checked_at);
     assert!(converted);
     assert_eq!(
         store::claimed_seats(&db, "session-main").await.unwrap(),
         ["seat-01"]
     );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+    let hold_id = hold_number(&held);
+
+    // Fail the last write of the order transaction (L19).
+    sqlx::query(
+        "ALTER TABLE start_payment_tasks
+         ADD CONSTRAINT reject_payment_task_in_test CHECK (false) NOT VALID",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let outcome = order_of(&db, &held, "order-rollback-key").await;
+    assert!(matches!(outcome, Err(ServiceError::Database(_))));
+
+    let order_count: i64 = sqlx::query_scalar("SELECT count(*) FROM orders")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let payment_task_count: i64 = sqlx::query_scalar("SELECT count(*) FROM start_payment_tasks")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let (_, expires_at, checked_at, converted) = store::find_hold(&db, hold_id, "customer-1")
+        .await
+        .unwrap()
+        .unwrap();
+    let claim_expiry: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT expires_at FROM seat_claims WHERE hold_id = $1")
+            .bind(hold_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+
+    assert_eq!(order_count, 0);
+    assert_eq!(payment_task_count, 0);
+    assert!(!converted);
+    assert!(expires_at > checked_at);
+    assert_eq!(claim_expiry, Some(expires_at));
 }
 
 #[tokio::test]
@@ -487,13 +671,11 @@ async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
     let outcome = order_of(&db, &held, "order-key").await;
 
     assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
-    assert!(
-        store::find_hold(&db, hold_number(&held), "customer-1")
-            .await
-            .unwrap()
-            .unwrap()
-            .1
-    );
+    let (_, expires_at, checked_at, _) = store::find_hold(&db, hold_number(&held), "customer-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(expires_at <= checked_at);
     assert!(
         store::claimed_seats(&db, "session-main")
             .await

@@ -12,7 +12,16 @@ use testcontainers_modules::postgres::Postgres;
 
 /// A migrated PostgreSQL 18 of its own; keep the container in a variable until the end of the test.
 pub(crate) async fn database() -> (ContainerAsync<Postgres>, PgPool) {
-    // The version of inventory-db in infra/compose/compose.yaml; the module alone would start PostgreSQL 11
+    let (container, pool) = empty_database().await;
+    sqlx::migrate!()
+        .run(&pool)
+        .await
+        .expect("database migrations should succeed");
+    (container, pool)
+}
+
+/// Starts PostgreSQL before any migrations run (L20).
+pub(crate) async fn empty_database() -> (ContainerAsync<Postgres>, PgPool) {
     let container = Postgres::default()
         .with_tag("18")
         .start()
@@ -30,10 +39,7 @@ pub(crate) async fn database() -> (ContainerAsync<Postgres>, PgPool) {
         ))
         .await
         .expect("test database should accept connections");
-    sqlx::migrate!()
-        .run(&pool)
-        .await
-        .expect("database migrations should succeed");
+
     (container, pool)
 }
 

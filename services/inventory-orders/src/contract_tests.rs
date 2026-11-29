@@ -283,6 +283,47 @@ async fn a_hold_body_with_an_unknown_field_answers_400() {
 }
 
 #[tokio::test]
+async fn a_hold_reports_multiple_seat_id_violations() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": ["", "seat-01", "seat-01"]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = json_of(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(problem["errors"].as_array().unwrap().len(), 2);
+    assert_eq!(problem["errors"][0]["field"], "seatIds[0]");
+    assert_eq!(problem["errors"][1]["field"], "seatIds[2]");
+}
+
+#[tokio::test]
+async fn a_hold_body_over_the_size_limit_answers_413() {
+    let client = client(unreachable_database()).await;
+    let large_seat_id = "x".repeat(8 * 1024);
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": [large_seat_id]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json_of(response).await["code"], "content_too_large");
+}
+
+#[tokio::test]
 async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
     let client = client(unreachable_database()).await;
 
@@ -442,6 +483,50 @@ async fn walking_the_seat_map_pages_returns_every_seat_once() {
     );
     assert_eq!(second["items"][0]["seatId"], "seat-02");
     assert_eq!(second["nextCursor"], Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn seat_map_page_sizes_preserve_order_without_duplicates() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    client.provision("s1", open_inventory(5)).await;
+
+    // Walking all pages must produce the same ordered list (L21).
+    for (limit, expected_pages) in [(1, 5), (2, 3), (5, 1)] {
+        let mut cursor: Option<String> = None;
+        let mut seat_ids = Vec::new();
+
+        for _ in 0..expected_pages {
+            let mut path = format!("/sessions/s1/seats?sector=Main&limit={limit}");
+            if let Some(cursor) = &cursor {
+                path.push_str(&format!("&cursor={cursor}"));
+            }
+
+            let response = client.get(&path, None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let page = json_of(response).await;
+            seat_ids.extend(
+                page["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["seatId"].as_str().unwrap().to_owned()),
+            );
+
+            cursor = page["nextCursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        assert!(cursor.is_none(), "pagination did not end for limit={limit}");
+        assert_eq!(
+            seat_ids,
+            ["seat-01", "seat-02", "seat-03", "seat-04", "seat-05"],
+            "unexpected seat order or duplicates for limit={limit}"
+        );
+    }
 }
 
 // ------------------------------------------------------------ holds and orders on PostgreSQL

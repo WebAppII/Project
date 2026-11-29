@@ -1,0 +1,32 @@
+name: OpenAPI compatibility
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  breaking-changes:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        spec:
+          - docs/openapi/catalogue-api.yaml
+          - docs/openapi/inventory-orders-api.yaml
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # Compare each OpenAPI contract with the pull request base (L14).
+      - name: Check for breaking changes
+        uses: oasdiff/oasdiff-action/breaking@v0
+        with:
+          base: "${{ github.event.pull_request.base.sha }}:${{ matrix.spec }}"
+          revision: "HEAD:${{ matrix.spec }}"
+          fail-on: WARN
+          review: false

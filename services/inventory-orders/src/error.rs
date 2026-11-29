@@ -68,6 +68,7 @@ problem_classes! {
     // 5xx: our failures and unavailable dependencies
     INTERNAL_ERROR = (INTERNAL_SERVER_ERROR, "Internal server error", "internal_error");
     REQUEST_TIMEOUT = (SERVICE_UNAVAILABLE, "Request timed out", "request_timeout");
+    SERVICE_OVERLOADED = (SERVICE_UNAVAILABLE, "Service overloaded", "service_overloaded");
     IDENTITY_PROVIDER_UNAVAILABLE = (SERVICE_UNAVAILABLE, "Identity provider unavailable", "identity_provider_unavailable");
 }
 
@@ -161,6 +162,12 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
             HeaderValue::from_static(challenge),
         );
     }
+    // Tell clients when to retry after load shedding (L11).
+    if class.code == SERVICE_OVERLOADED.code {
+        rendered
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
     rendered
 }
 
@@ -172,7 +179,7 @@ pub(crate) fn panic_to_problem(panic: Box<dyn std::any::Any + Send + 'static>) -
         .map(String::as_str)
         .or_else(|| panic.downcast_ref::<&str>().copied())
         .unwrap_or("unknown panic");
-    eprintln!("Handler panicked: {message}");
+    tracing::error!(panic_message = %message, "Handler panicked");
     Problem::new(&INTERNAL_ERROR, "An unexpected internal error occurred").into_response()
 }
 
@@ -266,8 +273,12 @@ impl From<ServiceError> for Problem {
             }
             HoldNotFound => Self::new(&HOLD_NOT_FOUND, "Hold not found"),
             HoldInactive => Self::new(&HOLD_INACTIVE, "Hold is no longer active"),
+            DatabasePoolTimedOut => Self::new(
+                &SERVICE_OVERLOADED,
+                "Timed out waiting for a database connection",
+            ),
             Database(error) => {
-                eprintln!("Database operation failed: {error}");
+                tracing::error!(error = ?error, "Database operation failed");
                 Self::new(&INTERNAL_ERROR, "An unexpected internal error occurred")
             }
         }
@@ -467,6 +478,10 @@ mod tests {
                 ServiceError::from(sqlx::Error::RowNotFound),
                 "internal_error",
             ),
+            (
+                ServiceError::from(sqlx::Error::PoolTimedOut),
+                "service_overloaded",
+            ),
         ];
 
         for (error, expected) in cases {
@@ -560,7 +575,7 @@ mod tests {
             .status()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn timeout_middleware_passes_fast_responses_and_cancels_slow_ones() {
         assert_eq!(
             request_with_timeout("/quick", Duration::from_secs(1)).await,
@@ -583,7 +598,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn successful_json_body_is_parsed_and_fast_responses_pass_timeouts() {
         let response = app()
             .oneshot(

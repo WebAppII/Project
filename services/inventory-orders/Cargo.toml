@@ -17,11 +17,15 @@ validator = "0.21.0"
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 tower-http = { version = "0.6", features = ["catch-panic", "cors"] }
+rand = "0.10"
+tracing-subscriber = "0.3"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
 testcontainers = "0.27.3"
 testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
 tower = { version = "0.5.3", features = ["util"] }
+tokio = { version = "1.53", features = ["test-util"] }
 
 # L08: unwrap() turns a case into a bug, so it is allowed only in tests (clippy.toml), enforced in CI
 [lints.clippy]

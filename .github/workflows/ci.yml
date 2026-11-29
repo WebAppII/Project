@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, catalogue, 'milestone/m3', tests]
+    branches: [main, catalogue, "milestone/m3", tests]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -60,6 +60,12 @@ jobs:
             echo "::error::No compose.yaml found (expected compose.yaml or infra/compose/compose.yaml)"
             exit 1
           fi
+
+      - name: Prepare Keycloak realm for E2E tests
+        run: |
+          realm_dir="$RUNNER_TEMP/ticketing-keycloak-e2e"
+          python3 tests/prepare-keycloak-e2e.py "$realm_dir"
+          printf 'KEYCLOAK_REALM_IMPORT_DIR=%s\n' "$realm_dir" >> "$GITHUB_ENV"
 
       - name: Start stack with Docker Compose (DBs + Keycloak + Catalogue + Inventory)
         run: docker compose -f "${{ steps.compose.outputs.file }}" up -d --build

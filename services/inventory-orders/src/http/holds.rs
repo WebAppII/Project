@@ -1,30 +1,73 @@
 //! HTTP handlers for creating holds and reading them as their owner.
 
+use std::{collections::HashSet, sync::Arc};
+
 use axum::{
-    Json,
-    extract::{Path, State, rejection::JsonRejection},
+    Extension, Json,
+    extract::{FromRequest, Path, Request, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::App;
+use crate::auth::AuthenticatedCustomer;
 use crate::error::{self, Problem, Result};
-use crate::service::{HoldState, get_customer_hold};
-use crate::{App, body, version};
-
-/// Authenticates the customer and returns the token subject used for ownership checks.
-pub(crate) async fn customer_id(app: &App, headers: &HeaderMap) -> Result<String> {
-    app.verifier
-        .authenticate_customer(headers)
-        .await
-        .map_err(Problem::from)
-}
+use crate::service::{FieldViolation, HoldState, SeatId, get_customer_hold};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct HoldRequest {
     seat_ids: Vec<String>,
+}
+
+/// Parses JSON and reports all hold DTO violations in one response (L16).
+pub(crate) struct ValidatedJson<T>(T);
+
+impl<S: Send + Sync> FromRequest<S> for ValidatedJson<HoldRequest> {
+    type Rejection = Problem;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self> {
+        let Json(body) = Json::<HoldRequest>::from_request(request, state)
+            .await
+            .map_err(Problem::from)?;
+
+        let mut errors = Vec::new();
+        if !(1..=10).contains(&body.seat_ids.len()) {
+            errors.push(FieldViolation::new(
+                "seatIds",
+                "invalid_value",
+                "must contain 1 to 10 seat IDs",
+            ));
+        }
+
+        let mut seen = HashSet::new();
+        for (index, value) in body.seat_ids.iter().enumerate() {
+            match SeatId::parse(value) {
+                None => errors.push(FieldViolation::new(
+                    format!("seatIds[{index}]"),
+                    "invalid_value",
+                    "must not be empty",
+                )),
+                Some(id) if !seen.insert(id.as_str()) => errors.push(FieldViolation::new(
+                    format!("seatIds[{index}]"),
+                    "invalid_value",
+                    "must not repeat a previous seat ID",
+                )),
+                Some(_) => {}
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(Self(body))
+        } else {
+            Err(
+                Problem::new(&error::VALIDATION_FAILED, "Supply 1 to 10 distinct seats")
+                    .with_errors(errors),
+            )
+        }
+    }
 }
 
 /// Builds the `201 Created` response with a `Location` header (L11).
@@ -72,27 +115,25 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String> {
 
 /// Handles POST /sessions/{id}/holds and delegates the reservation to the service layer.
 pub(crate) async fn hold(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
+    Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
     Path(session): Path<String>,
     headers: HeaderMap,
-    payload: std::result::Result<Json<HoldRequest>, JsonRejection>,
+    payload: Result<ValidatedJson<HoldRequest>>,
 ) -> Result<Response> {
-    version(&headers)?;
-    let customer = customer_id(&app, &headers).await?;
     let key = idempotency_key(&headers)?;
-    let requested = body(payload)?.seat_ids;
+    let ValidatedJson(request) = payload?;
+    let requested = request.seat_ids;
     let response = crate::service::place_hold(&app.db, session, customer, key, requested).await?;
     hold_response(response)
 }
 
 /// Returns the current state of a hold owned by the authenticated customer.
 pub(crate) async fn get_hold(
-    State(app): State<App>,
+    State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    Extension(AuthenticatedCustomer(owner)): Extension<AuthenticatedCustomer>,
 ) -> Result<Response> {
-    version(&headers)?;
-    let owner = customer_id(&app, &headers).await?;
     let missing = Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
     let id = id
         .strip_prefix("hold_")

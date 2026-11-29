@@ -187,11 +187,23 @@ async fn a_converted_hold_stays_converted_after_expiry() {
             &self,
             _hold_id: i64,
             _customer: &str,
-        ) -> Result<Option<(Value, bool, bool)>, ServiceError> {
-            let expired = true;
-            let converted = true;
-
-            Ok(Some((json!({"holdId": "hold_1"}), expired, converted)))
+        ) -> Result<
+            Option<(
+                Value,
+                chrono::DateTime<chrono::Utc>,
+                chrono::DateTime<chrono::Utc>,
+                bool,
+            )>,
+            ServiceError,
+        > {
+            let checked_at = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
+            let expires_at = checked_at - chrono::Duration::seconds(1);
+            Ok(Some((
+                json!({"holdId": "hold_1"}),
+                expires_at,
+                checked_at,
+                true,
+            )))
         }
     }
 
@@ -215,10 +227,6 @@ async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent(
             _configuration: &Value,
         ) -> Result<bool, ServiceError> {
             Ok(false)
-        }
-
-        async fn claimed_seats(&self, _session_id: &str) -> Result<Vec<String>, ServiceError> {
-            unreachable!("Provisioning does not read seat claims")
         }
     }
 

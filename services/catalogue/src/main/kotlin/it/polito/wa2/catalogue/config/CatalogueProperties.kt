@@ -21,14 +21,23 @@ data class CatalogueProperties(
     @field:Valid val provisioningWorker: ProvisioningWorker = ProvisioningWorker(),
     @field:Valid val idempotency: Idempotency = Idempotency(),
     @field:Valid val cors: Cors = Cors(),
-    @field:Valid val http: Http = Http()
+    @field:Valid val http: Http = Http(),
 ) {
+    init {
+        // Validate related settings together at startup (L06).
+        val outboundTimeout = inventoryOrders.connectTimeout.plus(inventoryOrders.readTimeout)
+        require(provisioningWorker.lease > outboundTimeout) {
+            "catalogue.provisioning-worker.lease must exceed the sum of the Inventory & Orders " +
+                "connect and read timeouts ($outboundTimeout)"
+        }
+    }
+
     /**
      * Limits of the HTTP boundary. The API only accepts JSON commands; the largest is a seating plan
      * with all its seats, so the default leaves room for a few thousand seats (L12).
      */
     data class Http(
-        val maxRequestBody: DataSize = DataSize.ofMegabytes(1)
+        val maxRequestBody: DataSize = DataSize.ofMegabytes(1),
     )
 
     /**
@@ -38,14 +47,14 @@ data class CatalogueProperties(
      */
     data class Cors(
         val allowedOriginPatterns: List<String> = emptyList(),
-        @DurationUnit(ChronoUnit.SECONDS) val maxAge: Duration = Duration.ofHours(1)
+        @DurationUnit(ChronoUnit.SECONDS) val maxAge: Duration = Duration.ofHours(1),
     )
 
     /** Outbound client towards Inventory & Orders. Plain numbers are read as milliseconds. */
     data class InventoryOrders(
         @field:NotBlank val baseUrl: String,
         @DurationUnit(ChronoUnit.MILLIS) val connectTimeout: Duration = Duration.ofSeconds(2),
-        @DurationUnit(ChronoUnit.MILLIS) val readTimeout: Duration = Duration.ofSeconds(5)
+        @DurationUnit(ChronoUnit.MILLIS) val readTimeout: Duration = Duration.ofSeconds(5),
     )
 
     /** Background worker draining the provisioning outbox. */
@@ -55,12 +64,12 @@ data class CatalogueProperties(
         /** Lease of a claimed task; must exceed the Inventory & Orders connect + read timeouts. */
         @DurationUnit(ChronoUnit.MILLIS) val lease: Duration = Duration.ofSeconds(30),
         /** Upper bound of the exponential backoff between attempts (full jitter is applied below it). */
-        @DurationUnit(ChronoUnit.MILLIS) val maxBackoff: Duration = Duration.ofSeconds(60)
+        @DurationUnit(ChronoUnit.MILLIS) val maxBackoff: Duration = Duration.ofSeconds(60),
     )
 
     /** Retention of idempotency keys (24 hours by contract) and purge frequency. */
     data class Idempotency(
         val retention: Duration = Duration.ofHours(24),
-        @field:Positive val purgeFixedDelayMs: Long = 3_600_000
+        @field:Positive val purgeFixedDelayMs: Long = 3_600_000,
     )
 }

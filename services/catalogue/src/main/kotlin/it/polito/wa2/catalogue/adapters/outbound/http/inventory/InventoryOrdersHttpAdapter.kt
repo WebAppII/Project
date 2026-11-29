@@ -5,26 +5,37 @@ import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.
 import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.Money
 import it.polito.wa2.catalogue.adapters.outbound.http.inventory.generated.model.ProvisionInventoryRequest
 import it.polito.wa2.catalogue.application.ports.outbound.InventoryProvisioningPort
+import it.polito.wa2.catalogue.application.ports.outbound.ProvisioningRejectedException
 import it.polito.wa2.catalogue.domain.sessions.PlanSeat
 import it.polito.wa2.catalogue.domain.sessions.Session
+import org.springframework.stereotype.Component
+import org.springframework.web.client.HttpClientErrorException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
-import org.springframework.stereotype.Component
 
 /**
- * HTTP adapter implementing [InventoryProvisioningPort] through [InternalApi], the client generated from the
- * OpenAPI document of Inventory & Orders (L14). Both `201 Created` and `200 OK` (identical retry) are success;
- * any other status throws, and the outbox worker retries with backoff (PUT is idempotent, so retrying is safe).
+ * HTTP adapter for [InventoryProvisioningPort] using [InternalApi], generated from
+ * the Inventory & Orders OpenAPI contract (L14).
+ * Both `201 Created` and `200 OK` are successful. The adapter reports `4xx`
+ * responses as permanent rejections. The outbox worker retries transient
+ * failures with backoff because the provisioning PUT is idempotent (L13).
  */
 @Component
 class InventoryOrdersHttpAdapter(
-    private val inventoryOrdersApi: InternalApi
+    private val inventoryOrdersApi: InternalApi,
 ) : InventoryProvisioningPort {
-
-    override fun provisionSessionInventory(session: Session, seats: List<PlanSeat>) {
+    override fun provisionSessionInventory(
+        session: Session,
+        seats: List<PlanSeat>,
+    ) {
         // The API version header is set once on the client (InventoryOrdersClientConfig)
-        inventoryOrdersApi.provisionSessionInventory(session.sessionId.value, session.toProvisionRequest(seats), null)
+        val request = session.toProvisionRequest(seats)
+        try {
+            inventoryOrdersApi.provisionSessionInventory(session.sessionId.value, request, null)
+        } catch (ex: HttpClientErrorException) {
+            throw ProvisioningRejectedException(ex.statusCode.value(), ex)
+        }
     }
 
     private fun Session.toProvisionRequest(planSeats: List<PlanSeat>): ProvisionInventoryRequest {
@@ -42,19 +53,21 @@ class InventoryOrdersHttpAdapter(
             salesCloseAt.utc(),
             startsAt.utc(),
             seatPrices.map { seatPrice ->
-                val seat = seatsById[seatPrice.seatId]
-                    ?: error("Seat '${seatPrice.seatId}' does not belong to plan '${planId.value}'")
-                val tier = tiersById[seatPrice.priceTierId]
-                    ?: error("Price tier '${seatPrice.priceTierId}' not found for session '${sessionId.value}'")
+                val seat =
+                    seatsById[seatPrice.seatId]
+                        ?: error("Seat '${seatPrice.seatId}' does not belong to plan '${planId.value}'")
+                val tier =
+                    tiersById[seatPrice.priceTierId]
+                        ?: error("Price tier '${seatPrice.priceTierId}' not found for session '${sessionId.value}'")
                 InventorySeat(
                     seat.seatId,
                     seat.sector,
                     seat.row,
                     seat.number,
                     tier.priceTierId,
-                    Money(tier.price.formattedAmount(), Money.CurrencyEnum.fromValue(tier.price.currency))
+                    Money(tier.price.formattedAmount(), Money.CurrencyEnum.fromValue(tier.price.currency)),
                 )
-            }
+            },
         )
     }
 
