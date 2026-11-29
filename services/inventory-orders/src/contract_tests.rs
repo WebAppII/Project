@@ -1,4 +1,4 @@
-//! The HTTP contract of the router, driven with `oneshot` (L21 Part 03, Lab03 contract_tests), one behaviour
+//! The HTTP contract of the router, driven with `oneshot` (L21, Lab03 contract_tests), one behaviour
 //! per test. Requests rejected before any query use a pool that never connects; the others get a PostgreSQL
 //! of their own (see `test_support`).
 
@@ -131,8 +131,8 @@ async fn a_method_the_route_does_not_support_answers_405() {
 
 // ------------------------------------------------------------ authorization matrix
 
-/// Every protected route with a valid token whose role it must refuse (L22 slide 63). Axum cannot list
-/// its routes, so the table is explicit: a new protected route must be added here.
+/// Lists the routes tested with missing, invalid, and wrong-role tokens (L22).
+/// Update this list when adding a protected route.
 fn protected_routes(client: &Client) -> Vec<(&'static str, &'static str, String)> {
     let organiser = crate::auth::tests::organiser_token();
     vec![
@@ -288,6 +288,8 @@ async fn an_identical_provisioning_retry_answers_200() {
     let client = client(db).await;
     client.provision("s1", open_inventory(2)).await;
 
+    // Repeating the same PUT keeps the inventory unchanged.
+    // The first request returns 201 and the retry returns 200 (L11).
     let retry = client.provision("s1", open_inventory(2)).await;
 
     assert_eq!(retry.status(), StatusCode::OK);
@@ -305,6 +307,30 @@ async fn a_different_configuration_for_a_provisioned_session_answers_409() {
     let response = client.provision("s1", different).await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn provisioning_answers_404_when_no_inventory_row_is_written() {
+    let (_container, db) = database().await;
+
+    // Skip the insert in this test database so the follow-up lookup finds no row.
+    sqlx::raw_sql(
+        "CREATE FUNCTION skip_inventory_insert() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$;
+         CREATE TRIGGER skip_inventory_insert
+         BEFORE INSERT ON inventory
+         FOR EACH ROW EXECUTE FUNCTION skip_inventory_insert();",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let client = client(db).await;
+    let response = client.provision("s1", open_inventory(2)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await["code"], "inventory_not_found");
 }
 
 // ------------------------------------------------------------ seat map on PostgreSQL
@@ -359,6 +385,11 @@ async fn walking_the_seat_map_pages_returns_every_seat_once() {
 
     assert_eq!(first["items"][0]["seatId"], "seat-01");
     assert_eq!(first["items"][0]["status"], "FREE");
+    assert_eq!(first["configurationVersion"], json!(1));
+    assert_eq!(
+        first["items"][0]["price"],
+        json!({"amount": "12.00", "currency": "EUR"})
+    );
     assert_eq!(second["items"][0]["seatId"], "seat-02");
     assert_eq!(second["nextCursor"], Value::Null);
 }
@@ -388,6 +419,7 @@ async fn a_hold_retried_with_the_same_key_returns_the_same_hold() {
     client.provision("s1", open_inventory(2)).await;
     let first = json_of(client.hold("s1", &seat(1)).await).await;
 
+    // The idempotency key lets this POST replay the original 201 and body (L11).
     let retry = client.hold("s1", &seat(1)).await;
 
     assert_eq!(retry.status(), StatusCode::CREATED);
@@ -409,6 +441,39 @@ async fn a_hold_is_visible_only_to_its_customer() {
     assert_eq!(own.status(), StatusCode::OK);
     assert_eq!(own.headers()["etag"], "\"1\"");
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_expired_hold_is_returned_with_its_current_state_and_etag() {
+    let (_container, db) = database().await;
+    let client = client(db.clone()).await;
+    client.provision("s1", open_inventory(2)).await;
+
+    let created = client.hold("s1", &seat(1)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json_of(created).await;
+    let hold_id = crate::test_support::hold_number(&created);
+
+    // Expire the hold while preserving its original creation response.
+    sqlx::query(
+        "UPDATE holds
+         SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE id = $1",
+    )
+    .bind(hold_id)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let uri = format!("/holds/hold_{hold_id}");
+    let response = client.get(&uri, Some(&client.customer)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["etag"], "\"2\"");
+    let hold = json_of(response).await;
+    assert_eq!(hold["state"], "EXPIRED");
+    assert_eq!(hold["version"], json!(2));
 }
 
 #[tokio::test]
@@ -465,5 +530,6 @@ async fn an_order_is_visible_only_to_its_customer() {
     let foreign = client.get(&uri, Some(&client.other_customer)).await;
 
     assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(own.headers()["etag"], "\"1\"");
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
 }

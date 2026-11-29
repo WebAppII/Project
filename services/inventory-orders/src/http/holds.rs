@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::{self, Problem, Result};
+use crate::service::{HoldState, get_customer_hold};
 use crate::{App, body, version};
 
 /// Authenticates the customer and returns the token subject used for ownership checks.
@@ -26,7 +27,8 @@ pub(crate) struct HoldRequest {
     seat_ids: Vec<String>,
 }
 
-/// Builds the 201 Created response with the hold JSON and a Location header for retrieving it.
+/// Builds the `201 Created` response with a `Location` header (L11).
+/// A replay uses the original response body returned by the service.
 fn hold_response(response: Value) -> Response {
     (
         StatusCode::CREATED,
@@ -92,19 +94,18 @@ pub(crate) async fn get_hold(
         .strip_prefix("hold_")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or(missing)?;
-    let (mut response, expired, converted) = crate::store::find_hold(&app.db, id, &owner)
+    let (mut response, state) = get_customer_hold(&app.db, id, &owner)
         .await?
         .ok_or(missing)?;
 
-    // The stored response is the original creation snapshot.
-    // Reflect expiry or conversion in the current state and ETag.
-    let etag = if expired || converted {
-        response["state"] = json!(if converted { "CONVERTED" } else { "EXPIRED" });
-        response["version"] = json!(2);
-        "\"2\""
-    } else {
-        "\"1\""
+    // Render the current state and use its version as the ETag (L11).
+    let (state_label, version, etag) = match state {
+        HoldState::Active => ("ACTIVE", 1, "\"1\""),
+        HoldState::Expired => ("EXPIRED", 2, "\"2\""),
+        HoldState::Converted => ("CONVERTED", 2, "\"2\""),
     };
+    response["state"] = json!(state_label);
+    response["version"] = json!(version);
     Ok((
         [("cache-control", "no-store"), ("etag", etag)],
         Json(response),

@@ -8,7 +8,6 @@ mod cors;
 mod db_tests;
 mod error;
 mod http;
-mod orders;
 mod service;
 mod store;
 #[cfg(test)]
@@ -110,9 +109,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .connect(&database_url)
         .await?;
 
+    // Apply pending schema migrations before accepting HTTP requests (L20).
     sqlx::migrate!().run(&db).await?;
 
     let verifier = JwtVerifier::from_env()?;
+
+    let cleanup_db = db.clone();
 
     let app = router(App { db, verifier }, request_timeout);
 
@@ -124,10 +126,27 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     println!("Inventory & Orders listening on {address}");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(Into::into)
+    let cleanup = async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            interval.tick().await;
+            if let Err(error) = store::purge_expired_idempotency_keys(&cleanup_db).await {
+                eprintln!("Could not purge expired idempotency keys: {error}");
+            }
+        }
+    };
+
+    // Run periodic cleanup alongside the server and stop it when the server exits (L09).
+    tokio::select! {
+        result = async {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown_signal())
+                .await
+        } => result.map_err(Into::into),
+        () = cleanup => unreachable!("The idempotency cleanup loop does not exit"),
+    }
 }
 
 fn router(app: App, request_timeout: Duration) -> Router {
@@ -149,8 +168,8 @@ fn router(app: App, request_timeout: Duration) -> Router {
         .route("/sessions/{id}/seats", get(http::inventory::seats))
         .route("/sessions/{id}/holds", post(http::holds::hold))
         .route("/holds/{id}", get(http::holds::get_hold))
-        .route("/orders", post(orders::create))
-        .route("/orders/{id}", get(orders::get))
+        .route("/orders", post(http::orders::create))
+        .route("/orders/{id}", get(http::orders::get))
         .merge(internal_routes)
         .fallback(error::route_not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

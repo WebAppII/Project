@@ -208,14 +208,6 @@ impl From<JsonRejection> for Problem {
     }
 }
 
-impl From<sqlx::Error> for Problem {
-    /// Logs the database error and returns only the failure class to the client.
-    fn from(error: sqlx::Error) -> Self {
-        eprintln!("Database operation failed: {error}");
-        Self::new(&INTERNAL_ERROR, "An unexpected internal error occurred")
-    }
-}
-
 impl From<ServiceError> for Problem {
     /// Converts a service error into its problem class and detail.
     fn from(error: ServiceError) -> Self {
@@ -248,7 +240,10 @@ impl From<ServiceError> for Problem {
             }
             HoldNotFound => Self::new(&HOLD_NOT_FOUND, "Hold not found"),
             HoldInactive => Self::new(&HOLD_INACTIVE, "Hold is no longer active"),
-            Database(error) => Self::from(error),
+            Database(error) => {
+                eprintln!("Database operation failed: {error}");
+                Self::new(&INTERNAL_ERROR, "An unexpected internal error occurred")
+            }
         }
     }
 }
@@ -443,7 +438,7 @@ mod tests {
             (ServiceError::HoldNotFound, "hold_not_found"),
             (ServiceError::HoldInactive, "hold_inactive"),
             (
-                ServiceError::Database(sqlx::Error::RowNotFound),
+                ServiceError::from(sqlx::Error::RowNotFound),
                 "internal_error",
             ),
         ];

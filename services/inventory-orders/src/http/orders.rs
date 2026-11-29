@@ -15,11 +15,12 @@ use crate::{App, body, version};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct CreateOrder {
+pub(crate) struct CreateOrder {
     hold_id: String,
 }
 
-/// Builds the 201 Created response with the order ID and a Location header.
+/// Builds the `201 Created` response with a `Location` header (L11).
+/// A replay uses the original order ID and produces the same response.
 fn created(id: i64) -> Response {
     let order_id = format!("ord_{id}");
     (
@@ -34,7 +35,7 @@ fn created(id: i64) -> Response {
 }
 
 /// Handles order creation by passing the customer's hold and idempotency key to the service layer.
-pub(super) async fn create(
+pub(crate) async fn create(
     State(app): State<App>,
     headers: HeaderMap,
     payload: std::result::Result<Json<CreateOrder>, JsonRejection>,
@@ -54,7 +55,7 @@ pub(super) async fn create(
 }
 
 /// Returns the order details if the order belongs to the authenticated customer.
-pub(super) async fn get(
+pub(crate) async fn get(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -65,7 +66,7 @@ pub(super) async fn get(
         .strip_prefix("ord_")
         .and_then(|id| id.parse::<i64>().ok())
         .ok_or(Problem::new(&error::ORDER_NOT_FOUND, "Order not found"))?;
-    let order = crate::store::find_order(&app.db, id, &customer)
+    let order = crate::service::get_customer_order(&app.db, id, &customer)
         .await?
         .ok_or(Problem::new(&error::ORDER_NOT_FOUND, "Order not found"))?;
     Ok((

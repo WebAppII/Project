@@ -112,7 +112,8 @@ impl JwtVerifier {
         Ok(customer_id)
     }
 
-    /// Verifies the token signature and checks its issuer, audience, and expiry.
+    /// Verifies the JWT signature using a cached JWKS key selected by `kid`.
+    /// Checks issuer, audience, expiry, and the not-before time when `nbf` is present (L23).
     async fn verify(&self, token: &str) -> Result<AccessTokenClaims, AuthError> {
         let header = decode_header(token).map_err(|_| AuthError::InvalidToken)?;
         if header.alg != Algorithm::RS256 {
@@ -121,7 +122,10 @@ impl JwtVerifier {
 
         let kid = header.kid.ok_or(AuthError::InvalidToken)?;
         let key = self.decoding_key(&kid).await?;
+
         let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_required_spec_claims(&["exp", "iss", "aud"]);
+        validation.validate_nbf = true;
         validation.set_issuer(&[self.issuer.as_str()]);
         validation.set_audience(&[self.audience.as_str()]);
 
@@ -654,7 +658,10 @@ vPRCOpQ/3pttHlRJhYEupvXZ\n\
             Err(super::AuthError::InvalidToken)
         ));
 
+        let now = jsonwebtoken::get_current_timestamp();
+        claims["exp"] = json!(now + 3600);
         claims["iss"] = json!("https://wrong.example");
+
         let wrong_issuer = encode(
             &Header {
                 kid: Some("test-key".into()),
@@ -682,6 +689,24 @@ vPRCOpQ/3pttHlRJhYEupvXZ\n\
         .unwrap();
         assert!(matches!(
             verifier.verify(&wrong_audience).await,
+            Err(super::AuthError::InvalidToken)
+        ));
+
+        claims["aud"] = json!("inventory-orders");
+        claims["nbf"] = json!(now + 600);
+
+        let not_yet_valid = encode(
+            &Header {
+                kid: Some("test-key".into()),
+                ..Header::new(Algorithm::RS256)
+            },
+            &claims,
+            &EncodingKey::from_rsa_pem(PRIVATE_KEY).unwrap(),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            verifier.verify(&not_yet_valid).await,
             Err(super::AuthError::InvalidToken)
         ));
 

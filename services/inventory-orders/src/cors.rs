@@ -63,13 +63,15 @@ fn layer_from_config(raw: Option<String>, max_age: Option<String>) -> Option<Cor
                 HeaderName::from_static("idempotency-key"),
                 HeaderName::from_static("x-request-id"),
             ])
+            // Let browser code read response headers used by the API client (L13).
             .expose_headers([
                 header::ETAG,
                 header::LOCATION,
                 header::RETRY_AFTER,
                 HeaderName::from_static("x-request-id"),
             ])
-            // Bearer tokens travel in the Authorization header, not in cookies
+            // The SPA sends a bearer token in Authorization, so it does not need
+            // cross-origin cookies or credentialed requests (L13).
             .allow_credentials(false)
             .max_age(Duration::from_secs(max_age)),
     )

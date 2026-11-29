@@ -1,9 +1,9 @@
-//! Fixtures shared by contract_tests.rs and db_tests.rs.
+//! Fixtures shared by `contract_tests.rs` and `db_tests.rs`.
 //!
-//! - Every database test owns a PostgreSQL container, migrated from the first migration and removed when the
-//!   returned value is dropped (Lab03b): tests see nothing of each other and `cargo test` runs them in parallel.
-//! - Test data uses fixed dates. The service reads the current time from the database (`now()`), so a sales
-//!   window from 2000 to 2100 is open and one that closed in 2001 is closed whenever the tests run (L21, slide 33).
+//! - Each database test gets its own PostgreSQL container. All migrations run
+//!   before the test, and the container is removed when dropped (Lab03b).
+//! - Fixtures use fixed dates for open and closed sales windows (L21).
+//!   The service checks those windows against the current PostgreSQL time.
 
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};

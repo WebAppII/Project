@@ -14,9 +14,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::{self, Problem, Result};
+use crate::service::{
+    ProvisioningOutcome, SeatAvailability, SeatPageOutcome, get_seat_page, provision_inventory,
+};
 use crate::{App, body, version};
 
-/// Creates the session inventory, accepts identical retries, and rejects conflicting configurations.
+/// Creates the session inventory on the first PUT and accepts identical retries (L11).
+/// A different configuration for the same session produces a conflict.
 pub(crate) async fn provision_session_inventory(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -26,11 +30,22 @@ pub(crate) async fn provision_session_inventory(
     version(&headers)?;
     let data = body(payload)?;
 
-    let configuration_version = crate::service::validate_configuration(&data).ok_or(
-        Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration"),
-    )?;
-
-    let created = crate::store::insert_configuration(&app.db, &id, &data).await?;
+    let (status, configuration_version) = match provision_inventory(&app.db, &id, &data).await? {
+        ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
+        ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
+        ProvisioningOutcome::Conflict => {
+            return Err(Problem::new(
+                &error::INVENTORY_CONFIGURATION_CONFLICT,
+                "Session already has a different configuration",
+            ));
+        }
+        ProvisioningOutcome::InvalidConfiguration => {
+            return Err(Problem::new(
+                &error::VALIDATION_FAILED,
+                "Invalid inventory configuration",
+            ));
+        }
+    };
 
     let response = json!({
         "sessionId": id,
@@ -38,9 +53,9 @@ pub(crate) async fn provision_session_inventory(
         "state": "READY"
     });
 
-    if created {
+    if status == StatusCode::CREATED {
         return Ok((
-            StatusCode::CREATED,
+            status,
             [
                 ("location", format!("/sessions/{id}/seats")),
                 ("cache-control", "no-store".to_owned()),
@@ -50,24 +65,7 @@ pub(crate) async fn provision_session_inventory(
             .into_response());
     }
 
-    if configuration(&app, &id).await? == data {
-        return Ok(([("cache-control", "no-store")], Json(response)).into_response());
-    }
-
-    Err(Problem::new(
-        &error::INVENTORY_CONFIGURATION_CONFLICT,
-        "Session already has a different configuration",
-    ))
-}
-
-/// Loads the stored configuration for a session or returns 404 if it is missing.
-async fn configuration(app: &App, id: &str) -> Result<Value> {
-    crate::store::configuration(&app.db, id)
-        .await?
-        .ok_or(Problem::new(
-            &error::INVENTORY_NOT_FOUND,
-            "Inventory not found",
-        ))
+    Ok((status, [("cache-control", "no-store")], Json(response)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -101,62 +99,62 @@ pub(crate) async fn seats(
     }
 
     let limit = page.limit.min(100) as usize;
-    let config = configuration(&app, &id).await?;
-    let claimed = crate::store::claimed_seats(&app.db, &id).await?;
+    // The cursor encodes an offset into the filtered and sorted seat list (L11).
+    let offset = page.cursor.as_deref().map_or(Some(0), |cursor| {
+        String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?)
+            .ok()?
+            .parse::<usize>()
+            .ok()
+    });
 
-    let mut seats: Vec<&Value> = config["seats"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|seat| {
-            page.sector
-                .as_ref()
-                .is_none_or(|sector| seat["sector"] == sector.as_str())
-        })
-        .collect();
-    seats.sort_by_key(|seat| ["sector", "row", "number", "seatId"].map(|key| seat[key].as_str()));
+    let (configuration_version, items, next_offset) =
+        match get_seat_page(&app.db, &id, page.sector.as_deref(), offset, limit).await? {
+            SeatPageOutcome::Found {
+                configuration_version,
+                items,
+                next_offset,
+            } => (configuration_version, items, next_offset),
+            SeatPageOutcome::InventoryNotFound => {
+                return Err(Problem::new(
+                    &error::INVENTORY_NOT_FOUND,
+                    "Inventory not found",
+                ));
+            }
+            SeatPageOutcome::InvalidCursor => {
+                return Err(Problem::new(
+                    &error::INVALID_PARAMETER,
+                    "Invalid pagination cursor",
+                ));
+            }
+        };
 
-    let offset = page
-        .cursor
-        .as_deref()
-        .map_or(Some(0), |cursor| {
-            String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).ok()?)
-                .ok()?
-                .parse::<usize>()
-                .ok()
-        })
-        .filter(|offset| *offset <= seats.len());
-
-    let Some(offset) = offset else {
-        return Err(Problem::new(
-            &error::INVALID_PARAMETER,
-            "Invalid pagination cursor",
-        ));
-    };
-
-    let end = (offset + limit).min(seats.len());
-    let items: Vec<_> = seats[offset..end]
-        .iter()
+    let items: Vec<_> = items
+        .into_iter()
         .map(|seat| {
-            let held = claimed.iter().any(|id| seat["seatId"] == id.as_str());
+            let status = match seat.availability {
+                SeatAvailability::Free => "FREE",
+                SeatAvailability::Held => "HELD",
+            };
             json!({
-                "seatId": seat["seatId"],
-                "sector": seat["sector"],
-                "row": seat["row"],
-                "number": seat["number"],
-                "status": if held { "HELD" } else { "FREE" },
-                "price": seat["unitPrice"]
+                "seatId": seat.seat_id,
+                "sector": seat.sector,
+                "row": seat.row,
+                "number": seat.number,
+                "price": { "amount": seat.price_amount, "currency": "EUR" },
+                "status": status
             })
         })
         .collect();
 
-    // Availability changes with every hold, so caches must not keep it (allocation is decided by createHold)
+    // Return no-store because seat availability can change between requests (L11).
+    // The hold transaction decides whether a seat can actually be reserved.
     let page = json!({
         "sessionId": id,
-        "configurationVersion": config["configurationVersion"],
+        "configurationVersion": configuration_version,
         "items": items,
-        "nextCursor": (end < seats.len()).then(|| URL_SAFE_NO_PAD.encode(end.to_string())),
+        "nextCursor": next_offset.map(|offset| URL_SAFE_NO_PAD.encode(offset.to_string())),
         "limit": limit
     });
+
     Ok(([("cache-control", "no-store")], Json(page)).into_response())
 }

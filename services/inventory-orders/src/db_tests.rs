@@ -1,4 +1,4 @@
-//! Rules and transactions of holds and orders on PostgreSQL (L22 Part 01, Lab03 db_tests): everything that
+//! Rules and transactions of holds and orders on PostgreSQL (L22, Lab03 db_tests): everything that
 //! depends on locks, constraints or transactions, one rule per test, each on a database of its own.
 
 use crate::service::{ServiceError, create_order, place_hold};
@@ -142,6 +142,32 @@ async fn a_hold_retried_with_the_same_key_returns_the_stored_hold() {
 
 #[tokio::test]
 #[ignore = "requires Docker"]
+async fn an_expired_hold_key_can_be_reused() {
+    let (_container, db) = database().await;
+    let first = held_seat(&db).await;
+
+    // Move the request key past its replay window while keeping the hold (L11).
+    sqlx::query(
+        "UPDATE hold_idempotency
+         SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE session_id = $1 AND customer_id = $2 AND request_key = $3",
+    )
+    .bind("session-main")
+    .bind("customer-1")
+    .bind("hold-key")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let second = hold(&db, "session-main", "customer-1", "hold-key", &[seat(2)])
+        .await
+        .unwrap();
+
+    assert_ne!(second["holdId"], first["holdId"]);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
 async fn a_hold_key_reused_for_other_seats_is_refused() {
     let (_container, db) = database().await;
     held_seat(&db).await;
@@ -227,7 +253,7 @@ async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(1)).await;
 
-    // Fifty customers, fifty keys: a race, not a replay (L22 slide 64)
+    // Use a distinct key per customer so all requests compete for the seat (L22).
     let attempts: Vec<_> = (1..=50)
         .map(|buyer| {
             let db = db.clone();
@@ -300,6 +326,112 @@ async fn an_order_retried_with_the_same_key_returns_the_same_order() {
     let retry = order_of(&db, &held, "order-key").await.unwrap();
 
     assert_eq!(retry, first);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_expired_order_key_can_be_reused() {
+    let (_container, db) = database().await;
+    let first_hold = held_seat(&db).await;
+    let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
+
+    // Move the request key past its replay window while keeping the order (L11).
+    sqlx::query(
+        "UPDATE order_idempotency
+         SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE customer_id = $1 AND request_key = $2",
+    )
+    .bind("customer-1")
+    .bind("order-key")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let second_hold = hold(
+        &db,
+        "session-main",
+        "customer-1",
+        "second-hold-key",
+        &[seat(2)],
+    )
+    .await
+    .unwrap();
+    let second_order = order_of(&db, &second_hold, "order-key").await.unwrap();
+
+    assert_ne!(first_order, second_order);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn purging_expired_keys_preserves_holds_orders_and_valid_keys() {
+    let (_container, db) = database().await;
+    let first_hold = held_seat(&db).await;
+    let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
+
+    let second_hold = hold(
+        &db,
+        "session-main",
+        "customer-1",
+        "second-hold-key",
+        &[seat(2)],
+    )
+    .await
+    .unwrap();
+    let second_order = order_of(&db, &second_hold, "second-order-key")
+        .await
+        .unwrap();
+
+    // Expire only the request keys for the first hold and order.
+    sqlx::query(
+        "UPDATE hold_idempotency
+         SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE request_key = $1",
+    )
+    .bind("hold-key")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "UPDATE order_idempotency
+         SET expires_at = clock_timestamp() - interval '1 second'
+         WHERE request_key = $1",
+    )
+    .bind("order-key")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    store::purge_expired_idempotency_keys(&db).await.unwrap();
+
+    let remaining_hold_keys: Vec<String> =
+        sqlx::query_scalar("SELECT request_key FROM hold_idempotency")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let remaining_order_keys: Vec<String> =
+        sqlx::query_scalar("SELECT request_key FROM order_idempotency")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+
+    assert_eq!(remaining_hold_keys, ["second-hold-key"]);
+    assert_eq!(remaining_order_keys, ["second-order-key"]);
+
+    let hold_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM holds ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    let order_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM orders ORDER BY id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        hold_ids,
+        [hold_number(&first_hold), hold_number(&second_hold)]
+    );
+    assert_eq!(order_ids, [first_order, second_order]);
 }
 
 #[tokio::test]
