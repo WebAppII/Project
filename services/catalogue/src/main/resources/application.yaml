@@ -13,7 +13,8 @@ spring:
           inventory-orders:
             provider: keycloak
             client-id: ${CATALOGUE_CLIENT_ID:catalogue-service}
-            client-secret: ${CATALOGUE_CLIENT_SECRET:password}
+            # Secrets have no default: a missing variable stops the start-up instead of using a known value (L01, L24)
+            client-secret: ${CATALOGUE_CLIENT_SECRET}
             authorization-grant-type: client_credentials
         provider:
           keycloak:
@@ -22,7 +23,7 @@ spring:
   datasource:
     url: ${CATALOGUE_DB_URL:jdbc:postgresql://localhost:5432/catalogue}
     username: ${CATALOGUE_DB_USERNAME:catalogue}
-    password: ${CATALOGUE_DB_PASSWORD:catalogue}
+    password: ${CATALOGUE_DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
       pool-name: catalogue-pool

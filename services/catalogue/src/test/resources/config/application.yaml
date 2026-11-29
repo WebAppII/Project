@@ -1,0 +1,12 @@
+# Test-only values of the secrets that the main application.yaml requires from the environment.
+# Spring Boot loads this file on top of the main one (classpath:/config/ takes precedence), only in tests.
+# The datasource of the integration tests comes from Testcontainers (@ServiceConnection), not from here.
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          inventory-orders:
+            client-secret: test-only-secret
+  datasource:
+    password: test-only-password
