@@ -20,7 +20,7 @@ use axum::{
     middleware::{self, from_fn_with_state},
     routing::{get, post, put},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
 #[cfg(not(test))]
 use sqlx::postgres::PgPoolOptions;
@@ -58,11 +58,11 @@ fn body<T>(payload: std::result::Result<Json<T>, JsonRejection>) -> Result<T> {
 }
 
 /// Parses a EUR amount into integer cents with overflow checks.
-fn price(value: &Value) -> Option<u64> {
-    if value["currency"] != "EUR" {
+fn price(amount: &str, currency: &str) -> Option<u64> {
+    if currency != "EUR" {
         return None;
     }
-    let (units, cents) = value["amount"].as_str()?.split_once('.')?;
+    let (units, cents) = amount.split_once('.')?;
     if (units.len() > 1 && units.starts_with('0'))
         || cents.len() != 2
         || !units
@@ -179,7 +179,7 @@ fn router(app: App, request_timeout: Duration) -> Router {
         .layer(middleware::from_fn(error::render_problems))
         // Outermost, so preflights are answered before authentication and every response,
         // problem documents included, carries the CORS headers
-        .layer(cors::layer_from_env().unwrap_or_else(tower_http::cors::CorsLayer::new))
+        .layer(cors::layer_from_env().unwrap_or_default())
         .with_state(app)
 }
 
@@ -230,18 +230,12 @@ mod tests {
     //! Unit tests of the private helpers; the HTTP contract is in contract_tests.rs, the database in db_tests.rs.
     use super::{env_millis, parse_millis, price, version};
     use axum::http::{HeaderMap, HeaderValue};
-    use serde_json::json;
 
     #[test]
     fn parses_eur_prices_to_cents_with_strict_validation() {
-        assert_eq!(
-            price(&json!({"amount":"12.34","currency":"EUR"})),
-            Some(1234)
-        );
-        assert_eq!(price(&json!({"amount":"0.00","currency":"EUR"})), Some(0));
-        assert_eq!(price(&json!({"amount":"1.00","currency":"USD"})), None);
-        assert_eq!(price(&json!({"amount":12.00,"currency":"EUR"})), None);
-        assert_eq!(price(&json!({"currency":"EUR"})), None);
+        assert_eq!(price("12.34", "EUR"), Some(1234));
+        assert_eq!(price("0.00", "EUR"), Some(0));
+        assert_eq!(price("1.00", "USD"), None);
 
         for amount in [
             "1",
@@ -254,11 +248,7 @@ mod tests {
             "18446744073709551616.00",
             "184467440737095516.16",
         ] {
-            assert_eq!(
-                price(&json!({"amount":amount,"currency":"EUR"})),
-                None,
-                "{amount}"
-            );
+            assert_eq!(price(amount, "EUR"), None, "{amount}");
         }
     }
 

@@ -1,7 +1,7 @@
 //! Business rules and transaction boundaries for inventory, holds, and orders.
 
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -32,86 +32,199 @@ pub(crate) enum ServiceError {
     Database(Box<dyn std::error::Error + Send + Sync>),
 }
 
-fn date(value: &Value) -> Option<DateTime<Utc>> {
-    value.as_str()?.parse().ok()
+/// The frozen seat configuration of a session, as Catalogue sends it and as it is stored (L12: the body is
+/// bound strictly to this type, so an unknown field or a value of the wrong type is a 400 before any rule runs).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SessionInventory {
+    pub configuration_version: i64,
+    pub event_id: String,
+    pub organiser_id: String,
+    pub venue_id: String,
+    pub plan_id: String,
+    pub sales_open_at: DateTime<Utc>,
+    pub sales_close_at: DateTime<Utc>,
+    pub starts_at: DateTime<Utc>,
+    pub seats: Vec<InventorySeat>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Provision {
-    configuration_version: i64,
-    event_id: String,
-    organiser_id: String,
-    venue_id: String,
-    plan_id: String,
-    sales_open_at: DateTime<Utc>,
-    sales_close_at: DateTime<Utc>,
-    starts_at: DateTime<Utc>,
-    seats: Vec<Value>,
+pub(crate) struct InventorySeat {
+    pub seat_id: String,
+    pub sector: String,
+    pub row: String,
+    pub number: String,
+    pub price_tier_id: String,
+    pub unit_price: Money,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Money {
+    pub amount: String,
+    pub currency: String,
+}
+
+impl Money {
+    /// The amount in integer cents, or `None` when it is not a well-formed EUR amount.
+    fn cents(&self) -> Option<u64> {
+        price(&self.amount, &self.currency)
+    }
+}
+
+/// One rule broken by one field of a request, reported in the `errors` member of a 422 (L13, L16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FieldViolation {
+    pub field: String,
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl FieldViolation {
+    pub(crate) fn new(
+        field: impl Into<String>,
+        code: &'static str,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            field: field.into(),
+            code,
+            detail: detail.into(),
+        }
+    }
 }
 
 /// Checks the session dates, seat IDs, and EUR prices, then returns the configuration version.
-pub(crate) fn validate_configuration(data: &Value) -> Option<i64> {
-    let config: Provision = serde_json::from_value(data.clone()).ok()?;
+/// Every broken rule is collected, so the caller learns all of them in one answer (L16).
+pub(crate) fn validate_configuration(
+    config: &SessionInventory,
+) -> Result<i64, Vec<FieldViolation>> {
+    let mut violations = Vec::new();
+    let mut required = |field: String, value: &str| {
+        if value.is_empty() {
+            violations.push(FieldViolation::new(field, "required", "must not be empty"));
+        }
+    };
+
+    required("eventId".into(), &config.event_id);
+    required("organiserId".into(), &config.organiser_id);
+    required("venueId".into(), &config.venue_id);
+    required("planId".into(), &config.plan_id);
+    for (index, seat) in config.seats.iter().enumerate() {
+        let path = |field: &str| format!("seats[{index}].{field}");
+        required(path("seatId"), &seat.seat_id);
+        required(path("sector"), &seat.sector);
+        required(path("row"), &seat.row);
+        required(path("number"), &seat.number);
+        required(path("priceTierId"), &seat.price_tier_id);
+    }
+
+    if config.configuration_version < 1 {
+        violations.push(FieldViolation::new(
+            "configurationVersion",
+            "invalid_value",
+            "must be at least 1",
+        ));
+    }
+    if config.sales_open_at >= config.sales_close_at {
+        violations.push(FieldViolation::new(
+            "salesOpenAt",
+            "invalid_range",
+            "must be earlier than salesCloseAt",
+        ));
+    }
+    if config.sales_close_at > config.starts_at {
+        violations.push(FieldViolation::new(
+            "salesCloseAt",
+            "invalid_range",
+            "must not be later than startsAt",
+        ));
+    }
+    if config.seats.is_empty() {
+        violations.push(FieldViolation::new(
+            "seats",
+            "invalid_size",
+            "must contain at least one seat",
+        ));
+    }
 
     let mut unique = HashSet::new();
-    let invalid_seats = config.seats.iter().any(|seat| {
-        let valid_fields = ["seatId", "sector", "row", "number", "priceTierId"]
-            .iter()
-            .all(|field| seat[*field].as_str().is_some_and(|value| !value.is_empty()));
-        !valid_fields
-            || !unique.insert(seat["seatId"].as_str())
-            || price(&seat["unitPrice"]).is_none_or(|amount| amount > u64::MAX / 10)
-    });
-
-    if config.configuration_version < 1
-        || config.sales_open_at >= config.sales_close_at
-        || config.sales_close_at > config.starts_at
-        || config.seats.is_empty()
-        || invalid_seats
-        || [
-            &config.event_id,
-            &config.organiser_id,
-            &config.venue_id,
-            &config.plan_id,
-        ]
-        .iter()
-        .any(|value| value.is_empty())
-    {
-        return None;
+    for (index, seat) in config.seats.iter().enumerate() {
+        if !seat.seat_id.is_empty() && !unique.insert(seat.seat_id.as_str()) {
+            violations.push(FieldViolation::new(
+                format!("seats[{index}].seatId"),
+                "duplicate",
+                format!("seat '{}' appears more than once", seat.seat_id),
+            ));
+        }
+        if seat.unit_price.currency != "EUR" {
+            violations.push(FieldViolation::new(
+                format!("seats[{index}].unitPrice.currency"),
+                "invalid_value",
+                "must be EUR",
+            ));
+        } else if seat
+            .unit_price
+            .cents()
+            .is_none_or(|amount| amount > u64::MAX / 10)
+        {
+            violations.push(FieldViolation::new(
+                format!("seats[{index}].unitPrice.amount"),
+                "invalid_format",
+                "must be a decimal amount with two fractional digits",
+            ));
+        }
     }
-    Some(config.configuration_version)
+
+    if violations.is_empty() {
+        Ok(config.configuration_version)
+    } else {
+        violations.sort_by(|a, b| a.field.cmp(&b.field));
+        Err(violations)
+    }
 }
 
 pub(crate) enum ProvisioningOutcome {
     Created(i64),
     Unchanged(i64),
     Conflict,
-    InvalidConfiguration,
+    InvalidConfiguration(Vec<FieldViolation>),
 }
 
 /// Decides the outcome of provisioning or retrying a session inventory (L15).
 pub(crate) async fn provision_inventory(
     inventory: &impl InventoryStore,
     session_id: &str,
-    configuration: &Value,
+    configuration: &SessionInventory,
 ) -> Result<ProvisioningOutcome, ServiceError> {
-    let Some(version) = validate_configuration(configuration) else {
-        return Ok(ProvisioningOutcome::InvalidConfiguration);
+    let version = match validate_configuration(configuration) {
+        Ok(version) => version,
+        Err(violations) => return Ok(ProvisioningOutcome::InvalidConfiguration(violations)),
     };
+    // Stored in its normalised form, so an identical retry compares equal whatever the offsets it used
+    let stored = serde_json::to_value(configuration)
+        .map_err(|error| ServiceError::Database(Box::new(error)))?;
 
-    if inventory
-        .insert_configuration(session_id, configuration)
-        .await?
-    {
+    if inventory.insert_configuration(session_id, &stored).await? {
         return Ok(ProvisioningOutcome::Created(version));
     }
 
     match inventory.configuration(session_id).await? {
-        Some(existing) if &existing == configuration => Ok(ProvisioningOutcome::Unchanged(version)),
+        Some(existing) if existing == stored => Ok(ProvisioningOutcome::Unchanged(version)),
         Some(_) => Ok(ProvisioningOutcome::Conflict),
         None => Err(ServiceError::InventoryNotFound),
     }
+}
+
+/// A stored value that no longer has the shape the service wrote: a fault of this service, never of the client.
+fn corrupt(what: &str) -> ServiceError {
+    ServiceError::Database(format!("stored {what} does not have the expected shape").into())
+}
+
+/// Parses a stored session configuration once, so the rest of the use case works on typed values.
+fn stored_configuration(value: Value) -> Result<SessionInventory, ServiceError> {
+    serde_json::from_value(value).map_err(|_| corrupt("session configuration"))
 }
 
 pub(crate) enum SeatAvailability {
@@ -146,18 +259,22 @@ pub(crate) async fn get_seat_page(
     offset: Option<usize>,
     limit: usize,
 ) -> Result<SeatPageOutcome, ServiceError> {
-    let Some(config) = inventory.configuration(session_id).await? else {
+    let Some(stored) = inventory.configuration(session_id).await? else {
         return Ok(SeatPageOutcome::InventoryNotFound);
     };
-    let claimed = inventory.claimed_seats(session_id).await?;
-
-    let mut seats: Vec<&Value> = config["seats"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|seat| sector.is_none_or(|sector| seat["sector"] == sector))
+    let config = stored_configuration(stored)?;
+    let claimed: HashSet<String> = inventory
+        .claimed_seats(session_id)
+        .await?
+        .into_iter()
         .collect();
-    seats.sort_by_key(|seat| ["sector", "row", "number", "seatId"].map(|key| seat[key].as_str()));
+
+    let mut seats: Vec<&InventorySeat> = config
+        .seats
+        .iter()
+        .filter(|seat| sector.is_none_or(|sector| seat.sector == sector))
+        .collect();
+    seats.sort_by_key(|seat| (&seat.sector, &seat.row, &seat.number, &seat.seat_id));
 
     let Some(offset) = offset.filter(|offset| *offset <= seats.len()) else {
         return Ok(SeatPageOutcome::InvalidCursor);
@@ -166,26 +283,22 @@ pub(crate) async fn get_seat_page(
     let end = offset.saturating_add(limit).min(seats.len());
     let items = seats[offset..end]
         .iter()
-        .map(|seat| {
-            let held = claimed.iter().any(|id| seat["seatId"] == id.as_str());
-
-            SeatAvailabilityItem {
-                seat_id: seat["seatId"].as_str().unwrap().to_owned(),
-                sector: seat["sector"].as_str().unwrap().to_owned(),
-                row: seat["row"].as_str().unwrap().to_owned(),
-                number: seat["number"].as_str().unwrap().to_owned(),
-                price_amount: seat["unitPrice"]["amount"].as_str().unwrap().to_owned(),
-                availability: if held {
-                    SeatAvailability::Held
-                } else {
-                    SeatAvailability::Free
-                },
-            }
+        .map(|seat| SeatAvailabilityItem {
+            seat_id: seat.seat_id.clone(),
+            sector: seat.sector.clone(),
+            row: seat.row.clone(),
+            number: seat.number.clone(),
+            price_amount: seat.unit_price.amount.clone(),
+            availability: if claimed.contains(&seat.seat_id) {
+                SeatAvailability::Held
+            } else {
+                SeatAvailability::Free
+            },
         })
         .collect();
 
     Ok(SeatPageOutcome::Found {
-        configuration_version: config["configurationVersion"].as_i64().unwrap(),
+        configuration_version: config.configuration_version,
         items,
         next_offset: (end < seats.len()).then_some(end),
     })
@@ -215,10 +328,11 @@ pub(crate) async fn place_hold(
     }
 
     // Hold and order creation lock the same session row to serialize seat-claim updates (L19).
-    let config = tx
+    let stored = tx
         .lock_session_configuration(&session)
         .await?
         .ok_or(ServiceError::InventoryNotFound)?;
+    let config = stored_configuration(stored)?;
     let previous = tx.find_previous_hold(&session, &customer, &key).await?;
     if let Some((seats, response)) = previous {
         if seats != requested {
@@ -228,8 +342,7 @@ pub(crate) async fn place_hold(
         return Ok(response);
     }
     let now = tx.current_time().await?;
-    if now < date(&config["salesOpenAt"]).unwrap() || now >= date(&config["salesCloseAt"]).unwrap()
-    {
+    if now < config.sales_open_at || now >= config.sales_close_at {
         return Err(ServiceError::SalesClosed);
     }
     let claimed = tx.any_seat_claimed(&session, &requested, now).await?;
@@ -243,14 +356,18 @@ pub(crate) async fn place_hold(
     let mut total = 0;
     let mut items = Vec::new();
     for seat_id in &requested {
-        let seat = config["seats"]
-            .as_array()
-            .unwrap()
+        let seat = config
+            .seats
             .iter()
-            .find(|seat| seat["seatId"] == seat_id.as_str())
+            .find(|seat| &seat.seat_id == seat_id)
             .ok_or(ServiceError::SeatNotFound)?;
-        total += price(&seat["unitPrice"]).unwrap();
-        items.push(json!({"seatId":seat_id,"priceTierId":seat["priceTierId"],"unitPrice":seat["unitPrice"]}));
+        total += seat
+            .unit_price
+            .cents()
+            .ok_or_else(|| corrupt("seat price"))?;
+        items.push(
+            json!({"seatId":seat_id,"priceTierId":seat.price_tier_id,"unitPrice":seat.unit_price}),
+        );
     }
     let expiry = now + Duration::seconds(600);
     let id = tx
@@ -304,7 +421,7 @@ pub(crate) async fn create_order(
     let (order_id, now) = tx.insert_order(hold_id, customer, key).await?;
     let items: Vec<Value> = hold["items"]
         .as_array()
-        .unwrap()
+        .ok_or_else(|| corrupt("hold items"))?
         .iter()
         .enumerate()
         .map(|(index, item)| {

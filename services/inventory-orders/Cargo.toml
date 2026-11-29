@@ -22,3 +22,7 @@ tower-http = { version = "0.6", features = ["catch-panic", "cors"] }
 testcontainers = "0.27.3"
 testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
 tower = { version = "0.5.3", features = ["util"] }
+
+# L08: unwrap() turns a case into a bug, so it is allowed only in tests (clippy.toml), enforced in CI
+[lints.clippy]
+unwrap_used = "deny"

@@ -224,12 +224,58 @@ async fn every_protected_route_refuses_a_token_without_the_required_role_with_40
 }
 
 #[tokio::test]
-async fn an_invalid_inventory_configuration_answers_422() {
+async fn an_inventory_configuration_that_cannot_be_bound_answers_400() {
     let client = client(unreachable_database()).await;
+    let mut unknown_field = open_inventory(1);
+    unknown_field["note"] = json!("x");
+    let mut wrong_type = open_inventory(1);
+    wrong_type["configurationVersion"] = json!("one");
 
-    let response = client.provision("s1", json!({})).await;
+    for body in [json!({}), unknown_field, wrong_type] {
+        let response = client.provision("s1", body).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_of(response).await["code"], "malformed_request");
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_inventory_configuration_answers_422_listing_every_invalid_field() {
+    let client = client(unreachable_database()).await;
+    let mut invalid = open_inventory(1);
+    invalid["configurationVersion"] = json!(0);
+    invalid["seats"][0]["unitPrice"]["currency"] = json!("USD");
+
+    let response = client.provision("s1", invalid).await;
 
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = json_of(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(
+        problem["errors"],
+        json!([
+            {"field": "configurationVersion", "code": "invalid_value", "detail": "must be at least 1"},
+            {"field": "seats[0].unitPrice.currency", "code": "invalid_value", "detail": "must be EUR"}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_hold_body_with_an_unknown_field_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": ["seat-01"], "note": "x"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_of(response).await["code"], "malformed_request");
 }
 
 #[tokio::test]

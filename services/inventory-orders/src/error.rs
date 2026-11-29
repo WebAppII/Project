@@ -13,7 +13,7 @@ use axum::{
 };
 use serde_json::json;
 
-use crate::service::ServiceError;
+use crate::service::{FieldViolation, ServiceError};
 
 const PROBLEM_BASE_URI: &str = "https://api.example.com/problems";
 
@@ -71,13 +71,15 @@ problem_classes! {
     IDENTITY_PROVIDER_UNAVAILABLE = (SERVICE_UNAVAILABLE, "Identity provider unavailable", "identity_provider_unavailable");
 }
 
-/// A failure reported by a handler: its class, a human-readable detail for this occurrence and,
-/// for authentication failures, the `WWW-Authenticate` challenge (RFC 6750 §3).
-#[derive(Clone, Copy, Debug)]
+/// A failure reported by a handler: its class, a human-readable detail for this occurrence,
+/// for authentication failures the `WWW-Authenticate` challenge (RFC 6750 §3), and for invalid
+/// input one entry per broken rule, rendered as the `errors` member (L13, L16).
+#[derive(Clone, Debug)]
 pub(crate) struct Problem {
     class: &'static ProblemClass,
     detail: &'static str,
     challenge: Option<&'static str>,
+    errors: Vec<FieldViolation>,
 }
 
 impl Problem {
@@ -86,12 +88,20 @@ impl Problem {
             class,
             detail,
             challenge: None,
+            errors: Vec::new(),
         }
     }
 
     /// Sets the `WWW-Authenticate` value sent with this problem.
-    pub(crate) const fn with_challenge(mut self, challenge: &'static str) -> Self {
+    pub(crate) fn with_challenge(mut self, challenge: &'static str) -> Self {
         self.challenge = Some(challenge);
+        self
+    }
+
+    /// Lists the fields that broke a rule; they are rendered sorted by field.
+    pub(crate) fn with_errors(mut self, mut errors: Vec<FieldViolation>) -> Self {
+        errors.sort_by(|a, b| a.field.cmp(&b.field));
+        self.errors = errors;
         self
     }
 }
@@ -115,23 +125,31 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
         class,
         detail,
         challenge,
+        errors,
     }) = response.extensions_mut().remove::<Problem>()
     else {
         return response;
     };
 
     let slug = class.code.replace('_', "-");
+    let mut body = json!({
+        "type": format!("{PROBLEM_BASE_URI}/{slug}"),
+        "title": class.title,
+        "status": class.status.as_u16(),
+        "detail": detail,
+        "instance": instance,
+        "code": class.code
+    });
+    if !errors.is_empty() {
+        body["errors"] = errors
+            .iter()
+            .map(|error| json!({"field": error.field, "code": error.code, "detail": error.detail}))
+            .collect();
+    }
     let mut rendered = (
         class.status,
         [(header::CONTENT_TYPE, "application/problem+json")],
-        Json(json!({
-            "type": format!("{PROBLEM_BASE_URI}/{slug}"),
-            "title": class.title,
-            "status": class.status.as_u16(),
-            "detail": detail,
-            "instance": instance,
-            "code": class.code
-        })),
+        Json(body),
     )
         .into_response();
 
@@ -199,8 +217,11 @@ impl From<JsonRejection> for Problem {
             StatusCode::PAYLOAD_TOO_LARGE => {
                 Self::new(&CONTENT_TOO_LARGE, "Request body is too large")
             }
+            // Axum answers 422 when the JSON is readable but does not fit the request type (unknown or
+            // missing field, wrong type): the body cannot be read as the request, so it is a 400 (L12),
+            // as in Catalogue. A 422 is kept for values that break a rule once the body has been read.
             StatusCode::UNPROCESSABLE_ENTITY => Self::new(
-                &VALIDATION_FAILED,
+                &MALFORMED_REQUEST,
                 "Request body does not match the expected schema",
             ),
             _ => Self::new(&MALFORMED_REQUEST, "Request body is not valid JSON"),
@@ -214,7 +235,12 @@ impl From<ServiceError> for Problem {
         use ServiceError::*;
 
         match error {
-            InvalidSeatSelection => Self::new(&VALIDATION_FAILED, "Supply 1 to 10 distinct seats"),
+            InvalidSeatSelection => Self::new(&VALIDATION_FAILED, "Supply 1 to 10 distinct seats")
+                .with_errors(vec![FieldViolation::new(
+                    "seatIds",
+                    "invalid_value",
+                    "must contain 1 to 10 distinct, non-empty seat IDs",
+                )]),
             HoldInProgress => Self::new(
                 &IDEMPOTENCY_KEY_IN_PROGRESS,
                 "Hold request still in progress",
@@ -486,8 +512,8 @@ mod tests {
         assert_eq!(body["code"], "content_too_large");
 
         let (status, body) = json_call("application/json", r#"{"other":1}"#).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(body["code"], "validation_failed");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["code"], "malformed_request");
 
         let (status, body) = json_call("application/json", "{").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);

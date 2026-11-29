@@ -138,34 +138,34 @@ impl JwtVerifier {
     async fn decoding_key(&self, kid: &str) -> Result<DecodingKey, AuthError> {
         {
             let cached = self.keys.read().await;
-            if let Some(cache) = cached.as_ref() {
-                if cache.fetched_at.elapsed() < JWKS_CACHE_TTL {
-                    return cache
-                        .keys
-                        .get(kid)
-                        .map(|(modulus, exponent)| {
-                            DecodingKey::from_rsa_components(modulus, exponent)
-                                .map_err(|_| AuthError::Unavailable)
-                        })
-                        .unwrap_or(Err(AuthError::InvalidToken));
-                }
+            if let Some(cache) = cached.as_ref()
+                && cache.fetched_at.elapsed() < JWKS_CACHE_TTL
+            {
+                return cache
+                    .keys
+                    .get(kid)
+                    .map(|(modulus, exponent)| {
+                        DecodingKey::from_rsa_components(modulus, exponent)
+                            .map_err(|_| AuthError::Unavailable)
+                    })
+                    .unwrap_or(Err(AuthError::InvalidToken));
             }
         }
 
         let _refresh_guard = self.refresh_lock.lock().await;
         {
             let cached = self.keys.read().await;
-            if let Some(cache) = cached.as_ref() {
-                if cache.fetched_at.elapsed() < JWKS_CACHE_TTL {
-                    return cache
-                        .keys
-                        .get(kid)
-                        .map(|(modulus, exponent)| {
-                            DecodingKey::from_rsa_components(modulus, exponent)
-                                .map_err(|_| AuthError::Unavailable)
-                        })
-                        .unwrap_or(Err(AuthError::InvalidToken));
-                }
+            if let Some(cache) = cached.as_ref()
+                && cache.fetched_at.elapsed() < JWKS_CACHE_TTL
+            {
+                return cache
+                    .keys
+                    .get(kid)
+                    .map(|(modulus, exponent)| {
+                        DecodingKey::from_rsa_components(modulus, exponent)
+                            .map_err(|_| AuthError::Unavailable)
+                    })
+                    .unwrap_or(Err(AuthError::InvalidToken));
             }
         }
 
@@ -187,11 +187,11 @@ impl JwtVerifier {
             .into_iter()
             .filter(|key| {
                 key.kty == "RSA"
-                    && key.alg.as_deref().map_or(true, |alg| alg == "RS256")
+                    && key.alg.as_deref().is_none_or(|alg| alg == "RS256")
                     && key
                         .key_use
                         .as_deref()
-                        .map_or(true, |key_use| key_use == "sig")
+                        .is_none_or(|key_use| key_use == "sig")
             })
             .map(|key| (key.kid, (key.n, key.e)))
             .collect::<HashMap<_, _>>();

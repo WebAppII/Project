@@ -29,19 +29,23 @@ pub(crate) struct HoldRequest {
 
 /// Builds the `201 Created` response with a `Location` header (L11).
 /// A replay uses the original response body returned by the service.
-fn hold_response(response: Value) -> Response {
-    (
+fn hold_response(response: Value) -> Result<Response> {
+    let hold_id = response["holdId"]
+        .as_str()
+        .ok_or(Problem::new(
+            &error::INTERNAL_ERROR,
+            "An unexpected internal error occurred",
+        ))?
+        .to_owned();
+    Ok((
         StatusCode::CREATED,
         [
-            (
-                "location",
-                format!("/holds/{}", response["holdId"].as_str().unwrap()),
-            ),
+            ("location", format!("/holds/{hold_id}")),
             ("cache-control", "no-store".to_string()),
         ],
         Json(response),
     )
-        .into_response()
+        .into_response())
 }
 
 /// Validates the UUID format and normalizes the key so letter case does not affect retries.
@@ -78,7 +82,7 @@ pub(crate) async fn hold(
     let key = idempotency_key(&headers)?;
     let requested = body(payload)?.seat_ids;
     let response = crate::service::place_hold(&app.db, session, customer, key, requested).await?;
-    Ok(hold_response(response))
+    hold_response(response)
 }
 
 /// Returns the current state of a hold owned by the authenticated customer.
@@ -93,7 +97,7 @@ pub(crate) async fn get_hold(
     let id = id
         .strip_prefix("hold_")
         .and_then(|id| id.parse::<i64>().ok())
-        .ok_or(missing)?;
+        .ok_or_else(|| missing.clone())?;
     let (mut response, state) = get_customer_hold(&app.db, id, &owner)
         .await?
         .ok_or(missing)?;

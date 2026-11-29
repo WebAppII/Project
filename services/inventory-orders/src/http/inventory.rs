@@ -11,11 +11,12 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::error::{self, Problem, Result};
 use crate::service::{
-    ProvisioningOutcome, SeatAvailability, SeatPageOutcome, get_seat_page, provision_inventory,
+    FieldViolation, ProvisioningOutcome, SeatAvailability, SeatPageOutcome, SessionInventory,
+    get_seat_page, provision_inventory,
 };
 use crate::{App, body, version};
 
@@ -25,12 +26,14 @@ pub(crate) async fn provision_session_inventory(
     State(app): State<App>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    payload: std::result::Result<Json<Value>, JsonRejection>,
+    payload: std::result::Result<Json<SessionInventory>, JsonRejection>,
 ) -> Result<Response> {
     version(&headers)?;
-    let data = body(payload)?;
+    let configuration = body(payload)?;
 
-    let (status, configuration_version) = match provision_inventory(&app.db, &id, &data).await? {
+    let (status, configuration_version) = match provision_inventory(&app.db, &id, &configuration)
+        .await?
+    {
         ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
         ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
         ProvisioningOutcome::Conflict => {
@@ -39,11 +42,11 @@ pub(crate) async fn provision_session_inventory(
                 "Session already has a different configuration",
             ));
         }
-        ProvisioningOutcome::InvalidConfiguration => {
-            return Err(Problem::new(
-                &error::VALIDATION_FAILED,
-                "Invalid inventory configuration",
-            ));
+        ProvisioningOutcome::InvalidConfiguration(violations) => {
+            return Err(
+                Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration")
+                    .with_errors(violations),
+            );
         }
     };
 
@@ -92,10 +95,11 @@ pub(crate) async fn seats(
     let Query(page) =
         query.map_err(|_| Problem::new(&error::INVALID_PARAMETER, "Invalid query parameters"))?;
     if page.limit < 1 {
-        return Err(Problem::new(
-            &error::VALIDATION_FAILED,
-            "Limit must be positive",
-        ));
+        return Err(
+            Problem::new(&error::VALIDATION_FAILED, "Limit must be positive").with_errors(vec![
+                FieldViolation::new("limit", "invalid_value", "must be at least 1"),
+            ]),
+        );
     }
 
     let limit = page.limit.min(100) as usize;
