@@ -10,12 +10,12 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    env,
     sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::{Mutex, RwLock};
 
+use crate::config::KeycloakConfig;
 use crate::error::{self, Problem};
 
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -68,20 +68,16 @@ struct RealmAccess {
 }
 
 impl JwtVerifier {
-    /// Configures the JWT verifier from the Keycloak issuer, JWKS URL, and expected audience.
-    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
+    /// Configures the JWT verifier from the validated Keycloak issuer, JWKS URL, and expected audience.
+    pub(crate) fn new(config: &KeycloakConfig) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()?;
 
         Ok(Self {
-            issuer: env::var("KEYCLOAK_ISSUER_URI")
-                .unwrap_or_else(|_| "http://localhost:8080/realms/ticketing".to_owned()),
-            jwks_url: env::var("KEYCLOAK_JWKS_URI").unwrap_or_else(|_| {
-                "http://localhost:8080/realms/ticketing/protocol/openid-connect/certs".to_owned()
-            }),
-            audience: env::var("KEYCLOAK_AUDIENCE")
-                .unwrap_or_else(|_| "inventory-orders".to_owned()),
+            issuer: config.issuer.clone(),
+            jwks_url: config.jwks_url.clone(),
+            audience: config.audience.clone(),
             http,
             keys: Arc::new(RwLock::new(None)),
             refresh_lock: Arc::new(Mutex::new(())),
@@ -524,8 +520,8 @@ vPRCOpQ/3pttHlRJhYEupvXZ\n\
     }
 
     #[test]
-    fn creates_verifier_from_environment_defaults() {
-        JwtVerifier::from_env().unwrap();
+    fn creates_verifier_from_the_default_configuration() {
+        JwtVerifier::new(&crate::config::KeycloakConfig::default()).unwrap();
     }
 
     #[test]

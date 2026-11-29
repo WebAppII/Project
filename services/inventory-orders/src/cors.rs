@@ -1,43 +1,21 @@
 //! CORS policy for browser clients (the SPA), mirroring Catalogue's `CorsConfig`.
 //!
-//! Allowed origins come from `CORS_ALLOWED_ORIGINS`, a comma-separated list of origins or patterns
-//! with a port wildcard (`http://localhost:*`). An empty value disables CORS, as behind the API gateway
-//! the SPA and the API share one origin.
+//! Allowed origins come from the validated configuration (`CORS_ALLOWED_ORIGINS`, see `config.rs`):
+//! origins or patterns with a port wildcard (`http://localhost:*`). An empty list disables CORS, as
+//! behind the API gateway the SPA and the API share one origin.
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
-use std::time::Duration;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-const DEFAULT_ALLOWED_ORIGINS: &str = "http://localhost:*,http://127.0.0.1:*";
-const DEFAULT_MAX_AGE_SECONDS: u64 = 3600;
+use crate::config::CorsConfig;
 
-/// Builds the CORS layer from the environment, or `None` when no origin is allowed.
-pub(crate) fn layer_from_env() -> Option<CorsLayer> {
-    layer_from_config(
-        std::env::var("CORS_ALLOWED_ORIGINS").ok(),
-        std::env::var("CORS_MAX_AGE_SECONDS").ok(),
-    )
-}
-
-fn layer_from_config(raw: Option<String>, max_age: Option<String>) -> Option<CorsLayer> {
-    let raw = raw.unwrap_or_else(|| DEFAULT_ALLOWED_ORIGINS.to_owned());
-    let patterns: Vec<String> = raw
-        .split(',')
-        .map(str::trim)
-        .filter(|pattern| !pattern.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if patterns.is_empty() {
+/// Builds the CORS layer from the configuration, or `None` when no origin is allowed.
+pub(crate) fn layer(config: &CorsConfig) -> Option<CorsLayer> {
+    if config.allowed_origins.is_empty() {
         return None;
     }
-
-    let max_age = max_age
-        .map(|value| {
-            value
-                .parse()
-                .expect("CORS_MAX_AGE_SECONDS must be a number of seconds")
-        })
-        .unwrap_or(DEFAULT_MAX_AGE_SECONDS);
+    let patterns = config.allowed_origins.clone();
+    let max_age = config.max_age;
 
     Some(
         CorsLayer::new()
@@ -73,7 +51,7 @@ fn layer_from_config(raw: Option<String>, max_age: Option<String>) -> Option<Cor
             // The SPA sends a bearer token in Authorization, so it does not need
             // cross-origin cookies or credentialed requests (L13).
             .allow_credentials(false)
-            .max_age(Duration::from_secs(max_age)),
+            .max_age(max_age),
     )
 }
 
@@ -90,22 +68,24 @@ fn origin_matches(pattern: &str, origin: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{layer_from_config, origin_matches};
+    use super::{layer, origin_matches};
+    use crate::config::CorsConfig;
     use axum::{
         Router,
         body::Body,
         http::{Request, header},
         routing::get,
     };
+    use std::time::Duration;
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn environment_configures_default_custom_and_disabled_policies() {
-        assert!(layer_from_config(None, None).is_some());
-        let configured = layer_from_config(
-            Some(" , https://app.example.com ,, ".to_owned()),
-            Some("17".to_owned()),
-        )
+    async fn configuration_sets_default_custom_and_disabled_policies() {
+        assert!(layer(&CorsConfig::default()).is_some());
+        let configured = layer(&CorsConfig {
+            allowed_origins: vec!["https://app.example.com".to_owned()],
+            max_age: Duration::from_secs(17),
+        })
         .unwrap();
         let app = Router::new()
             .route("/", get(|| async { "ok" }))
@@ -146,19 +126,12 @@ mod tests {
             "https://app.example.com"
         );
 
-        assert!(layer_from_config(Some(" , , ".to_owned()), None).is_none());
-    }
-
-    #[test]
-    fn invalid_max_age_is_rejected() {
         assert!(
-            std::panic::catch_unwind(|| {
-                layer_from_config(
-                    Some("https://app.example.com".to_owned()),
-                    Some("not-a-number".to_owned()),
-                )
+            layer(&CorsConfig {
+                allowed_origins: Vec::new(),
+                max_age: Duration::from_secs(17),
             })
-            .is_err()
+            .is_none()
         );
     }
 

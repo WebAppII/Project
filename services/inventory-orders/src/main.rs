@@ -1,6 +1,7 @@
 //! Starts Inventory & Orders, applies database migrations, and configures the HTTP routes.
 
 mod auth;
+mod config;
 #[cfg(test)]
 mod contract_tests;
 mod cors;
@@ -30,6 +31,9 @@ use std::time::Duration;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::auth::{JwtVerifier, require_inventory_provisioner};
+#[cfg(not(test))]
+use crate::config::Config;
+use crate::config::CorsConfig;
 use crate::error::{Problem, Result};
 
 #[derive(Clone)]
@@ -91,34 +95,25 @@ async fn health() -> Json<serde_json::Value> {
 #[cfg(not(test))]
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let port: u16 = std::env::var("PORT")
-        .unwrap_or_else(|_| "8082".to_string())
-        .parse()
-        .expect("PORT must be a valid port number");
+    // Every environment-dependent value is read and validated here, before anything starts (L06, L10)
+    let config = Config::from_env()?;
 
-    let database_url = std::env::var("DATABASE_URL")?;
-    // Timeout budget (L13): the caller (Catalogue) waits 5 s, so this service gives up earlier,
-    // and waiting for a pooled connection takes only part of the request budget.
-    let request_timeout = Duration::from_millis(env_millis("REQUEST_TIMEOUT_MS", 4000));
     let db = PgPoolOptions::new()
-        .max_connections(12)
-        .acquire_timeout(Duration::from_millis(env_millis(
-            "DB_ACQUIRE_TIMEOUT_MS",
-            3000,
-        )))
-        .connect(&database_url)
+        .max_connections(config.database.max_connections)
+        .acquire_timeout(config.database.acquire_timeout)
+        .connect(&config.database.url)
         .await?;
 
     // Apply pending schema migrations before accepting HTTP requests (L20).
     sqlx::migrate!().run(&db).await?;
 
-    let verifier = JwtVerifier::from_env()?;
+    let verifier = JwtVerifier::new(&config.keycloak)?;
 
     let cleanup_db = db.clone();
 
-    let app = router(App { db, verifier }, request_timeout);
+    let app = router(App { db, verifier }, config.request_timeout, &config.cors);
 
-    let address = SocketAddr::from(([0, 0, 0, 0], port));
+    let address = SocketAddr::from(([0, 0, 0, 0], config.port));
 
     let listener = tokio::net::TcpListener::bind(address)
         .await
@@ -149,7 +144,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-fn router(app: App, request_timeout: Duration) -> Router {
+fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> Router {
     let verifier = app.verifier.clone();
 
     // Apply the provisioner role check only to the internal inventory route.
@@ -179,23 +174,8 @@ fn router(app: App, request_timeout: Duration) -> Router {
         .layer(middleware::from_fn(error::render_problems))
         // Outermost, so preflights are answered before authentication and every response,
         // problem documents included, carries the CORS headers
-        .layer(cors::layer_from_env().unwrap_or_default())
+        .layer(cors::layer(cors).unwrap_or_default())
         .with_state(app)
-}
-
-/// Reads a duration in milliseconds from the environment, falling back to [default].
-fn env_millis(name: &str, default: u64) -> u64 {
-    parse_millis(std::env::var(name).ok(), name, default)
-}
-
-fn parse_millis(value: Option<String>, name: &str, default: u64) -> u64 {
-    value
-        .map(|value| {
-            value
-                .parse()
-                .unwrap_or_else(|_| panic!("{name} must be a number of milliseconds"))
-        })
-        .unwrap_or(default)
 }
 
 /// Completes on Ctrl+C or SIGTERM (sent by `docker compose stop`), so in-flight requests can finish
@@ -228,7 +208,7 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     //! Unit tests of the private helpers; the HTTP contract is in contract_tests.rs, the database in db_tests.rs.
-    use super::{env_millis, parse_millis, price, version};
+    use super::{price, version};
     use axum::http::{HeaderMap, HeaderValue};
 
     #[test]
@@ -261,21 +241,5 @@ mod tests {
         let mut unsupported = HeaderMap::new();
         unsupported.insert("x-api-version", HeaderValue::from_static("2.0"));
         assert!(version(&unsupported).is_err());
-    }
-
-    #[test]
-    fn parses_timeout_milliseconds_with_defaults_and_rejects_invalid_values() {
-        assert_eq!(
-            env_millis("INVENTORY_ORDERS_TEST_TIMEOUT_NOT_SET_9348", 4000),
-            4000
-        );
-        assert_eq!(parse_millis(Some("25".to_owned()), "TIMEOUT", 4000), 25);
-        assert_eq!(parse_millis(None, "TIMEOUT", 4000), 4000);
-        assert!(
-            std::panic::catch_unwind(|| {
-                parse_millis(Some("invalid".to_owned()), "TIMEOUT", 4000)
-            })
-            .is_err()
-        );
     }
 }

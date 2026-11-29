@@ -30,7 +30,11 @@ async fn client(db: PgPool) -> Client {
         crate::auth::tests::router_test_credentials().await;
     Client {
         // Timeouts are tested in error.rs: here a slow container must not turn a request into a 503
-        app: router(App { db, verifier }, StdDuration::from_secs(30)),
+        app: router(
+            App { db, verifier },
+            StdDuration::from_secs(30),
+            &crate::config::CorsConfig::default(),
+        ),
         customer,
         other_customer,
         provisioner,
