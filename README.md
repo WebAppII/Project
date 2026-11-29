@@ -319,11 +319,19 @@ itself belongs to milestone M4. The seats stay reserved for the order.
 Twenty requests for `seat_a3` are sent at the same time, each with its own idempotency key:
 
 ```bash
-seq 1 20 | xargs -P 20 -I{} sh -c '
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "'"$INV"'/sessions/'"$SESSION"'/holds" \
-    -H "Authorization: Bearer '"$CUS"'" -H "Content-Type: application/json" \
-    -H "Idempotency-Key: $(printf "00000000-0000-4000-8000-1%011d" {})" \
-    -d "{\"seatIds\":[\"seat_a3\"]}"' | sort | uniq -c
+(
+  CUS=$(token customer)
+  export INV SESSION CUS
+
+  seq 1 20 | xargs -P 20 -n 1 sh -c '
+    curl -s -o /dev/null -w "%{http_code}\n" \
+      -X POST "$INV/sessions/$SESSION/holds" \
+      -H "Authorization: Bearer $CUS" \
+      -H "Content-Type: application/json" \
+      -H "Idempotency-Key: $(printf "00000000-0000-4000-8000-1%011d" "$1")" \
+      -d "{\"seatIds\":[\"seat_a3\"]}"
+  ' sh | sort | uniq -c
+)
 ```
 
 Exactly one request gets the seat (`201`), the other nineteen get `409 Conflict`:
