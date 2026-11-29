@@ -47,7 +47,9 @@ class OpenApiContract(
                     .map { "${it.uppercase()} $path" }
             }.toSet()
 
-    /** Operations available in the running service (L14). */
+    /**
+     * Documented operations that are not marked `x-status: planned` (L14).
+     */
     val activeOperations: Set<String> =
         operations.filterTo(mutableSetOf()) { entry ->
             val method = entry.substringBefore(' ').lowercase()

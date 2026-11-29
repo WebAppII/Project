@@ -5,10 +5,10 @@ import it.polito.wa2.catalogue.common.domain.ResourceConflictException
 import it.polito.wa2.catalogue.common.domain.ResourceNotFoundException
 
 /**
- * Thrown when a requested session cannot be found in the repository.
+ * Thrown when a session does not exist or is not visible to the caller (HTTP 404).
  */
 class SessionNotFoundException(
-    sessionId: SessionId
+    sessionId: SessionId,
 ) : ResourceNotFoundException("Session", sessionId.value)
 
 /**
@@ -17,10 +17,10 @@ class SessionNotFoundException(
 class InvalidSessionStateTransitionException(
     sessionId: SessionId,
     currentStatus: SessionStatus,
-    targetStatus: SessionStatus
+    targetStatus: SessionStatus,
 ) : RuntimeException(
-    "Cannot move session '${sessionId.value}' from status '$currentStatus' to '$targetStatus'"
-)
+        "Cannot move session '${sessionId.value}' from status '$currentStatus' to '$targetStatus'",
+    )
 
 /**
  * Thrown when the configuration of a session that is no longer a `DRAFT` is modified (HTTP 409):
@@ -28,14 +28,14 @@ class InvalidSessionStateTransitionException(
  */
 class SessionNotEditableException(
     sessionId: SessionId,
-    currentStatus: SessionStatus
+    currentStatus: SessionStatus,
 ) : ResourceConflictException(
-    "Session '${sessionId.value}' is $currentStatus: only DRAFT sessions can be modified"
-)
+        "Session '${sessionId.value}' is $currentStatus: only DRAFT sessions can be modified",
+    )
 
 /**
  * Thrown when domain validation rules fail before creating or publishing a session.
  */
 class SessionValidationException(
-    message: String
+    message: String,
 ) : DomainValidationException(message)

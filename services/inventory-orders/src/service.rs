@@ -1,4 +1,4 @@
-//! Business rules and transaction boundaries for inventory, holds, and orders.
+//! Shared application errors and field validation details.
 
 /// Describes failures that can occur while reserving seats or creating an order.
 #[derive(Debug)]

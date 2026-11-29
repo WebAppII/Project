@@ -7,16 +7,6 @@ import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.api.In
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.InventorySeat
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.Money
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.ProvisionInventoryRequest
-import java.net.InetSocketAddress
-import java.time.Duration
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import org.slf4j.MDC
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient
@@ -27,14 +17,23 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod
 import org.springframework.security.oauth2.core.OAuth2AccessToken
 import org.springframework.web.client.HttpServerErrorException
 import org.springframework.web.client.ResourceAccessException
+import java.net.InetSocketAddress
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
- * The generated client of Inventory & Orders as configured by [InventoryOrdersClientConfig], against a local
- * HTTP stub (L22 slide 58): only the remote side is replaced, so serialisation, headers and timeouts stay in the
- * tested path. The stub can also fail on purpose (fault injection, L22 slide 59).
+ * Tests the configured Inventory & Orders client against a local HTTP stub (L22).
+ * Uses a stubbed token provider and exercises serialization, headers, server errors,
+ * and the read timeout through the real HTTP client.
  */
 class InventoryOrdersClientConfigTest {
-
     private val received = CopyOnWriteArrayList<ReceivedRequest>()
     private var server: HttpServer? = null
 
@@ -93,17 +92,27 @@ class InventoryOrdersClientConfigTest {
 
     // ---------------------------------------------------------------- helpers
 
-    private data class ReceivedRequest(val method: String, val path: String, val headers: Map<String, String>, val body: String)
+    private data class ReceivedRequest(
+        val method: String,
+        val path: String,
+        val headers: Map<String, String>,
+        val body: String,
+    )
 
-    private fun stub(status: Int, body: String, delay: Duration = Duration.ZERO): Int {
+    private fun stub(
+        status: Int,
+        body: String,
+        delay: Duration = Duration.ZERO,
+    ): Int {
         val stub = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         stub.createContext("/") { exchange ->
-            received += ReceivedRequest(
-                exchange.requestMethod,
-                exchange.requestURI.path,
-                exchange.requestHeaders.mapValues { it.value.first() },
-                exchange.requestBody.use { it.readBytes().decodeToString() }
-            )
+            received +=
+                ReceivedRequest(
+                    exchange.requestMethod,
+                    exchange.requestURI.path,
+                    exchange.requestHeaders.mapValues { it.value.first() },
+                    exchange.requestBody.use { it.readBytes().decodeToString() },
+                )
             Thread.sleep(delay.toMillis())
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", if (status >= 400) "application/problem+json" else "application/json")
@@ -118,46 +127,52 @@ class InventoryOrdersClientConfigTest {
     private fun client(
         port: Int,
         tokens: () -> OAuth2AuthorizedClient? = ::serviceToken,
-        readTimeout: Duration = Duration.ofSeconds(5)
+        readTimeout: Duration = Duration.ofSeconds(5),
     ): InternalApi {
-        val properties = CatalogueProperties(
-            inventoryOrders = CatalogueProperties.InventoryOrders(
-                baseUrl = "http://127.0.0.1:$port",
-                readTimeout = readTimeout
+        val properties =
+            CatalogueProperties(
+                inventoryOrders =
+                    CatalogueProperties.InventoryOrders(
+                        baseUrl = "http://127.0.0.1:$port",
+                        readTimeout = readTimeout,
+                    ),
             )
-        )
         return InventoryOrdersClientConfig().inventoryOrdersApi(properties, OAuth2AuthorizedClientManager { tokens() })
     }
 
     private fun serviceToken(): OAuth2AuthorizedClient {
-        val registration = ClientRegistration.withRegistrationId("inventory-orders")
-            .clientId("catalogue-service")
-            .clientSecret("test-secret")
-            .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-            .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
-            .tokenUri("http://localhost/token")
-            .build()
-        val token = OAuth2AccessToken(
-            OAuth2AccessToken.TokenType.BEARER,
-            "test-access-token",
-            Instant.parse("2026-01-01T00:00:00Z"),
-            Instant.parse("2100-01-01T00:00:00Z")
-        )
+        val registration =
+            ClientRegistration
+                .withRegistrationId("inventory-orders")
+                .clientId("catalogue-service")
+                .clientSecret("test-secret")
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .tokenUri("http://localhost/token")
+                .build()
+        val token =
+            OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                "test-access-token",
+                Instant.parse("2026-01-01T00:00:00Z"),
+                Instant.parse("2100-01-01T00:00:00Z"),
+            )
         return OAuth2AuthorizedClient(registration, "catalogue-service", token)
     }
 
     private companion object {
-        val REQUEST = ProvisionInventoryRequest(
-            1,
-            "evt_test",
-            "organiser_test",
-            "ven_test",
-            "plan_test",
-            OffsetDateTime.parse("2026-01-01T10:00:00Z"),
-            OffsetDateTime.parse("2027-01-01T10:00:00Z"),
-            OffsetDateTime.parse("2027-01-01T12:00:00Z"),
-            listOf(InventorySeat("seat_test", "Main", "A", "1", "standard", Money("12.00", Money.CurrencyEnum.EUR)))
-        )
+        val REQUEST =
+            ProvisionInventoryRequest(
+                1,
+                "evt_test",
+                "organiser_test",
+                "ven_test",
+                "plan_test",
+                OffsetDateTime.parse("2026-01-01T10:00:00Z"),
+                OffsetDateTime.parse("2027-01-01T10:00:00Z"),
+                OffsetDateTime.parse("2027-01-01T12:00:00Z"),
+                listOf(InventorySeat("seat_test", "Main", "A", "1", "standard", Money("12.00", Money.CurrencyEnum.EUR))),
+            )
         const val CREATED_BODY = """{"sessionId":"ses_test","configurationVersion":1,"state":"READY"}"""
     }
 }

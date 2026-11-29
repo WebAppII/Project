@@ -17,12 +17,12 @@ import it.polito.wa2.catalogue.sessions.domain.SessionConfiguration
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
+import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import tools.jackson.databind.json.JsonMapper
 
 class ResultSnapshotsTest {
     private val mapper = JsonMapper.builder().build()
@@ -72,7 +72,7 @@ class ResultSnapshotsTest {
     }
 
     @Test
-    fun `legacy session snapshots default their configuration version`() {
+    fun `a session snapshot defaults its configuration version to 1`() {
         val snapshot =
             SessionSnapshot(
                 sessionId = session.sessionId.value,

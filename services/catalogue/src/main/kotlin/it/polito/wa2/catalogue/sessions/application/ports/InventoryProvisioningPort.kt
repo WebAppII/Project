@@ -4,7 +4,7 @@ import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.sessions.domain.Session
 
 /**
- * Outbound port towards Inventory & Orders, used to prepare the seat inventory of a published session.
+ * Outbound port that provisions seat inventory in Inventory & Orders during session publication.
  */
 interface InventoryProvisioningPort {
     /**

@@ -10,6 +10,7 @@ import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyInProgressE
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedException
 import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyPort
 import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyScope
+import org.springframework.beans.factory.annotation.Autowired
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -19,14 +20,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.springframework.beans.factory.annotation.Autowired
 
 /**
- * Idempotency keys on PostgreSQL (L11, L22 slide 62): the primary key of `idempotency_records` arbitrates
- * replays that arrive while the first attempt is still in flight, and the stored result survives the commit.
+ * Tests idempotency keys on PostgreSQL (L11, L22). The primary key prevents
+ * concurrent requests from recording two results for the same key.
+ * Once committed, the stored result can be replayed.
  */
 class IdempotencyIntegrationTest : PostgresIntegrationTest() {
-
     @Autowired
     private lateinit var eventCommands: EventCommandService
 
@@ -87,7 +87,7 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
         assertEquals(event, inTx { idempotencyPort.findResult(scope, "new-request", oneDayAgo(), Event::class) })
         assertEquals(
             1,
-            countRows("select count(*) from idempotency_records where idempotency_key = ?", scope.idempotencyKey)
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", scope.idempotencyKey),
         )
     }
 
@@ -102,11 +102,11 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
         assertEquals(
             0,
-            countRows("select count(*) from idempotency_records where idempotency_key = ?", expired.idempotencyKey)
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", expired.idempotencyKey),
         )
         assertEquals(
             1,
-            countRows("select count(*) from idempotency_records where idempotency_key = ?", recent.idempotencyKey)
+            countRows("select count(*) from idempotency_records where idempotency_key = ?", recent.idempotencyKey),
         )
     }
 
@@ -116,7 +116,11 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
     private fun oneDayAgo(): Instant = Instant.now().minus(1, ChronoUnit.DAYS)
 
-    private fun insertRecord(scope: IdempotencyScope, requestHash: String, ageDays: Int) {
+    private fun insertRecord(
+        scope: IdempotencyScope,
+        requestHash: String,
+        ageDays: Int,
+    ) {
         jdbc.update(
             """
             insert into idempotency_records (caller_id, endpoint, idempotency_key, request_hash, response_body, created_at)
@@ -126,10 +130,12 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
             scope.operation,
             scope.idempotencyKey,
             requestHash,
-            ageDays
+            ageDays,
         )
     }
 
-    private fun countRows(sql: String, argument: String): Long =
-        jdbc.queryForObject(sql, Long::class.java, argument)!!
+    private fun countRows(
+        sql: String,
+        argument: String,
+    ): Long = jdbc.queryForObject(sql, Long::class.java, argument)!!
 }

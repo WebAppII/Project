@@ -15,8 +15,6 @@ import it.polito.wa2.catalogue.idempotency.application.MissingOrInvalidIdempoten
 import it.polito.wa2.catalogue.sessions.domain.InvalidSessionStateTransitionException
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.sessions.domain.SessionStatus
-import java.sql.SQLTransientConnectionException
-import kotlin.test.Test
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
 import org.junit.jupiter.params.ParameterizedTest
@@ -30,10 +28,12 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.put
+import java.sql.SQLTransientConnectionException
+import kotlin.test.Test
 
 /**
- * The single RFC 9457 format of every failure (L13), checked on real responses: what the use cases throw,
- * what Spring MVC rejects before a controller runs, and what the servlet filters answer by themselves.
+ * Verifies RFC 9457 responses with MockMvc (L13).
+ * Covers failures from use cases, Spring MVC, and servlet filters.
  */
 class ProblemDocumentWebTest : WebSliceTest() {
     // ---------------------------------------------------------------- failures of the use cases

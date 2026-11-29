@@ -11,10 +11,12 @@ import java.io.Serializable
 /** Composite primary key for [PlanSeatEntity]. */
 data class PlanSeatId(
     val planId: String = "",
-    val seatId: String = ""
+    val seatId: String = "",
 ) : Serializable
 
-/** Read-only JPA entity mapped to the `plan_seats` table. */
+/**
+ * JPA entity for a seat in an immutable seating plan.
+ */
 @Entity
 @Table(name = "plan_seats")
 @IdClass(PlanSeatId::class)
@@ -22,20 +24,16 @@ class PlanSeatEntity(
     @Id
     @Column(name = "plan_id", nullable = false, updatable = false)
     val planId: String,
-
     @Id
     @Column(name = "seat_id", nullable = false, updatable = false)
     val seatId: String,
-
     @Column(name = "sector", nullable = false)
     val sector: String,
-
-    // "row" is a reserved word in PostgreSQL, so the column name must be quoted
+    // Uses the quoted column name from the schema.
     @Column(name = "\"row\"", nullable = false)
     val row: String,
-
     @Column(name = "number", nullable = false)
-    val number: String
+    val number: String,
 ) {
     /** Converts this JPA entity into a [PlanSeat] domain value object. */
     fun toDomain(): PlanSeat = PlanSeat(seatId = seatId, sector = sector, row = row, number = number)

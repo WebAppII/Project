@@ -4,7 +4,8 @@ import org.springframework.data.jpa.repository.JpaRepository
 
 /** Spring Data JPA repository for [VenueEntity]. */
 interface SpringDataVenueRepository : JpaRepository<VenueEntity, String> {
-
-    /** All venues in venue id order (`GET /venues`), served by the primary key index. */
+    /**
+     * Returns all venues ordered by venue ID for `GET /venues`.
+     */
     fun findAllByOrderByVenueIdAsc(): List<VenueEntity>
 }

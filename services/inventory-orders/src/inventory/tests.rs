@@ -1,11 +1,11 @@
-//! Unit tests for inventory validation, hold state, and error conversion (L15, L21).
+//! Unit tests for inventory validation, provisioning, and error conversion (L15, L21).
 //! PostgreSQL integration tests live in `db_tests.rs`.
 
 use super::ports::InventoryStore;
-use super::service::{SessionInventory, provision_inventory, validate_configuration};
+use super::service::{provision_inventory, validate_configuration, SessionInventory};
 use crate::domain::SessionId;
 use crate::service::ServiceError;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn valid_configuration() -> Value {
     json!({

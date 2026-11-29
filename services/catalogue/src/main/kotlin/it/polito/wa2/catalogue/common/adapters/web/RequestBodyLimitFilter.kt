@@ -7,41 +7,42 @@ import jakarta.servlet.ServletInputStream
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletRequestWrapper
 import jakarta.servlet.http.HttpServletResponse
-import java.io.BufferedReader
-import java.io.IOException
-import java.io.InputStreamReader
-import java.nio.charset.Charset
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.nio.charset.Charset
 
 /**
  * Thrown while reading a request body that exceeds the configured limit; [ProblemDetailsHandler]
  * turns it into a 413. It is an [IOException] so that it surfaces from the message converters.
  */
-class RequestBodyTooLargeException(maxBytes: Long) :
-    IOException("The request body exceeds the limit of $maxBytes bytes")
+class RequestBodyTooLargeException(
+    maxBytes: Long,
+) : IOException("The request body exceeds the limit of $maxBytes bytes")
 
 /**
  * Enforces the maximum request body size while the body is read, never after buffering it (L12).
  * A declared `Content-Length` above the limit is rejected at once with 413; a body of unknown length
  * (chunked) is counted as it arrives and reading stops as soon as the limit is crossed.
- * It runs right after [CorrelationIdFilter], before authentication, so oversized bodies cost nothing.
+ * Runs after [CorrelationIdFilter] and rejects requests whose declared Content-Length
+ * exceeds the limit before authentication.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 class RequestBodyLimitFilter(
     properties: CatalogueProperties,
-    private val problems: ProblemResponseWriter
+    private val problems: ProblemResponseWriter,
 ) : OncePerRequestFilter() {
-
     private val maxBytes: Long = properties.http.maxRequestBody.toBytes()
 
     override fun doFilterInternal(
         request: HttpServletRequest,
         response: HttpServletResponse,
-        filterChain: FilterChain
+        filterChain: FilterChain,
     ) {
         val declaredLength = request.contentLengthLong
         if (declaredLength > maxBytes) {
@@ -49,7 +50,7 @@ class RequestBodyLimitFilter(
                 request,
                 response,
                 ProblemTypes.CONTENT_TOO_LARGE,
-                "The request body of $declaredLength bytes exceeds the limit of $maxBytes bytes"
+                "The request body of $declaredLength bytes exceeds the limit of $maxBytes bytes",
             )
             return
         }
@@ -61,9 +62,8 @@ class RequestBodyLimitFilter(
     /** Request whose body streams fail with [RequestBodyTooLargeException] past [maxBytes]. */
     private class LimitedBodyRequest(
         request: HttpServletRequest,
-        private val maxBytes: Long
+        private val maxBytes: Long,
     ) : HttpServletRequestWrapper(request) {
-
         private val limitedStream: ServletInputStream by lazy { LimitedInputStream(super.getInputStream(), maxBytes) }
 
         override fun getInputStream(): ServletInputStream = limitedStream
@@ -76,9 +76,8 @@ class RequestBodyLimitFilter(
 
     private class LimitedInputStream(
         private val delegate: ServletInputStream,
-        private val maxBytes: Long
+        private val maxBytes: Long,
     ) : ServletInputStream() {
-
         private var count = 0L
 
         override fun read(): Int {
@@ -87,7 +86,11 @@ class RequestBodyLimitFilter(
             return value
         }
 
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
             val read = delegate.read(buffer, offset, length)
             if (read > 0) record(read.toLong())
             return read

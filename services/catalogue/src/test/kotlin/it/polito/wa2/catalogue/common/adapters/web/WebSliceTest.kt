@@ -28,8 +28,6 @@ import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.venues.application.VenueCommandService
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
-import java.time.Instant
-import java.time.OffsetDateTime
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.TestConfiguration
@@ -49,6 +47,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockHttpServletRequestDsl
 import org.springframework.test.web.servlet.MockMvc
+import java.time.Instant
+import java.time.OffsetDateTime
 
 /**
  * Base of the HTTP-layer tests (L21 Part 03): a `@WebMvcTest` slice with the controllers, the
@@ -56,7 +56,7 @@ import org.springframework.test.web.servlet.MockMvc
  * MockMvc with no socket and no database. Routing, binding, Bean Validation, headers and problem documents
  * are therefore checked exactly as Spring MVC applies them.
  *
- * - The application services are stubs: their logic is tested in `ApplicationServicesTest` and on PostgreSQL.
+ * - The application services are stubbed here and tested separately with unit and PostgreSQL integration tests.
  * - Only the token decoding is replaced: [TestTokens] turns a few fixed bearer values into JWTs, which then
  *   go through the real role converter and authorization rules.
  * - Every subclass shares this configuration, so Spring builds the slice once.

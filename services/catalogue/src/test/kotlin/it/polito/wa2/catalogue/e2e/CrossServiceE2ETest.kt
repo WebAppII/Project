@@ -1,6 +1,9 @@
 package it.polito.wa2.catalogue.e2e
 
 import it.polito.wa2.catalogue.contract.Contracts
+import org.junit.jupiter.api.Tag
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -19,9 +22,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import org.junit.jupiter.api.Tag
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 
 @Tag("e2e")
 class CrossServiceE2ETest {
@@ -379,9 +379,8 @@ class CrossServiceE2ETest {
     }
 
     /**
-     * Every response of the running services is checked against their committed OpenAPI document
-     * (L22 slide 61), and so is every request body they accept: this is the contract check of the Rust
-     * service, which the Kotlin build cannot test in-process.
+     * Checks responses from documented Catalogue and Inventory & Orders operations
+     * against their OpenAPI contracts (L22). Checks request bodies after a 2xx response.
      */
     private fun verifyAgainstContract(
         method: String,

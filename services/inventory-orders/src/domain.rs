@@ -1,9 +1,8 @@
 //! Domain types of Inventory & Orders (L15, L16).
 //!
-//! Values are parsed once, at the boundary, into types that can only hold legal values ("parse, don't
-//! validate", L12, L16): identifiers are newtypes that cannot be swapped, and the lifecycles of holds and
-//! orders are closed enums whose transitions are decided by the type, not by its callers (L05, L08, L16).
-//! The same types are the wire representation (see the OpenAPI document) and the stored snapshot.
+//! Newtypes distinguish identifiers, and enums define the states of holds and orders (L08).
+//! `HoldState` controls whether a hold can be converted into an order.
+//! Holds and orders are serialized for API responses and stored snapshots.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

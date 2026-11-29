@@ -101,7 +101,7 @@ impl std::error::Error for ConfigError {}
 
 impl Config {
     /// Reads and validates the configuration from the process environment.
-    // Only `main` calls it, and `main` is not part of the test build: tests use `from_lookup`
+    // The process-environment test calls this in a child process.
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn from_env() -> Result<Self, ConfigError> {
         Self::from_lookup(|name| std::env::var(name).ok())

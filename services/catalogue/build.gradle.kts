@@ -59,9 +59,10 @@ kotlin {
 }
 
 /*
- * Client of Inventory & Orders generated from its OpenAPI document at every build (L14, "Cross-service
- * clients"): an @HttpExchange interface and its models, never edited by hand. When the Rust team changes the
- * contract in the document, the catalogue stops compiling instead of failing at run time.
+ * Generates the Inventory & Orders client from its OpenAPI contract (L14),
+ * including an @HttpExchange interface and its models. Edit the contract
+ * to update the client. Compilation catches changes to generated types or
+ * method signatures that break Catalogue's use of the client.
  */
 openApiGenerate {
     // The Java generator offers an @HttpExchange interface; Kotlin calls the generated Java sources directly

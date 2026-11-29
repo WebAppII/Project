@@ -53,7 +53,7 @@ sealed class SessionStatus(
 }
 
 /**
- * Non-negative monetary value in EUR with exact two-decimal precision.
+ * Non-negative monetary value in EUR. [parseEur] requires exactly two fractional digits.
  */
 data class Money(
     val amount: BigDecimal,
@@ -195,9 +195,8 @@ data class Session(
     val priceTiers: List<PriceTier>,
     val seatPrices: List<SeatPrice>,
     /**
-     * Version of the sellable configuration (schedule, sales window, plan and pricing) sent to
-     * Inventory & Orders. Unlike [version], which advances on every save, it changes only when the
-     * configuration does, so provisioning the same configuration again is an identical, idempotent retry.
+     * Version of the session configuration. It changes only when the configuration changes,
+     * so provisioning the same configuration again uses the same version (L11).
      */
     val configurationVersion: Long,
     val version: Long,
@@ -264,7 +263,7 @@ data class Session(
     }
 
     /**
-     * Marks a `PROVISIONING` session as `FAILED` after exhausting provisioning retries.
+     * Marks a `PROVISIONING` session as `FAILED` when provisioning will no longer be retried.
      */
     fun markProvisioningFailed(): Session {
         if (state != SessionStatus.PROVISIONING) {

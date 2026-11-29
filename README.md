@@ -10,7 +10,7 @@ We have decide to implement the feature among the **Catalogue** and **Inventory 
 2. Catalogue sends the seat configuration to **Inventory & Orders** (Rust, Axum) through a synchronous,
    authenticated call with a timeout, and marks the session `READY` when it is confirmed.
 3. A **customer** holds seats for ten minutes and turns the hold into an order in `PENDING_PAYMENT`.
-   The same seat is never held twice, even under concurrent requests.
+   At most one active hold can reserve a seat at a time, even under concurrent requests.
 
 The implemented components are:
 
@@ -37,12 +37,13 @@ The implemented components are:
 Only Docker is needed to run the backend. The other tools are needed for the walkthrough of
 section 7 and for the tests of section 6.
 
-| Tool                                                                      | Needed for                                    | Check with                       |
-| ------------------------------------------------------------------------- | --------------------------------------------- | -------------------------------- |
-| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                    | `docker compose version`         |
-| `curl` and `jq`                                                           | section 7                                     | `curl --version`, `jq --version` |
-| JDK 21                                                                    | section 6 (Catalogue tests, end-to-end suite) | `java -version`                  |
-| Rust stable, through `rustup`                                             | section 6 (Inventory & Orders tests)          | `cargo --version`                |
+| Tool                                                                      | Needed for                                                 | Check with                       |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------- |
+| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                 | `docker compose version`         |
+| `curl` and `jq`                                                           | Sections 4 and 7 (`curl` is also required for section 6.3) | `curl --version`, `jq --version` |
+| Python 3                                                                  | Section 6.3 (prepare the Keycloak realm for E2E tests)     | `python3 --version`              |
+| JDK 21                                                                    | section 6 (Catalogue tests, end-to-end suite)              | `java -version`                  |
+| Rust 1.94 via `rustup`                                                    | Section 6.2 (Inventory & Orders tests)                     | `cargo --version`                |
 
 The commands of this guide are bash commands: run them in the terminal on Linux and macOS, and in
 Git Bash on Windows.
@@ -71,8 +72,8 @@ daemon). Then build and start the whole backend with one command:
 docker compose --env-file .env.example -f infra/compose/compose.yaml up -d --build --wait
 ```
 
-The command builds the two service images, starts the two databases and Keycloak, and returns when
-every container is healthy. The first run downloads the base images and compiles both services, so it
+The command builds the two service images and starts the backend. It waits for
+containers with health checks to become healthy and for `http-edge` to be running. The first run downloads the base images and compiles both services, so it
 takes several minutes; later runs take seconds.
 
 `.env.example` contains the credentials of the local stack. They are for local development only.
@@ -86,7 +87,8 @@ curl -s http://localhost:8082/health
 curl -s http://localhost:8080/realms/ticketing/.well-known/openid-configuration | jq -r .issuer
 ```
 
-Every container is `healthy`, both services answer `"status":"UP"`, and the issuer is
+Containers with health checks are `healthy`, and `http-edge` is `Up`.
+Both services answer `"status":"UP"`, and the issuer is
 `http://localhost:8080/realms/ticketing`.
 
 At start-up the Keycloak realm `ticketing` is imported with these users:
@@ -107,30 +109,33 @@ API designed in M2; the operations not listed here belong to the next milestones
 
 **Catalogue** — http://localhost:8081
 
-| Method and path                          | Caller           | Description                                                                                                                                          |
-| ---------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /venues`                           | organiser, admin | Creates a venue owned by the caller.                                                                                                                 |
-| `POST /venues/{venueId}/seating-plans`   | owner, admin     | Creates a seating plan of the venue, with its seats.                                                                                                 |
-| `POST /events`                           | organiser, admin | Creates an event, in `DRAFT` or `PUBLISHED`.                                                                                                         |
-| `POST /events/{eventId}/sessions`        | owner, admin     | Creates a session of the event in `DRAFT`: venue, plan, dates, sales window, price tiers and seat prices.                                            |
-| `GET /sessions/{sessionId}`              | owner, admin     | Returns a session with its state (`DRAFT`, `PROVISIONING`, `READY`, `FAILED`) and its `ETag`.                                                        |
-| `POST /sessions/{sessionId}/publication` | owner, admin     | Starts the publication (`202`, state `PROVISIONING`); the inventory is provisioned in the background, then the session is `READY`. Needs `If-Match`. |
-| `GET /actuator/health`                   | anyone           | Health check.                                                                                                                                        |
+| Method and path                          | Caller                                                                          | Description                                                                                                                                          |
+| ---------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /venues`                           | organiser, admin                                                                | Creates a venue owned by the caller.                                                                                                                 |
+| `POST /venues/{venueId}/seating-plans`   | owner, admin                                                                    | Creates a seating plan of the venue, with its seats.                                                                                                 |
+| `POST /events`                           | organiser, admin                                                                | Creates an event, in `DRAFT` or `PUBLISHED`.                                                                                                         |
+| `POST /events/{eventId}/sessions`        | owner, admin                                                                    | Creates a session of the event in `DRAFT`: venue, plan, dates, sales window, price tiers and seat prices.                                            |
+| `GET /sessions/{sessionId}`              | Anyone for a `READY` session of a `PUBLISHED` event. Otherwise, owner or admin. | Returns the session, its state, and its `ETag`.                                                                                                      |
+| `POST /sessions/{sessionId}/publication` | owner, admin                                                                    | Starts the publication (`202`, state `PROVISIONING`); the inventory is provisioned in the background, then the session is `READY`. Needs `If-Match`. |
+| `GET /actuator/health`                   | anyone                                                                          | Health check.                                                                                                                                        |
 
 **Inventory & Orders** — http://localhost:8082
 
-| Method and path                                | Caller                                   | Description                                                                                                          |
-| ---------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `PUT /internal/sessions/{sessionId}/inventory` | Catalogue only (`INVENTORY_PROVISIONER`) | Stores the seats and prices of a session (`201`); an identical retry answers `200`, a different configuration `409`. |
-| `GET /sessions/{sessionId}/seats`              | anyone                                   | Seat map of a session, paginated: each seat with its price and status (`FREE`, `HELD`).                              |
-| `POST /sessions/{sessionId}/holds`             | customer                                 | Holds 1 to 10 seats for ten minutes, all or none (`201`); a seat already taken answers `409`.                        |
-| `GET /holds/{holdId}`                          | the customer who owns it                 | Returns the hold with its state (`ACTIVE`, `EXPIRED`, `CONVERTED`).                                                  |
-| `POST /orders`                                 | the customer who owns the hold           | Turns an active hold into an order in `PENDING_PAYMENT` (`201`).                                                     |
-| `GET /orders/{orderId}`                        | the customer who owns it                 | Returns the order with its items, total and state.                                                                   |
-| `GET /health`                                  | anyone                                   | Health check.                                                                                                        |
+| Method and path                                | Caller                                             | Description                                                                                                               |
+| ---------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /internal/sessions/{sessionId}/inventory` | Bearer token with the `INVENTORY_PROVISIONER` role | Stores the session's seats and prices (`201`). An identical retry returns `200`. A different configuration returns `409`. |
+| `GET /sessions/{sessionId}/seats`              | anyone                                             | Seat map of a session, paginated: each seat with its price and status (`FREE`, `HELD`).                                   |
+| `POST /sessions/{sessionId}/holds`             | customer                                           | Holds 1 to 10 seats for ten minutes, all or none (`201`); a seat already taken answers `409`.                             |
+| `GET /holds/{holdId}`                          | the customer who owns it                           | Returns the hold with its state (`ACTIVE`, `EXPIRED`, `CONVERTED`).                                                       |
+| `POST /orders`                                 | the customer who owns the hold                     | Turns an active hold into an order in `PENDING_PAYMENT` (`201`).                                                          |
+| `GET /orders/{orderId}`                        | the customer who owns it                           | Returns the order with its items, total and state.                                                                        |
+| `GET /health`                                  | anyone                                             | Health check.                                                                                                             |
 
-Every `POST` that creates something requires an `Idempotency-Key` (a UUID): a retry with the same key
-returns the original result. Every error is an RFC 9457 problem document (`application/problem+json`).
+All implemented `POST` operations, including session publication, require an
+`Idempotency-Key` (a UUID). With the default configuration, retrying an identical
+request with the same key within 24 hours returns the original result. Reusing
+the key with different request data is rejected. API errors use RFC 9457 problem
+documents (`application/problem+json`).
 
 ## 6. Run the automated tests
 
@@ -181,8 +186,9 @@ bash tests/run-e2e.sh --rerun-tasks
 
 Keep the temporary realm directory available while the E2E stack is running.
 
-The suite is written in Kotlin with JUnit and checks every response against the OpenAPI documents. It
-verifies five scenarios:
+The Kotlin/JUnit suite checks responses from documented Catalogue and Inventory & Orders
+operations against their OpenAPI contracts. It also checks request bodies after a `2xx`
+response. The suite covers five scenarios:
 
 1. Keycloak issues tokens for the organiser and the customer with the expected subject and role.
 2. The internal provisioning endpoint of Inventory & Orders answers `401` without a token and `403` with
@@ -193,8 +199,8 @@ verifies five scenarios:
 
 ### 6.4 Continuous integration
 
-The [CI workflow](.github/workflows/ci.yml) runs on GitHub Actions on pushes and pull requests,
-and repeats on a clean machine everything this guide does by hand. Its steps, in order:
+The [CI workflow](.github/workflows/ci.yml) runs the automated checks on GitHub Actions
+for configured branches and for pull requests targeting `main`. Its steps are:
 
 1. **Set-up**: installs JDK 21 and the Rust toolchain pinned in
    `services/inventory-orders/rust-toolchain.toml` (the same version as the Docker image).
@@ -203,10 +209,10 @@ and repeats on a clean machine everything this guide does by hand. Its steps, in
 3. **Stack**: starts the backend with Docker Compose, as in section 3.
 4. **Catalogue tests**: the tests of 6.1.
 5. **Inventory & Orders tests**: the tests of 6.2.
-6. **End-to-end suite**: the suite of 6.3; every response is checked
-   against the OpenAPI documents.
-7. **Reports and clean-up**: the coverage report is uploaded as a build artifact; if a step fails,
-   the logs of the containers are uploaded too. The stack is always removed at the end.
+6. **End-to-end suite** — Runs the automated tests described in section 6.3.
+7. **Reports and clean-up** — Uploads the Catalogue JaCoCo HTML report and prints the
+   Rust coverage summary in the job log. On failure, it collects and uploads the
+   Docker Compose logs. The clean-up step runs even if an earlier step fails.
 
 Coverage is reported but no threshold fails the build: it is used to find untested code, not as a
 target. Any failed step fails the whole run.
@@ -239,8 +245,8 @@ Tokens last a few minutes: if a later command answers `401`, run the last two li
 
 ### 7.2 Create a venue, a seating plan, an event and a session (organiser)
 
-Every command that creates something carries an `Idempotency-Key`: sending the same command again
-returns the original result instead of creating a duplicate.
+Each command below sends an `Idempotency-Key`. Within the default 24-hour replay
+window, repeating the same request with the same key returns the original result.
 
 ```bash
 VENUE=$(curl -s -X POST "$CAT/venues" -H "Authorization: Bearer $ORG" -H "$JSON" \
@@ -315,7 +321,7 @@ curl -s "$INV/orders/$ORDER" -H "Authorization: Bearer $CUS" | jq -c '{orderId, 
 The order is `PENDING_PAYMENT`, with the payment `NOT_STARTED` and the prices of the hold. The payment
 itself belongs to milestone M4. The seats stay reserved for the order.
 
-### 7.6 Twenty customers, one seat
+### 7.6 Twenty concurrent requests, one seat
 
 Twenty requests for `seat_a3` are sent at the same time, each with its own idempotency key:
 
@@ -342,7 +348,7 @@ Exactly one request gets the seat (`201`), the other nineteen get `409 Conflict`
      19 409
 ```
 
-### 7.7 An error, as every error is reported
+### 7.7 Check the error response
 
 ```bash
 curl -s -X POST "$INV/sessions/$SESSION/holds" -H "Authorization: Bearer $CUS" -H "$JSON" \
@@ -350,11 +356,14 @@ curl -s -X POST "$INV/sessions/$SESSION/holds" -H "Authorization: Bearer $CUS" -
   -d '{"seatIds":["seat_a1"]}' | jq -c '{status, code, detail}'
 ```
 
-`seat_a1` belongs to the order, so the answer is an RFC 9457 problem document
-(`application/problem+json`): `{"status":409,"code":"seat_already_reserved",...}`. Both services
-report every error in this format.
+`seat_a1` is already reserved for the order, so the API returns a `409 Conflict`
+as an RFC 9457 problem document (`application/problem+json`) with the code
+`seat_already_reserved`.
 
 ## 8. Stop and clean up
+
+If you started the E2E stack in section 6.3, add `-p m3-e2e` before `down`
+to target that Compose project.
 
 ```bash
 docker compose -f infra/compose/compose.yaml down        # stop, keeping the data

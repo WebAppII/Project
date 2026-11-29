@@ -1,13 +1,13 @@
 //! Fixtures shared by `contract_tests.rs` and `db_tests.rs`.
 //!
-//! - Each database test gets its own PostgreSQL container. All migrations run
-//!   before the test, and the container is removed when dropped (Lab03b).
+//! - Each database test starts its own PostgreSQL container, which is removed when dropped (Lab03b).
+//!   `database()` applies all migrations; `empty_database()` lets migration tests apply them in stages.
 //! - Fixtures use fixed dates for open and closed sales windows (L21).
 //!   The service checks those windows against the current PostgreSQL time.
 
-use serde_json::{Value, json};
-use sqlx::{PgPool, postgres::PgPoolOptions};
-use testcontainers::{ContainerAsync, ImageExt, core::IntoContainerPort, runners::AsyncRunner};
+use serde_json::{json, Value};
+use sqlx::{postgres::PgPoolOptions, PgPool};
+use testcontainers::{core::IntoContainerPort, runners::AsyncRunner, ContainerAsync, ImageExt};
 use testcontainers_modules::postgres::Postgres;
 
 /// A migrated PostgreSQL 18 of its own; keep the container in a variable until the end of the test.

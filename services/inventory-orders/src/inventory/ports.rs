@@ -18,7 +18,7 @@ pub(crate) trait InventoryStore {
     ) -> Result<bool, ServiceError>;
 }
 
-/// Reads an indexed page of the seat map (L18).
+/// Reads a cursor-paginated page of the seat map (L18).
 pub(crate) trait SeatPageReader {
     async fn seat_page(
         &self,

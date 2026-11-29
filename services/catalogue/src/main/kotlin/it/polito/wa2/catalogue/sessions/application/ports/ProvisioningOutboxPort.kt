@@ -7,7 +7,7 @@ enum class OutboxStatus {
     PENDING,
     IN_PROGRESS,
     COMPLETED,
-    FAILED
+    FAILED,
 }
 
 /**
@@ -16,21 +16,20 @@ enum class OutboxStatus {
 data class ProvisioningOutboxTask(
     val outboxId: String,
     val sessionId: SessionId,
-    val attemptCount: Int
+    val attemptCount: Int,
 )
 
 /**
  * Outbound persistence port for enqueuing, claiming, and updating session provisioning outbox tasks.
  */
 interface ProvisioningOutboxPort {
-
     /** Enqueues or resets a `PENDING` provisioning outbox task for [sessionId]. */
     fun enqueuePending(sessionId: SessionId)
 
     /**
-     * Claims the next due task using `FOR UPDATE SKIP LOCKED` and transitions it to `IN_PROGRESS`
-     * under a time-limited lease. Due tasks are `PENDING` ones whose retry time has come and
-     * `IN_PROGRESS` ones whose lease expired (their worker was interrupted), so no task is ever stuck.
+     * Claims the next eligible task and marks it as `IN_PROGRESS` under a time-limited lease.
+     * A task is eligible when its retry time is due or its previous lease has expired.
+     * Returns `null` if no task can be claimed.
      */
     fun claimNextPending(): ProvisioningOutboxTask?
 
@@ -41,5 +40,9 @@ interface ProvisioningOutboxPort {
      * Records a failed provisioning attempt for [outboxId], scheduling a retry with backoff
      * or marking the task `FAILED` once [maxAttempts] is reached.
      */
-    fun recordFailure(outboxId: String, errorMessage: String, maxAttempts: Int): OutboxStatus
+    fun recordFailure(
+        outboxId: String,
+        errorMessage: String,
+        maxAttempts: Int,
+    ): OutboxStatus
 }

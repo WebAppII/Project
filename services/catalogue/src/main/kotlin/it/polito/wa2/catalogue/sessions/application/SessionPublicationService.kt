@@ -21,8 +21,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * Application service orchestrating idempotent session publication (`DRAFT -> PROVISIONING`)
- * and enqueuing asynchronous inventory provisioning via dedicated ports.
+ * Starts or retries session publication, moving the session from `DRAFT` or `FAILED`
+ * to `PROVISIONING` and enqueuing an inventory provisioning task.
  */
 @Service
 class SessionPublicationService(
@@ -32,9 +32,8 @@ class SessionPublicationService(
     private val outboxPort: ProvisioningOutboxPort,
     private val idempotencyPort: IdempotencyPort,
     private val idempotencyRetention: IdempotencyRetentionService,
-    private val idempotentCommands: IdempotentCommandRunner
+    private val idempotentCommands: IdempotentCommandRunner,
 ) {
-
     /**
      * Validates `Idempotency-Key`, replays the prior outcome when present, or atomically transitions
      * the session to `PROVISIONING`, enqueues an outbox task, and records the outcome under the key.
@@ -50,13 +49,14 @@ class SessionPublicationService(
         caller: Caller,
         sessionId: SessionId,
         rawIdempotencyKey: String?,
-        expectedVersion: Long
+        expectedVersion: Long,
     ): IdempotentResult<Session> {
-        val scope = idempotentCommands.scope(
-            callerId = caller.id,
-            operation = "POST:/sessions/${sessionId.value}/publication",
-            rawKey = rawIdempotencyKey
-        )
+        val scope =
+            idempotentCommands.scope(
+                callerId = caller.id,
+                operation = "POST:/sessions/${sessionId.value}/publication",
+                rawKey = rawIdempotencyKey,
+            )
         val requestHash = idempotentCommands.fingerprint("publish", sessionId.value)
         val validSince = idempotencyRetention.validSince()
 
@@ -65,27 +65,29 @@ class SessionPublicationService(
             return IdempotentResult(previous, replayed = true)
         }
 
-        val current = sessionPort.findById(sessionId)
-            ?: throw SessionNotFoundException(sessionId)
+        val current =
+            sessionPort.findById(sessionId)
+                ?: throw SessionNotFoundException(sessionId)
         caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
 
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
-                "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion"
+                "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion",
             )
         }
         validatePublishable(current)
 
-        val savedSession = try {
-            sessionPort.save(current.startProvisioning())
-        } catch (ex: ConcurrentModificationException) {
-            // A concurrent request won the race: if it carried the same key, report it as in progress
-            // rather than as a stale If-Match. A different payload under the same key is still rejected as reused.
-            if (idempotencyPort.findResult(scope, requestHash, validSince, Session::class) != null) {
-                throw IdempotencyKeyInProgressException(scope.idempotencyKey)
+        val savedSession =
+            try {
+                sessionPort.save(current.startProvisioning())
+            } catch (ex: ConcurrentModificationException) {
+                // A concurrent request won the race: if it carried the same key, report it as in progress
+                // rather than as a stale If-Match. A different payload under the same key is still rejected as reused.
+                if (idempotencyPort.findResult(scope, requestHash, validSince, Session::class) != null) {
+                    throw IdempotencyKeyInProgressException(scope.idempotencyKey)
+                }
+                throw ex
             }
-            throw ex
-        }
         outboxPort.enqueuePending(sessionId)
         idempotencyPort.saveResult(scope, requestHash, savedSession, validSince)
         return IdempotentResult(savedSession, replayed = false)
@@ -97,8 +99,9 @@ class SessionPublicationService(
      */
     private fun validatePublishable(session: Session) {
         val id = session.sessionId.value
-        val eventState = eventPort.findPublicationState(session.eventId)
-            ?: throw SessionValidationException("Event '${session.eventId.value}' of session '$id' does not exist")
+        val eventState =
+            eventPort.findPublicationState(session.eventId)
+                ?: throw SessionValidationException("Event '${session.eventId.value}' of session '$id' does not exist")
         if (eventState != EventPublicationState.PUBLISHED) {
             throw EventNotPublishedException(session.eventId, eventState)
         }
@@ -109,7 +112,7 @@ class SessionPublicationService(
         val pricedSeatIds = session.seatPrices.map { it.seatId }.toSet()
         if (planSeatIds != pricedSeatIds) {
             throw SessionValidationException(
-                "Session '$id' must assign a price to every seat of plan '${session.planId.value}' and to no other seat"
+                "Session '$id' must assign a price to every seat of plan '${session.planId.value}' and to no other seat",
             )
         }
     }

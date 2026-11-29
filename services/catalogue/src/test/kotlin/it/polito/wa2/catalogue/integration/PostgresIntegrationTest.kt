@@ -24,6 +24,13 @@ import it.polito.wa2.catalogue.venues.application.ports.VenuePort
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import jakarta.persistence.EntityManagerFactory
+import org.hibernate.SessionFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -36,19 +43,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import org.hibernate.SessionFactory
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.context.annotation.Import
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.transaction.PlatformTransactionManager
-import org.springframework.transaction.support.TransactionTemplate
 
 /**
  * Base of the in-process integration tests on a real PostgreSQL.
  *
- * - One container for every class extending this one: they share the same configuration, so Spring caches
- *   one application context and its Testcontainers PostgreSQL (singleton lifecycle, L22 slide 47).
+ * - All subclasses share one Spring application context and one PostgreSQL container
+ *   through Spring's test context cache (L22).
  * - The schema is built by the Flyway chain and checked with `ddl-auto=validate` (L22 slide 46).
  * - Tests commit for real (no class-level `@Transactional`): commit-time constraints, row locks and the
  *   visibility between connections are exactly what these tests are about, and a rolled-back test
@@ -61,12 +61,11 @@ import org.springframework.transaction.support.TransactionTemplate
         "catalogue.provisioning-worker.fixed-delay-ms=3600000",
         "catalogue.idempotency.purge-fixed-delay-ms=3600000",
         "spring.datasource.hikari.maximum-pool-size=20",
-        "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=WARN"
-    ]
+        "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=WARN",
+    ],
 )
 @Import(TestcontainersConfiguration::class)
 abstract class PostgresIntegrationTest {
-
     @Autowired
     protected lateinit var jdbc: JdbcTemplate
 
@@ -94,8 +93,7 @@ abstract class PostgresIntegrationTest {
 
     /** Runs [block] in its own transaction, committed when it returns. */
     @Suppress("UNCHECKED_CAST")
-    protected fun <T> inTx(block: () -> T): T =
-        TransactionTemplate(transactionManager).execute { block() } as T
+    protected fun <T> inTx(block: () -> T): T = TransactionTemplate(transactionManager).execute { block() } as T
 
     // ---------------------------------------------------------------- test-data builders (L22 slide 50)
 
@@ -104,57 +102,65 @@ abstract class PostgresIntegrationTest {
     protected fun seats(vararg seatIds: String): List<PlanSeat> =
         seatIds.mapIndexed { index, seatId -> PlanSeat(seatId, "Main", "A", "${index + 1}") }
 
-    protected fun aVenue(): Venue = inTx {
-        venuePort.create(
-            Venue.create(VenueId(uniqueId("ven")), organiser, VenueDetails("Hall", "Turin", "Europe/Rome"))
-        )
-    }
-
-    protected fun aPlan(venue: Venue, seats: List<PlanSeat> = seats("a1", "a2")): SeatingPlan = inTx {
-        seatingPlanPort.create(
-            SeatingPlan.create(
-                PlanId(uniqueId("plan")),
-                venue.venueId,
-                seatingPlanPort.nextVersion(venue.venueId),
-                "Main",
-                seats
+    protected fun aVenue(): Venue =
+        inTx {
+            venuePort.create(
+                Venue.create(VenueId(uniqueId("ven")), organiser, VenueDetails("Hall", "Turin", "Europe/Rome")),
             )
-        )
-    }
+        }
 
-    protected fun anEvent(title: String = "Film"): Event = inTx {
-        eventPort.create(
-            Event.create(
-                EventId(uniqueId("evt")),
-                organiser,
-                EventDetails(title, "Description", EventPublicationState.PUBLISHED)
+    protected fun aPlan(
+        venue: Venue,
+        seats: List<PlanSeat> = seats("a1", "a2"),
+    ): SeatingPlan =
+        inTx {
+            seatingPlanPort.create(
+                SeatingPlan.create(
+                    PlanId(uniqueId("plan")),
+                    venue.venueId,
+                    seatingPlanPort.nextVersion(venue.venueId),
+                    "Main",
+                    seats,
+                ),
             )
-        )
-    }
+        }
 
-    protected fun standardPricing(plan: SeatingPlan) = Pair(
-        listOf(PriceTier("standard", "Standard", Money.parseEur("12.00"))),
-        plan.seats.map { SeatPrice(it.seatId, "standard") }
-    )
+    protected fun anEvent(title: String = "Film"): Event =
+        inTx {
+            eventPort.create(
+                Event.create(
+                    EventId(uniqueId("evt")),
+                    organiser,
+                    EventDetails(title, "Description", EventPublicationState.PUBLISHED),
+                ),
+            )
+        }
+
+    protected fun standardPricing(plan: SeatingPlan) =
+        Pair(
+            listOf(PriceTier("standard", "Standard", Money.parseEur("12.00"))),
+            plan.seats.map { SeatPrice(it.seatId, "standard") },
+        )
 
     protected fun aSession(
         event: Event,
         venue: Venue,
         plan: SeatingPlan,
         sessionId: SessionId = SessionId(uniqueId("ses")),
-        startsAt: OffsetDateTime = OffsetDateTime.parse("2027-07-10T21:00:00+02:00")
+        startsAt: OffsetDateTime = OffsetDateTime.parse("2027-07-10T21:00:00+02:00"),
     ): Session {
         val (tiers, seatPrices) = standardPricing(plan)
-        val configuration = SessionConfiguration(
-            venueId = venue.venueId,
-            planId = plan.planId,
-            startsAt = startsAt,
-            endsAt = null,
-            salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
-            salesCloseAt = Instant.parse("2027-07-01T10:00:00Z"),
-            priceTiers = tiers,
-            seatPrices = seatPrices
-        )
+        val configuration =
+            SessionConfiguration(
+                venueId = venue.venueId,
+                planId = plan.planId,
+                startsAt = startsAt,
+                endsAt = null,
+                salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
+                salesCloseAt = Instant.parse("2027-07-01T10:00:00Z"),
+                priceTiers = tiers,
+                seatPrices = seatPrices,
+            )
         return inTx {
             sessionPort.create(Session.createDraft(sessionId, event.eventId, organiser, configuration, venue, plan))
         }
@@ -163,16 +169,25 @@ abstract class PostgresIntegrationTest {
     // ---------------------------------------------------------------- concurrency helpers (L22 Part 02)
 
     /**
-     * Starts [parallelism] copies of [task] together (behind a barrier) on their own threads and connections,
+     * Starts [parallelism] copies of [task] on separate threads behind a shared barrier
      * and returns the outcome of each one.
      */
-    protected fun <T> runConcurrently(parallelism: Int, task: (Int) -> T): List<Result<T>> {
+    protected fun <T> runConcurrently(
+        parallelism: Int,
+        task: (Int) -> T,
+    ): List<Result<T>> {
         val pool = Executors.newFixedThreadPool(parallelism)
         val start = CyclicBarrier(parallelism)
         try {
             return (0 until parallelism)
-                .map { index -> pool.submit(Callable { start.await(10, TimeUnit.SECONDS); runCatching { task(index) } }) }
-                .map { it.get(30, TimeUnit.SECONDS) }
+                .map { index ->
+                    pool.submit(
+                        Callable {
+                            start.await(10, TimeUnit.SECONDS)
+                            runCatching { task(index) }
+                        },
+                    )
+                }.map { it.get(30, TimeUnit.SECONDS) }
         } finally {
             pool.shutdownNow()
         }
@@ -185,10 +200,11 @@ abstract class PostgresIntegrationTest {
     protected fun awaitTransactionBlockedOnLock(timeout: Duration = Duration.ofSeconds(10)) {
         val deadline = System.nanoTime() + timeout.toNanos()
         while (System.nanoTime() < deadline) {
-            val waiting = jdbc.queryForObject(
-                "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
-                Long::class.java
-            )
+            val waiting =
+                jdbc.queryForObject(
+                    "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+                    Long::class.java,
+                )
             if (waiting != null && waiting > 0) return
             Thread.sleep(10)
         }
@@ -201,18 +217,24 @@ abstract class PostgresIntegrationTest {
      * row lock. When the first commits, the second must be refused with [ConcurrentModificationException]
      * instead of overwriting it (lost update, L19).
      */
-    protected fun assertSecondWriterIsRefused(firstWrite: () -> Unit, secondWrite: () -> Unit) {
+    protected fun assertSecondWriterIsRefused(
+        firstWrite: () -> Unit,
+        secondWrite: () -> Unit,
+    ) {
         val firstWritten = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
         try {
-            val first = pool.submit(Callable {
-                inTx {
-                    firstWrite()
-                    firstWritten.countDown()
-                    releaseFirst.await(10, TimeUnit.SECONDS)
-                }
-            })
+            val first =
+                pool.submit(
+                    Callable {
+                        inTx {
+                            firstWrite()
+                            firstWritten.countDown()
+                            releaseFirst.await(10, TimeUnit.SECONDS)
+                        }
+                    },
+                )
             assertTrue(firstWritten.await(10, TimeUnit.SECONDS), "The first writer did not write")
             val second = pool.submit(Callable { runCatching { inTx { secondWrite() } } })
 

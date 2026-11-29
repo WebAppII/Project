@@ -35,21 +35,21 @@ class SessionCommandService(
     private val venuePort: VenuePort,
     private val seatingPlanPort: SeatingPlanPort,
     private val idGenerator: IdGenerator,
-    private val idempotentCommands: IdempotentCommandRunner
+    private val idempotentCommands: IdempotentCommandRunner,
 ) {
-
     /**
-     * Creates a `DRAFT` session of [eventId], idempotently under [rawIdempotencyKey].
-     * Only the event owner or an administrator may do it, and the event's organiser must be allowed to use
-     * the selected venue. The session belongs to the event's organiser. Throws [EventNotFoundException] if
-     * the event does not exist, and `DomainValidationException` if the venue, plan, schedule or pricing are invalid.
+     * Creates a `DRAFT` session for [eventId], idempotently under [rawIdempotencyKey].
+     * The event owner can use their own venues. An administrator can use any venue.
+     * The session belongs to the event organiser.
+     * Throws [EventNotFoundException] if the event does not exist and
+     * [DomainValidationException] if the venue, plan, schedule, or pricing is invalid.
      */
     @Transactional
     fun createSession(
         caller: Caller,
         eventId: EventId,
         rawIdempotencyKey: String?,
-        configuration: SessionConfiguration
+        configuration: SessionConfiguration,
     ): IdempotentResult<Session> {
         val scope = idempotentCommands.scope(caller.id, "POST:/events/${eventId.value}/sessions", rawIdempotencyKey)
         val requestHash = idempotentCommands.fingerprint(eventId.value, configuration)
@@ -65,8 +65,8 @@ class SessionCommandService(
                     organiserId = event.organiserId,
                     configuration = configuration,
                     venue = venue,
-                    plan = plan
-                )
+                    plan = plan,
+                ),
             )
         }
     }
@@ -82,13 +82,13 @@ class SessionCommandService(
         caller: Caller,
         sessionId: SessionId,
         expectedVersion: Long,
-        configuration: SessionConfiguration
+        configuration: SessionConfiguration,
     ): Session {
         val current = sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
         caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
-                "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion"
+                "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion",
             )
         }
         // Report a non-editable session as such, before looking at the references in the body
@@ -102,10 +102,12 @@ class SessionCommandService(
 
     /** Loads the venue and seating plan referenced by the request body; unknown references are a 422. */
     private fun loadReferences(configuration: SessionConfiguration): Pair<Venue, SeatingPlan> {
-        val venue = venuePort.findById(configuration.venueId)
-            ?: throw DomainValidationException("Venue '${configuration.venueId.value}' does not exist")
-        val plan = seatingPlanPort.findById(configuration.planId)
-            ?: throw DomainValidationException("Seating plan '${configuration.planId.value}' does not exist")
+        val venue =
+            venuePort.findById(configuration.venueId)
+                ?: throw DomainValidationException("Venue '${configuration.venueId.value}' does not exist")
+        val plan =
+            seatingPlanPort.findById(configuration.planId)
+                ?: throw DomainValidationException("Seating plan '${configuration.planId.value}' does not exist")
         return venue to plan
     }
 
@@ -113,10 +115,14 @@ class SessionCommandService(
      * A session may only take place in a venue of the session's organiser; an administrator may
      * configure any venue. Otherwise throws [ForbiddenOperationException] (HTTP 403).
      */
-    private fun ensureVenueUsable(caller: Caller, organiserId: OrganiserId, venue: Venue) {
+    private fun ensureVenueUsable(
+        caller: Caller,
+        organiserId: OrganiserId,
+        venue: Venue,
+    ) {
         if (!caller.isAdmin && venue.organiserId != organiserId) {
             throw ForbiddenOperationException(
-                "Organiser '${organiserId.value}' has no permission to use venue '${venue.venueId.value}'"
+                "Organiser '${organiserId.value}' has no permission to use venue '${venue.venueId.value}'",
             )
         }
     }

@@ -9,10 +9,10 @@ import it.polito.wa2.catalogue.sessions.domain.SessionNotFoundException
 import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
 import it.polito.wa2.catalogue.sessions.domain.SessionStatus
 import jakarta.persistence.EntityManager
-import java.time.Clock
 import org.springframework.data.domain.Limit
 import org.springframework.orm.ObjectOptimisticLockingFailureException
 import org.springframework.stereotype.Repository
+import java.time.Clock
 
 /**
  * JPA-backed implementation of [SessionPort] for loading and saving [Session] aggregates.
@@ -28,40 +28,45 @@ class JpaSessionRepositoryAdapter(
     private val priceTierRepository: SpringDataSessionPriceTierRepository,
     private val seatPriceRepository: SpringDataSessionSeatPriceRepository,
     private val entityManager: EntityManager,
-    private val clock: Clock
+    private val clock: Clock,
 ) : SessionPort {
-
     /**
      * Loads a [Session] by [sessionId], fetching price tiers and seat prices in two
      * separate queries to avoid a Cartesian product. Must run inside a transaction,
      * since both collections are populated in the same persistence context.
      */
     override fun findById(sessionId: SessionId): Session? {
-        val sessionWithTiers = jpaRepository.findWithPriceTiersById(sessionId.value)
-            ?: return null
+        val sessionWithTiers =
+            jpaRepository.findWithPriceTiersById(sessionId.value)
+                ?: return null
         // Populate the second collection in the persistence context to avoid a Cartesian product
         jpaRepository.findWithSeatPricesById(sessionId.value)
         return sessionWithTiers.toDomain()
     }
 
     /**
-     * Loads one page of sessions with three queries whatever the page size: the keyset query for the page,
-     * then one fetch join per collection for all of its sessions (two collections in one join would
-     * multiply their rows). Must run inside a transaction, like [findById].
+     * Loads a keyset page of sessions. For a non-empty page, two additional
+     * queries fetch price tiers and seat prices separately for all sessions (L18).
+     * Must run inside a transaction, like [findById].
      */
     override fun findByEventAndStateAfter(
         eventId: EventId,
         state: SessionStatus,
         after: SessionPageKey?,
-        limit: Int
+        limit: Int,
     ): List<Session> {
-        val page = if (after == null) {
-            jpaRepository.findFirstPageByEvent(eventId.value, state, Limit.of(limit))
-        } else {
-            jpaRepository.findPageByEventAfter(
-                eventId.value, state, after.startsAt, after.sessionId.value, Limit.of(limit)
-            )
-        }
+        val page =
+            if (after == null) {
+                jpaRepository.findFirstPageByEvent(eventId.value, state, Limit.of(limit))
+            } else {
+                jpaRepository.findPageByEventAfter(
+                    eventId.value,
+                    state,
+                    after.startsAt,
+                    after.sessionId.value,
+                    Limit.of(limit),
+                )
+            }
         if (page.isEmpty()) return emptyList()
         val ids = page.map { it.sessionId }
         // Both queries populate the collections of the entities already in the persistence context
@@ -90,30 +95,32 @@ class JpaSessionRepositoryAdapter(
                 configurationVersion = session.configurationVersion,
                 version = session.version,
                 createdAt = now,
-                updatedAt = now
-            )
+                updatedAt = now,
+            ),
         )
         insertPricing(session)
         return reload(session.sessionId)
     }
 
     /**
-     * Persists changes to an existing [Session] aggregate. The aggregate's [Session.version]
-     * must match the stored one, otherwise [ConcurrentModificationException] is thrown.
-     * Every save advances the version, so the ETag of the session changes.
+     * Saves changes to an existing session using optimistic locking (L19).
+     * Throws [ConcurrentModificationException] if the stored version differs
+     * or a concurrent update wins. Updating the session row advances its version.
      */
     override fun save(session: Session): Session {
-        val entity = jpaRepository.findWithPriceTiersById(session.sessionId.value)
-            ?: throw SessionNotFoundException(session.sessionId)
+        val entity =
+            jpaRepository.findWithPriceTiersById(session.sessionId.value)
+                ?: throw SessionNotFoundException(session.sessionId)
         jpaRepository.findWithSeatPricesById(session.sessionId.value)
         if (entity.version != session.version) {
             throw concurrentModification(session)
         }
         val current = entity.toDomain()
         // Seat price rows also store the plan id, so a new plan rewrites them even with the same seat ids
-        val pricingChanged = current.priceTiers != session.priceTiers ||
-            current.seatPrices != session.seatPrices ||
-            current.planId != session.planId
+        val pricingChanged =
+            current.priceTiers != session.priceTiers ||
+                current.seatPrices != session.seatPrices ||
+                current.planId != session.planId
         try {
             entity.venueId = session.venueId.value
             entity.planId = session.planId.value
@@ -148,8 +155,8 @@ class JpaSessionRepositoryAdapter(
                     priceTierId = tier.priceTierId,
                     name = tier.name,
                     amount = tier.price.formattedAmount(),
-                    currency = tier.price.currency
-                )
+                    currency = tier.price.currency,
+                ),
             )
         }
         entityManager.flush()
@@ -159,8 +166,8 @@ class JpaSessionRepositoryAdapter(
                     sessionId = sessionId,
                     seatId = seatPrice.seatId,
                     planId = session.planId.value,
-                    priceTierId = seatPrice.priceTierId
-                )
+                    priceTierId = seatPrice.priceTierId,
+                ),
             )
         }
         entityManager.flush()

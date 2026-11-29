@@ -12,9 +12,18 @@ servers: [{ url: "http://localhost:8081", description: Spring }]
 security: [{ bearerAuth: [] }]
 tags:
   - { name: Venues, description: Browse and manage venues. }
-  - { name: Seating Plans, description: Browse and create seating plans for venues. }
-  - { name: Events, description: Browse and manage events and their publication. }
-  - { name: Sessions, description: Manage session schedules and sales configuration. }
+  - {
+      name: Seating Plans,
+      description: Browse and create seating plans for venues.,
+    }
+  - {
+      name: Events,
+      description: Browse and manage events and their publication.,
+    }
+  - {
+      name: Sessions,
+      description: Manage session schedules and sales configuration.,
+    }
 
 paths:
   /venues:
@@ -32,9 +41,19 @@ paths:
           description: List of venues
           content:
             application/json:
-              schema: { type: array, items: { $ref: "#/components/schemas/Venue" } }
-              example: [{ venueId: ven_1, organiserId: usr_org_1, name: Central Cinema,
-                        address: "1 Via Roma, Turin", timeZone: Europe/Rome, version: 1 }]
+              schema:
+                { type: array, items: { $ref: "#/components/schemas/Venue" } }
+              example:
+                [
+                  {
+                    venueId: ven_1,
+                    organiserId: usr_org_1,
+                    name: Central Cinema,
+                    address: "1 Via Roma, Turin",
+                    timeZone: Europe/Rome,
+                    version: 1,
+                  },
+                ]
         "400": { $ref: "#/components/responses/MalformedRequest" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -55,17 +74,36 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/VenueWriteRequest" }
-            example: { name: Central Cinema, address: "1 Via Roma, Turin", timeZone: Europe/Rome }
+            example:
+              {
+                name: Central Cinema,
+                address: "1 Via Roma, Turin",
+                timeZone: Europe/Rome,
+              }
       responses:
         "201":
           description: Venue created
-          headers: { Location: { description: Relative URI of the created venue,
-                    required: true, schema: { type: string } } }
+          headers:
+            {
+              Location:
+                {
+                  description: Relative URI of the created venue,
+                  required: true,
+                  schema: { type: string },
+                },
+            }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
-              example: { venueId: ven_1, organiserId: usr_org_1, name: Central Cinema,
-                        address: "1 Via Roma, Turin", timeZone: Europe/Rome, version: 1 }
+              example:
+                {
+                  venueId: ven_1,
+                  organiserId: usr_org_1,
+                  name: Central Cinema,
+                  address: "1 Via Roma, Turin",
+                  timeZone: Europe/Rome,
+                  version: 1,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -93,9 +131,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EventPage" }
               example:
-                items: [{ eventId: evt_1, organiserId: usr_org_1,
-                        title: Summer Film Festival, description: A weekend of film screenings,
-                        publicationState: PUBLISHED, version: 1 }]
+                items:
+                  [
+                    {
+                      eventId: evt_1,
+                      organiserId: usr_org_1,
+                      title: Summer Film Festival,
+                      description: A weekend of film screenings,
+                      publicationState: PUBLISHED,
+                      version: 1,
+                    },
+                  ]
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
@@ -120,17 +166,36 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/EventWriteRequest" }
-            example: { title: Summer Film Festival, description: A weekend of film screenings, publicationState: DRAFT }
+            example:
+              {
+                title: Summer Film Festival,
+                description: A weekend of film screenings,
+                publicationState: DRAFT,
+              }
       responses:
         "201":
           description: Event created
-          headers: { Location: { description: Relative URI of the created event, required: true, schema: { type: string } } }
+          headers:
+            {
+              Location:
+                {
+                  description: Relative URI of the created event,
+                  required: true,
+                  schema: { type: string },
+                },
+            }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
-              example: { eventId: evt_1, organiserId: usr_org_1,
-                        title: Summer Film Festival, description: A weekend of film screenings,
-                        publicationState: DRAFT, version: 1 }
+              example:
+                {
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  title: Summer Film Festival,
+                  description: A weekend of film screenings,
+                  publicationState: DRAFT,
+                  version: 1,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -161,12 +226,30 @@ paths:
               schema: { $ref: "#/components/schemas/SessionPage" }
               example:
                 items:
-                  - { sessionId: ses_1, eventId: evt_1, organiserId: usr_org_1, venueId: ven_1, planId: plan_1,
-                      startsAt: "2027-07-10T21:00:00+02:00", endsAt: "2027-07-10T23:00:00+02:00",
-                      salesOpenAt: "2027-07-05T10:00:00+02:00", salesCloseAt: "2027-07-10T21:00:00+02:00",
-                      priceTiers: [{ priceTierId: tier_1, name: Standard, price: { amount: "8.00", currency: EUR } }],
+                  - {
+                      sessionId: ses_1,
+                      eventId: evt_1,
+                      organiserId: usr_org_1,
+                      venueId: ven_1,
+                      planId: plan_1,
+                      startsAt: "2027-07-10T21:00:00+02:00",
+                      endsAt: "2027-07-10T23:00:00+02:00",
+                      salesOpenAt: "2027-07-05T10:00:00+02:00",
+                      salesCloseAt: "2027-07-10T21:00:00+02:00",
+                      priceTiers:
+                        [
+                          {
+                            priceTierId: tier_1,
+                            name: Standard,
+                            price: { amount: "8.00", currency: EUR },
+                          },
+                        ],
                       seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
-                      timeZone: Europe/Rome, startsLocal: "2027-07-10T21:00:00", state: READY, version: 1 }
+                      timeZone: Europe/Rome,
+                      startsLocal: "2027-07-10T21:00:00",
+                      state: READY,
+                      version: 1,
+                    }
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
@@ -194,48 +277,62 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/SessionWriteRequest" }
-            example: {
-              venueId: ven_1, planId: plan_1,
-              startsAt: "2027-07-10T21:00:00+02:00",
-              endsAt: "2027-07-10T23:00:00+02:00",
-              salesOpenAt: "2027-07-05T10:00:00+02:00",
-              salesCloseAt: "2027-07-10T21:00:00+02:00",
-              priceTiers: [
-                {
-                  priceTierId: tier_1, name: Standard,
-                  price: { amount: "8.00", currency: EUR }
-                    }
-                  ],
-              seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }]
-                }
-      responses:
-        "201":
-          description: Session created
-          headers:
-            Location: {
-              description: Relative URI of the created session,
-              required: true, schema: { type: string }
-                }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Session" }
-              example: {
-                sessionId: ses_1, eventId: evt_1, organiserId: usr_org_1,
-                venueId: ven_1, planId: plan_1,
+            example:
+              {
+                venueId: ven_1,
+                planId: plan_1,
                 startsAt: "2027-07-10T21:00:00+02:00",
                 endsAt: "2027-07-10T23:00:00+02:00",
                 salesOpenAt: "2027-07-05T10:00:00+02:00",
                 salesCloseAt: "2027-07-10T21:00:00+02:00",
-                priceTiers: [
-                  {
-                    priceTierId: tier_1, name: Standard,
-                    price: { amount: "8.00", currency: EUR }
-                      }
-                    ],
+                priceTiers:
+                  [
+                    {
+                      priceTierId: tier_1,
+                      name: Standard,
+                      price: { amount: "8.00", currency: EUR },
+                    },
+                  ],
                 seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
-                timeZone: Europe/Rome, startsLocal: "2027-07-10T21:00:00",
-                state: DRAFT, version: 1
-                  }
+              }
+      responses:
+        "201":
+          description: Session created
+          headers:
+            Location:
+              {
+                description: Relative URI of the created session,
+                required: true,
+                schema: { type: string },
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+              example:
+                {
+                  sessionId: ses_1,
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  venueId: ven_1,
+                  planId: plan_1,
+                  startsAt: "2027-07-10T21:00:00+02:00",
+                  endsAt: "2027-07-10T23:00:00+02:00",
+                  salesOpenAt: "2027-07-05T10:00:00+02:00",
+                  salesCloseAt: "2027-07-10T21:00:00+02:00",
+                  priceTiers:
+                    [
+                      {
+                        priceTierId: tier_1,
+                        name: Standard,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
+                  timeZone: Europe/Rome,
+                  startsLocal: "2027-07-10T21:00:00",
+                  state: DRAFT,
+                  version: 1,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -263,13 +360,23 @@ paths:
           description: List of seating plans
           content:
             application/json:
-              schema: { type: array, items: { $ref: "#/components/schemas/SeatingPlan" } }
+              schema:
+                {
+                  type: array,
+                  items: { $ref: "#/components/schemas/SeatingPlan" },
+                }
               example:
-                - { planId: plan_1, venueId: ven_1, version: 1, name: Screen 1,
-                    seats: [
-                      { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                      { seatId: seat_a2, sector: Main, row: A, number: "2" }
-                    ] }
+                - {
+                    planId: plan_1,
+                    venueId: ven_1,
+                    version: 1,
+                    name: Screen 1,
+                    seats:
+                      [
+                        { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                        { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                      ],
+                  }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -293,25 +400,40 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/SeatingPlanCreateRequest" }
-            example: { name: Screen 1,
-              seats: [
-                { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                { seatId: seat_a2, sector: Main, row: A, number: "2" }
-              ] }
+            example:
+              {
+                name: Screen 1,
+                seats:
+                  [
+                    { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                    { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                  ],
+              }
       responses:
         "201":
           description: Seating plan created
           headers:
-            Location: { description: Relative URI of the created seating plan,
-                        required: true, schema: { type: string } }
+            Location:
+              {
+                description: Relative URI of the created seating plan,
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
-              example: { planId: plan_1, venueId: ven_1, version: 1, name: Screen 1,
-                seats: [
-                  { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                  { seatId: seat_a2, sector: Main, row: A, number: "2" }
-                ] }
+              example:
+                {
+                  planId: plan_1,
+                  venueId: ven_1,
+                  version: 1,
+                  name: Screen 1,
+                  seats:
+                    [
+                      { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                      { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                    ],
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -337,19 +459,31 @@ paths:
         "200":
           description: Venue details
           headers:
-            ETag: { description: Strong ETag of the venue representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the venue representation,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
-              example: { venueId: ven_1, organiserId: usr_org_1,
-                         name: Central Cinema, address: "1 Via Roma, Turin",
-                         timeZone: Europe/Rome, version: 1 }
+              example:
+                {
+                  venueId: ven_1,
+                  organiserId: usr_org_1,
+                  name: Central Cinema,
+                  address: "1 Via Roma, Turin",
+                  timeZone: Europe/Rome,
+                  version: 1,
+                }
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the venue representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the venue representation,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -372,19 +506,33 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/VenueWriteRequest" }
-            example: { name: Central Cinema, address: "5 Via Milano, Turin", timeZone: Europe/Rome }
+            example:
+              {
+                name: Central Cinema,
+                address: "5 Via Milano, Turin",
+                timeZone: Europe/Rome,
+              }
       responses:
         "200":
           description: Updated venue details
           headers:
-            ETag: { description: Strong ETag of the updated venue representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the updated venue representation,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
-              example: { venueId: ven_1, organiserId: usr_org_1,
-                         name: Central Cinema, address: "5 Via Milano, Turin",
-                         timeZone: Europe/Rome, version: 2 }
+              example:
+                {
+                  venueId: ven_1,
+                  organiserId: usr_org_1,
+                  name: Central Cinema,
+                  address: "5 Via Milano, Turin",
+                  timeZone: Europe/Rome,
+                  version: 2,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -412,21 +560,34 @@ paths:
         "200":
           description: Seating plan details
           headers:
-            ETag: { description: Strong ETag of the seating plan representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the seating plan representation,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
-              example: { planId: plan_1, venueId: ven_1, version: 1, name: Screen 1,
-                seats: [
-                  { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                  { seatId: seat_a2, sector: Main, row: A, number: "2" }
-                ] }
+              example:
+                {
+                  planId: plan_1,
+                  venueId: ven_1,
+                  version: 1,
+                  name: Screen 1,
+                  seats:
+                    [
+                      { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                      { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                    ],
+                }
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the seating plan representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the seating plan representation,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -450,22 +611,36 @@ paths:
         "200":
           description: Event details
           headers:
-            ETag: { description: Strong ETag of the event representation,
-                    schema: { type: string } }
-            Cache-Control: { description: Cache directives. Private event responses use no-store.,
-                             schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the event representation,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Cache directives. Private event responses use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
-              example: { eventId: evt_1, organiserId: usr_org_1,
-                         title: The Last Voyage,
-                         description: A science fiction film about a crew travelling to a distant planet.,
-                         publicationState: PUBLISHED, version: 1 }
+              example:
+                {
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  title: The Last Voyage,
+                  description: A science fiction film about a crew travelling to a distant planet.,
+                  publicationState: PUBLISHED,
+                  version: 1,
+                }
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the event representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the event representation,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -490,22 +665,33 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/EventWriteRequest" }
-            example: { title: The Last Voyage,
-                       description: A science fiction film about a crew travelling to a distant planet for the first time.,
-                       publicationState: PUBLISHED }
+            example:
+              {
+                title: The Last Voyage,
+                description: A science fiction film about a crew travelling to a distant planet for the first time.,
+                publicationState: PUBLISHED,
+              }
       responses:
         "200":
           description: Updated event details
           headers:
-            ETag: { description: Strong ETag of the updated event representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the updated event representation,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
-              example: { eventId: evt_1, organiserId: usr_org_1,
-                         title: The Last Voyage,
-                         description: A science fiction film about a crew travelling to a distant planet for the first time.,
-                         publicationState: PUBLISHED, version: 2 }
+              example:
+                {
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  title: The Last Voyage,
+                  description: A science fiction film about a crew travelling to a distant planet for the first time.,
+                  publicationState: PUBLISHED,
+                  version: 2,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -535,31 +721,52 @@ paths:
         "200":
           description: Session details
           headers:
-            ETag: { description: Strong ETag of the session representation,
-                    schema: { type: string } }
-            Cache-Control: { description: Private session responses use no-store.,
-                             schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the session representation,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Private session responses use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
-              example: { sessionId: ses_1, eventId: evt_1, organiserId: usr_org_1,
-                         venueId: ven_1, planId: plan_1,
-                         startsAt: "2027-07-10T21:00:00+02:00",
-                         endsAt: "2027-07-10T23:00:00+02:00",
-                         salesOpenAt: "2027-07-05T10:00:00+02:00",
-                         salesCloseAt: "2027-07-10T21:00:00+02:00",
-                         priceTiers: [
-                           { priceTierId: tier_1, name: Standard,
-                             price: { amount: "8.00", currency: EUR } }
-                             ],
-                         seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
-                         timeZone: Europe/Rome, startsLocal: "2027-07-10T21:00:00",
-                         state: READY, version: 1 }
+              example:
+                {
+                  sessionId: ses_1,
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  venueId: ven_1,
+                  planId: plan_1,
+                  startsAt: "2027-07-10T21:00:00+02:00",
+                  endsAt: "2027-07-10T23:00:00+02:00",
+                  salesOpenAt: "2027-07-05T10:00:00+02:00",
+                  salesCloseAt: "2027-07-10T21:00:00+02:00",
+                  priceTiers:
+                    [
+                      {
+                        priceTierId: tier_1,
+                        name: Standard,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
+                  timeZone: Europe/Rome,
+                  startsLocal: "2027-07-10T21:00:00",
+                  state: READY,
+                  version: 1,
+                }
         "304":
           description: The representation is unchanged and the response has no body.
           headers:
-            ETag: { description: Strong ETag of the session representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the session representation,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -583,38 +790,61 @@ paths:
         content:
           application/json:
             schema: { $ref: "#/components/schemas/SessionWriteRequest" }
-            example: { venueId: ven_1, planId: plan_1,
-                       startsAt: "2027-07-10T21:30:00+02:00",
-                       endsAt: "2027-07-10T23:30:00+02:00",
-                       salesOpenAt: "2027-07-05T10:00:00+02:00",
-                       salesCloseAt: "2027-07-10T21:30:00+02:00",
-                       priceTiers: [
-                         { priceTierId: tier_1, name: Standard,
-                           price: { amount: "8.00", currency: EUR } }
-                           ],
-                       seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }] }
+            example:
+              {
+                venueId: ven_1,
+                planId: plan_1,
+                startsAt: "2027-07-10T21:30:00+02:00",
+                endsAt: "2027-07-10T23:30:00+02:00",
+                salesOpenAt: "2027-07-05T10:00:00+02:00",
+                salesCloseAt: "2027-07-10T21:30:00+02:00",
+                priceTiers:
+                  [
+                    {
+                      priceTierId: tier_1,
+                      name: Standard,
+                      price: { amount: "8.00", currency: EUR },
+                    },
+                  ],
+                seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
+              }
       responses:
         "200":
           description: Updated draft session
           headers:
-            ETag: { description: Strong ETag of the updated session representation,
-                    schema: { type: string } }
+            ETag:
+              {
+                description: Strong ETag of the updated session representation,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
-              example: { sessionId: ses_1, eventId: evt_1, organiserId: usr_org_1,
-                         venueId: ven_1, planId: plan_1,
-                         startsAt: "2027-07-10T21:30:00+02:00",
-                         endsAt: "2027-07-10T23:30:00+02:00",
-                         salesOpenAt: "2027-07-05T10:00:00+02:00",
-                         salesCloseAt: "2027-07-10T21:30:00+02:00",
-                         priceTiers: [
-                           { priceTierId: tier_1, name: Standard,
-                             price: { amount: "8.00", currency: EUR } }
-                             ],
-                         seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
-                         timeZone: Europe/Rome, startsLocal: "2027-07-10T21:30:00",
-                         state: DRAFT, version: 2 }
+              example:
+                {
+                  sessionId: ses_1,
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  venueId: ven_1,
+                  planId: plan_1,
+                  startsAt: "2027-07-10T21:30:00+02:00",
+                  endsAt: "2027-07-10T23:30:00+02:00",
+                  salesOpenAt: "2027-07-05T10:00:00+02:00",
+                  salesCloseAt: "2027-07-10T21:30:00+02:00",
+                  priceTiers:
+                    [
+                      {
+                        priceTierId: tier_1,
+                        name: Standard,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
+                  timeZone: Europe/Rome,
+                  startsLocal: "2027-07-10T21:30:00",
+                  state: DRAFT,
+                  version: 2,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -653,24 +883,40 @@ paths:
         "202":
           description: Publication accepted. Consult the session for inventory setup progress.
           headers:
-            Location: { description: Relative URI of the session,
-                        required: true, schema: { type: string } }
+            Location:
+              {
+                description: Relative URI of the session,
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
-              example: { sessionId: ses_1, eventId: evt_1, organiserId: usr_org_1,
-                         venueId: ven_1, planId: plan_1,
-                         startsAt: "2027-07-10T21:30:00+02:00",
-                         endsAt: "2027-07-10T23:30:00+02:00",
-                         salesOpenAt: "2027-07-05T10:00:00+02:00",
-                         salesCloseAt: "2027-07-10T21:30:00+02:00",
-                         priceTiers: [
-                           { priceTierId: tier_1, name: Standard,
-                             price: { amount: "8.00", currency: EUR } }
-                             ],
-                         seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
-                         timeZone: Europe/Rome, startsLocal: "2027-07-10T21:30:00",
-                         state: PROVISIONING, version: 3 }
+              example:
+                {
+                  sessionId: ses_1,
+                  eventId: evt_1,
+                  organiserId: usr_org_1,
+                  venueId: ven_1,
+                  planId: plan_1,
+                  startsAt: "2027-07-10T21:30:00+02:00",
+                  endsAt: "2027-07-10T23:30:00+02:00",
+                  salesOpenAt: "2027-07-05T10:00:00+02:00",
+                  salesCloseAt: "2027-07-10T21:30:00+02:00",
+                  priceTiers:
+                    [
+                      {
+                        priceTierId: tier_1,
+                        name: Standard,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  seatPrices: [{ seatId: seat_a1, priceTierId: tier_1 }],
+                  timeZone: Europe/Rome,
+                  startsLocal: "2027-07-10T21:30:00",
+                  state: PROVISIONING,
+                  version: 3,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -787,7 +1033,12 @@ components:
       type: object
       description: EUR amount represented as a decimal string with two fractional digits.
       properties:
-        amount: { type: string, pattern: '^(0|[1-9][0-9]*)\.[0-9]{2}$', examples: ["24.00"] }
+        amount:
+          {
+            type: string,
+            pattern: '^(0|[1-9][0-9]*)\.[0-9]{2}$',
+            examples: ["24.00"],
+          }
         currency: { type: string, const: EUR }
       required: [amount, currency]
       additionalProperties: false
@@ -811,7 +1062,8 @@ components:
         detail: { type: string }
         instance: { type: string, format: uri-reference }
         code: { type: string }
-        errors: { type: array, items: { $ref: "#/components/schemas/FieldError" } }
+        errors:
+          { type: array, items: { $ref: "#/components/schemas/FieldError" } }
       required: [type, title, status, code, instance]
 
     Seat:
@@ -883,7 +1135,8 @@ components:
         description: { type: string }
         publicationState: { type: string, enum: [DRAFT, PUBLISHED, ARCHIVED] }
         version: { type: integer, minimum: 1 }
-      required: [eventId, organiserId, title, description, publicationState, version]
+      required:
+        [eventId, organiserId, title, description, publicationState, version]
 
     EventWriteRequest:
       type: object
@@ -927,7 +1180,12 @@ components:
       properties:
         venueId: { type: string, minLength: 1 }
         planId: { type: string, minLength: 1 }
-        startsAt: { type: string, format: date-time, examples: ["2027-07-10T21:00:00+02:00"] }
+        startsAt:
+          {
+            type: string,
+            format: date-time,
+            examples: ["2027-07-10T21:00:00+02:00"],
+          }
         endsAt: { type: [string, "null"], format: date-time }
         salesOpenAt: { type: string, format: date-time }
         salesCloseAt: { type: string, format: date-time }
@@ -939,7 +1197,16 @@ components:
           type: array
           minItems: 1
           items: { $ref: "#/components/schemas/SeatPriceAssignment" }
-      required: [venueId, planId, startsAt, salesOpenAt, salesCloseAt, priceTiers, seatPrices]
+      required:
+        [
+          venueId,
+          planId,
+          startsAt,
+          salesOpenAt,
+          salesCloseAt,
+          priceTiers,
+          seatPrices,
+        ]
       additionalProperties: false
 
     Session:
@@ -965,18 +1232,40 @@ components:
           items: { $ref: "#/components/schemas/SeatPriceAssignment" }
         timeZone: { type: string }
         startsLocal: { type: string }
-        state: { type: string, enum: [DRAFT, PROVISIONING, READY, FAILED, CANCELLED] }
+        state:
+          {
+            type: string,
+            enum: [DRAFT, PROVISIONING, READY, FAILED, CANCELLED],
+          }
         version: { type: integer, minimum: 1 }
-      required: [sessionId, eventId, organiserId, venueId, planId, startsAt,
-                 salesOpenAt, salesCloseAt, priceTiers, seatPrices,
-                 timeZone, startsLocal, state, version]
+      required:
+        [
+          sessionId,
+          eventId,
+          organiserId,
+          venueId,
+          planId,
+          startsAt,
+          salesOpenAt,
+          salesCloseAt,
+          priceTiers,
+          seatPrices,
+          timeZone,
+          startsLocal,
+          state,
+          version,
+        ]
 
     EventPage:
       type: object
       description: A page of published catalogue events.
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Event" } }
-        nextCursor: { type: [string, "null"], description: Opaque cursor. Null on the last page. }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
         limit: { type: integer, minimum: 1, maximum: 100 }
       required: [items, nextCursor, limit]
 
@@ -985,7 +1274,11 @@ components:
       description: A page of public sessions for an event.
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Session" } }
-        nextCursor: { type: [string, "null"], description: Opaque cursor. Null on the last page. }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
         limit: { type: integer, minimum: 1, maximum: 100 }
       required: [items, nextCursor, limit]
 

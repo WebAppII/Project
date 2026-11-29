@@ -8,12 +8,10 @@ import org.testcontainers.utility.DockerImageName
 
 @TestConfiguration(proxyBeanMethods = false)
 class TestcontainersConfiguration {
-
-    /** The version of catalogue-db in infra/compose/compose.yaml: tests run on the database of production (L22). */
+    /**
+     * Starts a test database with the same PostgreSQL 18 image as `catalogue-db` in Docker Compose (L22).
+     */
     @Bean
     @ServiceConnection
-    fun postgresContainer(): PostgreSQLContainer {
-        return PostgreSQLContainer(DockerImageName.parse("postgres:18"))
-    }
-
+    fun postgresContainer(): PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:18"))
 }

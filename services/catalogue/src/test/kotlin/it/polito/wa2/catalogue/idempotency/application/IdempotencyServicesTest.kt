@@ -7,13 +7,6 @@ import it.polito.wa2.catalogue.common.application.inTransaction
 import it.polito.wa2.catalogue.common.application.owner
 import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyPort
-import java.time.Duration
-import java.time.Instant
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.NullSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -22,10 +15,18 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import java.time.Duration
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
-/** The Idempotency-Key machinery shared by every command (L11): key validation, fingerprints, replays, retention. */
+/**
+ * Tests Idempotency-Key validation, request fingerprints, result replay, and retention (L11).
+ */
 class IdempotencyServicesTest {
-
     private val store = mock<IdempotencyPort>()
     private val runner = commandRunner(store)
 
@@ -60,9 +61,10 @@ class IdempotencyServicesTest {
     fun `a recorded result is replayed without running the command again`() {
         whenever(store.findResult(any(), any(), any(), eq(String::class))).thenReturn("previous")
 
-        val result = inTransaction {
-            runner.run(runner.scope("owner", "op", KEY), "hash", String::class) { error("must not run") }
-        }
+        val result =
+            inTransaction {
+                runner.run(runner.scope("owner", "op", KEY), "hash", String::class) { error("must not run") }
+            }
 
         assertEquals("previous", result.value)
         assertTrue(result.replayed)
@@ -82,12 +84,13 @@ class IdempotencyServicesTest {
         verify(store).purgeExpired(Instant.parse("2026-05-31T22:00:00Z"))
     }
 
-    private fun twoHourRetention() = IdempotencyRetentionService(
-        store,
-        fixedClock,
-        CatalogueProperties(
-            CatalogueProperties.InventoryOrders("http://inventory"),
-            idempotency = CatalogueProperties.Idempotency(retention = Duration.ofHours(2))
+    private fun twoHourRetention() =
+        IdempotencyRetentionService(
+            store,
+            fixedClock,
+            CatalogueProperties(
+                CatalogueProperties.InventoryOrders("http://inventory"),
+                idempotency = CatalogueProperties.Idempotency(retention = Duration.ofHours(2)),
+            ),
         )
-    )
 }

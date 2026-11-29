@@ -3,13 +3,13 @@
 //! of their own (see `test_support`).
 
 use crate::test_support::{database, open_inventory, seat, unreachable_database};
-use crate::{App, router};
+use crate::{router, App};
 use axum::{
-    Router,
-    body::{Body, to_bytes},
+    body::{to_bytes, Body},
     http::{Request, Response, StatusCode},
+    Router,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::time::Duration as StdDuration;
 use tower::ServiceExt;
@@ -486,7 +486,7 @@ async fn an_invalid_pagination_cursor_answers_400() {
     let client = client(db).await;
     client.provision("s1", open_inventory(2)).await;
 
-    // Not base64; base64 of a number that is not an offset of the list
+    // Invalid Base64, non-UTF-8 bytes, and text in an unsupported cursor format.
     for cursor in ["not-valid", "_w", "YWJj"] {
         let response = client
             .get(&format!("/sessions/s1/seats?cursor={cursor}"), None)
@@ -498,7 +498,7 @@ async fn an_invalid_pagination_cursor_answers_400() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 
     let (_container, db) = database().await;
     let client = client(db).await;
@@ -548,7 +548,7 @@ async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_cursors_require_an_existing_anchor_in_the_requested_sector() {
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 
     let (_container, db) = database().await;
     let client = client(db).await;

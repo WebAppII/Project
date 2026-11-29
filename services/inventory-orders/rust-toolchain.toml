@@ -1,5 +1,5 @@
-# Pins the compiler for local builds and CI (L08, "pin everything"): keep it in sync with the
-# rust:<version> base image of the Dockerfile.
+# Selects the Rust 1.94 series for local builds and CI (L08).
+# Keep it in sync with the Rust base image in the Dockerfile.
 [toolchain]
 channel = "1.94"
 components = ["clippy", "rustfmt", "llvm-tools-preview"]

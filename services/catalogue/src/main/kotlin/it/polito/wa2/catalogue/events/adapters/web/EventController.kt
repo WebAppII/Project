@@ -15,8 +15,6 @@ import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
-import java.net.URI
-import java.security.Principal
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -30,8 +28,12 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import java.net.URI
+import java.security.Principal
 
-/** Request body of `POST /events` and `PUT /events/{eventId}` (`EventWriteRequest`). */
+/**
+ * Request body of `POST /events` (`EventWriteRequest`).
+ */
 data class EventWriteRequestDto(
     @field:NotBlank
     val title: String,
@@ -68,7 +70,7 @@ fun Event.toDto() =
     )
 
 /**
- * REST controller for the event catalogue and for event management and publication.
+ * REST controller for creating events.
  */
 @RestController
 class EventController(
@@ -93,5 +95,4 @@ class EventController(
             .cacheControl(CacheControl.noStore())
             .body(event.toDto())
     }
-
 }

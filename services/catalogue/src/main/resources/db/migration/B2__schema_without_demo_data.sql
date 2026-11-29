@@ -1,4 +1,4 @@
--- V1__init.sql
+-- B2__schema_without_demo_data.sql
 -- Initial catalogue schema: venues, seating plans, events, sessions, pricing,
 -- idempotency records and the session provisioning outbox
 

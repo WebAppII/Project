@@ -1,10 +1,5 @@
 package it.polito.wa2.catalogue.common.adapters.web
 
-import java.beans.PropertyChangeEvent
-import java.io.ByteArrayInputStream
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import org.springframework.beans.TypeMismatchException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -18,11 +13,16 @@ import org.springframework.validation.BeanPropertyBindingResult
 import org.springframework.validation.FieldError
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.context.request.ServletWebRequest
+import java.beans.PropertyChangeEvent
+import java.io.ByteArrayInputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 /**
- * Branches of [ProblemDetailsHandler] that no route of the API can trigger today: constraints the DTOs do
- * not use yet, framework failures of features not exposed (typed query parameters, multipart limits), a
- * body cut while being streamed, and a missing identity, which the security chain rejects before any controller. Everything reachable over HTTP is tested in `ProblemDocumentWebTest`.
+ * Tests how [ProblemDetailsHandler] maps validation and framework errors to problem documents (L13).
+ * Invokes the handler directly to check cases such as a body exceeding the limit while being read.
+ * [ProblemDocumentWebTest] checks problem responses through Spring MVC.
  */
 class ProblemDetailsHandlerTest {
     private val handler = TestableProblemDetailsHandler()
@@ -30,17 +30,19 @@ class ProblemDetailsHandlerTest {
 
     @Test
     fun `every bean validation constraint is reported with a stable code`() {
-        val binding = BeanPropertyBindingResult(Any(), "body").apply {
-            addError(FieldError("body", "title", "", false, arrayOf("NotBlank"), null, null))
-            addError(FieldError("body", "amount", "", false, arrayOf("Pattern"), null, "must match"))
-            addError(FieldError("body", "name", "", false, arrayOf("Size"), null, null))
-            addError(FieldError("body", "seats", "", false, arrayOf("SomeConstraint"), null, "invalid"))
-            addError(FieldError("body", "other", "", false, null, null, null))
-        }
-        val exception = MethodArgumentNotValidException(
-            org.springframework.core.MethodParameter(javaClass.getDeclaredMethod("validationTarget", String::class.java), 0),
-            binding
-        )
+        val binding =
+            BeanPropertyBindingResult(Any(), "body").apply {
+                addError(FieldError("body", "title", "", false, arrayOf("NotBlank"), null, null))
+                addError(FieldError("body", "amount", "", false, arrayOf("Pattern"), null, "must match"))
+                addError(FieldError("body", "name", "", false, arrayOf("Size"), null, null))
+                addError(FieldError("body", "seats", "", false, arrayOf("SomeConstraint"), null, "invalid"))
+                addError(FieldError("body", "other", "", false, null, null, null))
+            }
+        val exception =
+            MethodArgumentNotValidException(
+                org.springframework.core.MethodParameter(javaClass.getDeclaredMethod("validationTarget", String::class.java), 0),
+                binding,
+            )
 
         val response = assertNotNull(handler.handleValidation(exception, HttpHeaders(), HttpStatus.UNPROCESSABLE_ENTITY, request))
 
@@ -50,9 +52,9 @@ class ProblemDetailsHandlerTest {
                 mapOf("field" to "amount", "code" to "invalid_format", "detail" to "must match"),
                 mapOf("field" to "name", "code" to "invalid_size", "detail" to "is invalid"),
                 mapOf("field" to "seats", "code" to "some_constraint", "detail" to "invalid"),
-                mapOf("field" to "other", "code" to "invalid", "detail" to "is invalid")
+                mapOf("field" to "other", "code" to "invalid", "detail" to "is invalid"),
             ),
-            response.problem().properties?.get("errors")
+            response.problem().properties?.get("errors"),
         )
     }
 
@@ -68,22 +70,24 @@ class ProblemDetailsHandlerTest {
 
     @Test
     fun `a framework type mismatch is an invalid parameter`() {
-        val response = handler.handleInternal(
-            TypeMismatchException(PropertyChangeEvent(this, "limit", "old", "bad"), Int::class.java),
-            null,
-            HttpHeaders(),
-            HttpStatus.BAD_REQUEST,
-            request
-        )
+        val response =
+            handler.handleInternal(
+                TypeMismatchException(PropertyChangeEvent(this, "limit", "old", "bad"), Int::class.java),
+                null,
+                HttpHeaders(),
+                HttpStatus.BAD_REQUEST,
+                request,
+            )
 
         assertEquals("invalid_parameter", response.code())
     }
 
     @Test
     fun `other framework failures get their code from the status`() {
-        val codes = listOf(HttpStatus.BAD_REQUEST, HttpStatus.PAYLOAD_TOO_LARGE, HttpStatusCode.valueOf(599)).map { status ->
-            handler.handleInternal(IllegalArgumentException("framework"), null, HttpHeaders(), status, request).code()
-        }
+        val codes =
+            listOf(HttpStatus.BAD_REQUEST, HttpStatus.PAYLOAD_TOO_LARGE, HttpStatusCode.valueOf(599)).map { status ->
+                handler.handleInternal(IllegalArgumentException("framework"), null, HttpHeaders(), status, request).code()
+            }
 
         assertEquals(listOf("malformed_request", "content_too_large", "http_599"), codes)
     }
@@ -116,13 +120,26 @@ class ProblemDetailsHandlerTest {
     private fun ResponseEntity<Any>?.code() = (this?.body as ProblemDetail).properties?.get("code")
 
     private class TestableProblemDetailsHandler : ProblemDetailsHandler() {
-        fun handleValidation(ex: MethodArgumentNotValidException, headers: HttpHeaders, status: HttpStatusCode, request: ServletWebRequest) =
-            super.handleMethodArgumentNotValid(ex, headers, status, request)
+        fun handleValidation(
+            ex: MethodArgumentNotValidException,
+            headers: HttpHeaders,
+            status: HttpStatusCode,
+            request: ServletWebRequest,
+        ) = super.handleMethodArgumentNotValid(ex, headers, status, request)
 
-        fun handleNotReadable(ex: HttpMessageNotReadableException, headers: HttpHeaders, status: HttpStatusCode, request: ServletWebRequest) =
-            super.handleHttpMessageNotReadable(ex, headers, status, request)
+        fun handleNotReadable(
+            ex: HttpMessageNotReadableException,
+            headers: HttpHeaders,
+            status: HttpStatusCode,
+            request: ServletWebRequest,
+        ) = super.handleHttpMessageNotReadable(ex, headers, status, request)
 
-        fun handleInternal(ex: Exception, body: Any?, headers: HttpHeaders, status: HttpStatusCode, request: ServletWebRequest) =
-            super.handleExceptionInternal(ex, body, headers, status, request)
+        fun handleInternal(
+            ex: Exception,
+            body: Any?,
+            headers: HttpHeaders,
+            status: HttpStatusCode,
+            request: ServletWebRequest,
+        ) = super.handleExceptionInternal(ex, body, headers, status, request)
     }
 }

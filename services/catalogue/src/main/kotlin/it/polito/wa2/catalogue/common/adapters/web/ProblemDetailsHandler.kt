@@ -12,8 +12,6 @@ import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedExcep
 import it.polito.wa2.catalogue.idempotency.application.MissingOrInvalidIdempotencyKeyException
 import it.polito.wa2.catalogue.sessions.domain.InvalidSessionStateTransitionException
 import jakarta.servlet.http.HttpServletRequest
-import java.net.URI
-import java.sql.SQLTransientConnectionException
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 import org.springframework.beans.TypeMismatchException
@@ -31,9 +29,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
+import java.net.URI
+import java.sql.SQLTransientConnectionException
 
 /**
- * Single mapping point (L13) turning every failure into an RFC 9457 problem document with a stable `code`.
+ * Maps Spring MVC exceptions to RFC 9457 problem documents with a stable `code` (L13).
  * Status code, problem type and log level are decided once per failure class, never in controllers.
  * Framework failures (binding, unsupported method, unreadable body, unknown route, ...) are handled by
  * [ResponseEntityExceptionHandler] and enriched with the same members.
@@ -122,8 +122,8 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     ) = problem(ProblemTypes.FORBIDDEN, ex, request)
 
     /**
-     * Bean Validation failures of a `@Valid` request body (L16): every violation is reported at once in the
-     * `errors[]` extension as `{field, code, detail}`, in a single 422.
+     * Reports all field violations from a `@Valid` request body in one 422 response.
+     * Each entry in `errors[]` contains `field`, `code`, and `detail` (L16).
      */
     override fun handleMethodArgumentNotValid(
         ex: MethodArgumentNotValidException,

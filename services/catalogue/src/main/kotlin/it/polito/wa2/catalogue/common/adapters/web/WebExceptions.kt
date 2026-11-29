@@ -8,14 +8,14 @@ import java.time.format.DateTimeParseException
  * Thrown when the client provides an unsupported or invalid X-API-Version header.
  */
 class UnsupportedApiVersionException(
-    version: String
+    version: String,
 ) : RuntimeException("Unsupported API version: '$version'. Supported version is '${ApiHeaders.SUPPORTED_VERSION}'")
 
 /**
  * Thrown when the If-Match header is missing on a mutation endpoint requiring optimistic locking.
  */
 class MissingPreconditionException(
-    headerName: String = "If-Match"
+    headerName: String = "If-Match",
 ) : RuntimeException("Required precondition header '$headerName' is missing")
 
 /**
@@ -23,7 +23,7 @@ class MissingPreconditionException(
  */
 class InvalidRequestParameterException(
     parameter: String,
-    reason: String
+    reason: String,
 ) : RuntimeException("Invalid parameter '$parameter': $reason")
 
 /**
@@ -32,14 +32,17 @@ class InvalidRequestParameterException(
  */
 class InvalidRequestFieldException(
     val field: String,
-    reason: String
+    reason: String,
 ) : RuntimeException("Invalid value for '$field': $reason")
 
 /**
  * Parses a raw request value into a domain value object, turning its validation failure
  * (an [IllegalArgumentException] from `require`) into a client error instead of a 500.
  */
-fun <T> parseParameter(parameter: String, parse: () -> T): T =
+fun <T> parseParameter(
+    parameter: String,
+    parse: () -> T,
+): T =
     try {
         parse()
     } catch (ex: IllegalArgumentException) {
@@ -49,25 +52,37 @@ fun <T> parseParameter(parameter: String, parse: () -> T): T =
 /**
  * Same as [parseParameter] for a field of the request body: a failure is a 422.
  */
-fun <T> parseField(field: String, parse: () -> T): T =
+fun <T> parseField(
+    field: String,
+    parse: () -> T,
+): T =
     try {
         parse()
     } catch (ex: IllegalArgumentException) {
         throw InvalidRequestFieldException(field, ex.message ?: "invalid value")
     }
 
-/** Parses an RFC 3339 `date-time` keeping its offset (e.g. `2027-07-10T21:00:00+02:00`). */
-fun parseOffsetDateTime(field: String, raw: String): OffsetDateTime =
+/** Parses a date-time with an offset and preserves the offset (L12). */
+fun parseOffsetDateTime(
+    field: String,
+    raw: String,
+): OffsetDateTime =
     try {
         OffsetDateTime.parse(raw)
     } catch (_: DateTimeParseException) {
         throw InvalidRequestFieldException(field, "'$raw' is not a date-time with offset, e.g. 2027-07-10T21:00:00+02:00")
     }
 
-/** Parses an RFC 3339 `date-time` into an instant. */
-fun parseInstant(field: String, raw: String): Instant = parseOffsetDateTime(field, raw).toInstant()
+/** Parses a date-time with an offset and converts it to an instant (L12). */
+fun parseInstant(
+    field: String,
+    raw: String,
+): Instant = parseOffsetDateTime(field, raw).toInstant()
 
 /** Parses [raw] as one of the constants of [E], reporting the allowed values otherwise. */
-inline fun <reified E : Enum<E>> parseEnum(field: String, raw: String): E =
+inline fun <reified E : Enum<E>> parseEnum(
+    field: String,
+    raw: String,
+): E =
     enumValues<E>().firstOrNull { it.name == raw }
         ?: throw InvalidRequestFieldException(field, "'$raw' is not one of ${enumValues<E>().joinToString { it.name }}")

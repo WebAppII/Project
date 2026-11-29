@@ -18,9 +18,8 @@ import org.springframework.stereotype.Repository
 class JpaSeatingPlanAdapter(
     private val seatingPlanRepository: SpringDataSeatingPlanRepository,
     private val planSeatRepository: SpringDataPlanSeatRepository,
-    private val entityManager: EntityManager
+    private val entityManager: EntityManager,
 ) : SeatingPlanPort {
-
     override fun findSeats(planId: PlanId): List<PlanSeat> =
         planSeatRepository.findByPlanIdOrderBySeatIdAsc(planId.value).map { it.toDomain() }
 
@@ -32,21 +31,23 @@ class JpaSeatingPlanAdapter(
     override fun findByVenue(venueId: VenueId): List<SeatingPlan> {
         val plans = seatingPlanRepository.findByVenueIdOrderByVersionAscPlanIdAsc(venueId.value)
         if (plans.isEmpty()) return emptyList()
-        val seatsByPlan = planSeatRepository.findByPlanIdInOrderByPlanIdAscSeatIdAsc(plans.map { it.planId })
-            .groupBy({ it.planId }, { it.toDomain() })
+        val seatsByPlan =
+            planSeatRepository
+                .findByPlanIdInOrderByPlanIdAscSeatIdAsc(plans.map { it.planId })
+                .groupBy({ it.planId }, { it.toDomain() })
         return plans.map { it.toDomain(seatsByPlan[it.planId].orEmpty()) }
     }
 
-    private fun SeatingPlanEntity.toDomain(seats: List<PlanSeat>) = SeatingPlan(
-        planId = PlanId(planId),
-        venueId = VenueId(venueId),
-        version = version,
-        name = name,
-        seats = seats
-    )
+    private fun SeatingPlanEntity.toDomain(seats: List<PlanSeat>) =
+        SeatingPlan(
+            planId = PlanId(planId),
+            venueId = VenueId(venueId),
+            version = version,
+            name = name,
+            seats = seats,
+        )
 
-    override fun nextVersion(venueId: VenueId): Long =
-        seatingPlanRepository.findMaxVersion(venueId.value) + 1
+    override fun nextVersion(venueId: VenueId): Long = seatingPlanRepository.findMaxVersion(venueId.value) + 1
 
     override fun create(plan: SeatingPlan): SeatingPlan {
         try {
@@ -55,8 +56,8 @@ class JpaSeatingPlanAdapter(
                     planId = plan.planId.value,
                     venueId = plan.venueId.value,
                     version = plan.version,
-                    name = plan.name
-                )
+                    name = plan.name,
+                ),
             )
             plan.seats.forEach { seat ->
                 entityManager.persist(
@@ -65,16 +66,15 @@ class JpaSeatingPlanAdapter(
                         seatId = seat.seatId,
                         sector = seat.sector,
                         row = seat.row,
-                        number = seat.number
-                    )
+                        number = seat.number,
+                    ),
                 )
             }
             entityManager.flush()
         } catch (_: PersistenceException) {
-            // The only constraint the domain cannot check is the (venue_id, version) uniqueness
-            // against a concurrent creation for the same venue
+            // Concurrent creations for the same venue can collide on the (venue_id, version) unique constraint (L19).
             throw ResourceConflictException(
-                "Another seating plan was created concurrently for venue '${plan.venueId.value}'; retry the request"
+                "Another seating plan was created concurrently for venue '${plan.venueId.value}'; retry the request",
             )
         }
         return findById(plan.planId) ?: error("Seating plan '${plan.planId.value}' not found after insert")

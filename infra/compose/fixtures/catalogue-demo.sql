@@ -1,5 +1,5 @@
--- V2__seed_draft_session.sql
--- Seed reference data including a realistic DRAFT session for local development and integration testing
+-- Demo data for local development (L20).
+-- Seeds a venue, a seating plan, a published event, and a DRAFT session.
 
 -- 1. Venue: Teatro Regio in Turin (Europe/Rome timezone)
 INSERT INTO venues (venue_id, organiser_id, name, address, time_zone, version)

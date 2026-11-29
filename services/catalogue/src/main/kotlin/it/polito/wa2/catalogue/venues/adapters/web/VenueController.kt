@@ -11,8 +11,6 @@ import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
-import java.net.URI
-import java.security.Principal
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -25,8 +23,12 @@ import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RestController
+import java.net.URI
+import java.security.Principal
 
-/** Request body of `POST /venues` and `PUT /venues/{venueId}` (`VenueWriteRequest`). */
+/**
+ * Request body of `POST /venues` (`VenueWriteRequest`).
+ */
 data class VenueWriteRequestDto(
     @field:NotBlank
     val name: String,
@@ -59,7 +61,7 @@ fun Venue.toDto() =
     )
 
 /**
- * REST controller for browsing and managing venues.
+ * REST controller for creating venues.
  */
 @RestController
 class VenueController(
@@ -84,5 +86,4 @@ class VenueController(
             .cacheControl(CacheControl.noStore())
             .body(venue.toDto())
     }
-
 }
