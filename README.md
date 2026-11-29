@@ -44,14 +44,14 @@ the build: coverage is a diagnostic used to find untested code, not a target
 is written to `services/catalogue/build/reports/jacoco/test/html/index.html`.
 Inventory & Orders uses `cargo-llvm-cov`, which prints a summary, with four test threads set in `services/inventory-orders/.cargo/config.toml` because every database test starts its own PostgreSQL container. The PostgreSQL integration tests use Testcontainers, so Docker must be running.
 
-Catalogue requires JDK 17. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
+Catalogue requires JDK 21. Set `JAVA_HOME` to that JDK before running Gradle; the Homebrew commands below explicitly select it on macOS, even if another Java version is the system default.
 
 Run the commands for your operating system to test both services and
 print their coverage reports:
 
 **Windows PowerShell**
 
-Set `JAVA_HOME` to your JDK 17 installation before running Gradle.
+Set `JAVA_HOME` to your JDK 21 installation before running Gradle.
 
 ```powershell
 Push-Location services\catalogue
@@ -69,13 +69,13 @@ Pop-Location
 
 **macOS**
 
-If you use Homebrew, install JDK 17 with `brew install openjdk@17`
+If you use Homebrew, install JDK 21 with `brew install openjdk@21`
 if needed, then select it with the `export` commands below. If you
-installed JDK 17 another way, set `JAVA_HOME` to its installation directory
+installed JDK 21 another way, set `JAVA_HOME` to its installation directory
 and start with the Gradle command.
 
 ```bash
-export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
 export PATH="$JAVA_HOME/bin:$PATH"
 
 (cd services/catalogue && bash ./gradlew test --no-daemon)
@@ -90,7 +90,7 @@ cargo install cargo-llvm-cov --locked
 
 **Linux**
 
-Set `JAVA_HOME` to your JDK 17 installation before running Gradle.
+Set `JAVA_HOME` to your JDK 21 installation before running Gradle.
 
 ```bash
 (cd services/catalogue && bash ./gradlew test --no-daemon)
@@ -202,3 +202,8 @@ docker compose --env-file .env.example -p m3-demo -f infra/compose/compose.yaml 
 ```
 
 This command preserves the local database volumes for the next run.
+
+The stack uses PostgreSQL 18, whose data are not compatible with the
+PostgreSQL 16 volumes of earlier versions of this guide, so it uses new
+volumes (`catalogue_pg18_data`, `inventory_pg18_data`). The old ones can
+be removed with `docker volume rm` once no longer needed.

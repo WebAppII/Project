@@ -10,11 +10,11 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use testcontainers::{ContainerAsync, ImageExt, core::IntoContainerPort, runners::AsyncRunner};
 use testcontainers_modules::postgres::Postgres;
 
-/// A migrated PostgreSQL 16 of its own; keep the container in a variable until the end of the test.
+/// A migrated PostgreSQL 18 of its own; keep the container in a variable until the end of the test.
 pub(crate) async fn database() -> (ContainerAsync<Postgres>, PgPool) {
     // The version of inventory-db in infra/compose/compose.yaml; the module alone would start PostgreSQL 11
     let container = Postgres::default()
-        .with_tag("16")
+        .with_tag("18")
         .start()
         .await
         .expect("PostgreSQL test container should start");
