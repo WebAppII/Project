@@ -2,8 +2,8 @@
 
 Group-03 · Web Applications 2
 
-M3 is one feature working end to end across two services in two stacks, with its tests passing in CI.
-There is no frontend yet: everything is driven over HTTP, with `curl` or with the automated tests.
+The goal of M3 is to develop one feature working end to end across two services in two stacks, with its tests passing in CI.
+We have decide to implement the feature among the **Catalogue** and **Inventory & Orders** services, in particular:
 
 1. An **organiser** creates a venue, a seating plan, an event and a session in **Catalogue**
    (Kotlin, Spring Boot), then asks for the session to be published.
@@ -12,6 +12,8 @@ There is no frontend yet: everything is driven over HTTP, with `curl` or with th
 3. A **customer** holds seats for ten minutes and turns the hold into an order in `PENDING_PAYMENT`.
    The same seat is never held twice, even under concurrent requests.
 
+The implemented components are:
+
 | Component          | Stack                     | URL on your machine     |
 |--------------------|---------------------------|-------------------------|
 | Catalogue          | Kotlin 2.3, Spring Boot 4.1, JDK 21 | http://localhost:8081 |
@@ -19,8 +21,6 @@ There is no frontend yet: everything is driven over HTTP, with `curl` or with th
 | Keycloak           | Keycloak 26.7             | http://localhost:8080   |
 | Databases          | PostgreSQL 18, one per service | `localhost:5433`, `localhost:5434` |
 
-Further reading: the [OpenAPI documents](docs/openapi/) and the
-[architecture decision records](docs/adr/).
 
 ## Contents
 
