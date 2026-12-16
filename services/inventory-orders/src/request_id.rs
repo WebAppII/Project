@@ -16,32 +16,47 @@ pub(crate) struct RequestContext {
     pub(crate) request_id: String,
 }
 
-fn accepted_id(headers: &HeaderMap) -> Option<&str> {
-    let mut values = headers.get_all(&HEADER).iter();
-    let id = values.next()?.to_str().ok()?.trim();
-    if values.next().is_some() || id.is_empty() || id.len() > 128 {
-        return None;
+/// A validated ID can be restored from durable work and applied to each attempt
+/// without copying client credentials or other inbound headers (L12, L25).
+#[derive(Clone)]
+pub(crate) struct CorrelationId(HeaderValue);
+
+impl CorrelationId {
+    pub(crate) fn parse(id: &str) -> Option<Self> {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return None;
+        }
+        HeaderValue::from_str(id).ok().map(Self)
     }
-    id.bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        .then_some(id)
+
+    fn from_request(headers: &HeaderMap) -> Self {
+        let mut values = headers.get_all(&HEADER).iter();
+        if let Some(value) = values.next()
+            && values.next().is_none()
+            && let Ok(raw) = value.to_str()
+            && let Some(id) = Self::parse(raw.trim())
+        {
+            return id;
+        }
+        Self(HeaderValue::from(rand::random::<u64>()))
+    }
+
+    /// Replace any previous value so the next hop sees exactly one ID.
+    pub(crate) fn apply(&self, headers: &mut HeaderMap) {
+        headers.insert(&HEADER, self.0.clone());
+    }
 }
 
 /// Establish correlation before tracing, authentication and timeouts (L02, slides 25-26).
 pub(crate) async fn correlate(mut request: Request, next: Next) -> Response {
-    let (request_id, value) = accepted_id(request.headers())
-        .and_then(|id| {
-            HeaderValue::from_str(id)
-                .ok()
-                .map(|value| (id.to_owned(), value))
-        })
-        .unwrap_or_else(|| {
-            let id = rand::random::<u64>();
-            (id.to_string(), HeaderValue::from(id))
-        });
-
-    // Keep the header, typed context and log span consistent (L25, slides 13-14).
-    request.headers_mut().insert(&HEADER, value.clone());
+    let id = CorrelationId::from_request(request.headers());
+    let request_id = String::from_utf8_lossy(id.0.as_bytes()).into_owned();
+    id.apply(request.headers_mut());
     let span = tracing::info_span!(target: "inventory_orders::context", "http_request", request_id = %request_id, method = %request.method());
     request
         .extensions_mut()
@@ -50,7 +65,7 @@ pub(crate) async fn correlate(mut request: Request, next: Next) -> Response {
     async move {
         let started = std::time::Instant::now();
         let mut response = next.run(request).await;
-        response.headers_mut().insert(&HEADER, value);
+        id.apply(response.headers_mut());
         tracing::info!(
             event = "request_completed",
             elapsed_ms = started.elapsed().as_millis() as u64,
