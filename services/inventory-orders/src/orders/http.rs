@@ -15,6 +15,7 @@ use crate::auth::AuthenticatedCustomer;
 use crate::domain::{CustomerId, HoldId, OrderId};
 use crate::error::{self, Problem, Result};
 use crate::holds::http::{etag, idempotency_key};
+use crate::request_id::RequestContext;
 use crate::{App, body};
 
 use super::service::{create_order, get_customer_order};
@@ -43,6 +44,7 @@ fn created(order: OrderId) -> Response {
 /// Creates an order from the authenticated customer's hold.
 pub(crate) async fn create(
     State(app): State<Arc<App>>,
+    Extension(context): Extension<RequestContext>,
     Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
     headers: HeaderMap,
     payload: std::result::Result<Json<CreateOrder>, JsonRejection>,
@@ -51,7 +53,14 @@ pub(crate) async fn create(
     let request = body(payload)?;
     let hold = HoldId::parse(&request.hold_id)
         .ok_or(Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
-    let order = create_order(&app.db, &CustomerId::new(customer), &key, hold).await?;
+    let order = create_order(
+        &app.db,
+        &CustomerId::new(customer),
+        &key,
+        hold,
+        &context.request_id,
+    )
+    .await?;
     Ok(created(order))
 }
 

@@ -158,6 +158,7 @@ pub(crate) async fn order_of(db: &PgPool, hold: &Value, key: &str) -> Result<i64
         &CustomerId::new("customer-1"),
         &RequestKey::unchecked(key),
         HoldId::new(hold_number(hold)),
+        "test-order-request",
     )
     .await
     .map(OrderId::number)

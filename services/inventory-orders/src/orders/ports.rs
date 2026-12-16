@@ -63,7 +63,11 @@ pub(crate) trait OrderTransaction {
     ) -> Result<(OrderId, DateTime<Utc>), ServiceError>;
 
     /// Saves the order, records the converted hold and keeps its seats claimed for the order.
-    async fn save_order_and_convert_hold(&mut self, order: &Order) -> Result<(), ServiceError>;
+    async fn save_order_and_convert_hold(
+        &mut self,
+        order: &Order,
+        correlation_id: &str,
+    ) -> Result<(), ServiceError>;
 
     async fn save_order_idempotency(
         &mut self,

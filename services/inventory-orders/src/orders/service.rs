@@ -12,6 +12,7 @@ pub(crate) async fn create_order(
     customer: &CustomerId,
     key: &RequestKey,
     hold_id: HoldId,
+    correlation_id: &str,
 ) -> Result<OrderId, ServiceError> {
     let mut tx = orders.begin_order().await?;
     if !tx.try_lock_request(customer, key).await? {
@@ -40,7 +41,9 @@ pub(crate) async fn create_order(
 
     let (order_id, now) = tx.insert_order(hold_id, customer, key).await?;
     let order = Order::awaiting_payment(order_id, &hold, now);
-    tx.save_order_and_convert_hold(&order).await?;
+    // A replay returns above, preserving the original task's correlation ID (L11, L25).
+    tx.save_order_and_convert_hold(&order, correlation_id)
+        .await?;
     tx.save_order_idempotency(customer, key, order_id, now)
         .await?;
     tx.commit().await?;

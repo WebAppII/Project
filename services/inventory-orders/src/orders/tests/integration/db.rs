@@ -315,6 +315,7 @@ async fn holds_and_orders_belong_to_their_customer_only() {
         &CustomerId::new("customer-2"),
         &RequestKey::unchecked("key"),
         HoldId::new(hold_number(&held)),
+        "test-order-request",
     )
     .await;
 
@@ -331,4 +332,36 @@ async fn holds_and_orders_belong_to_their_customer_only() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn upgrading_preserves_tasks_without_an_original_request_id() {
+    let (_container, db) = crate::test_support::empty_database().await;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(6, &db).await.unwrap();
+    let held = held_seat(&db).await;
+    // Use the previous schema's write shape before applying the expansion (L20).
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders (hold_id, customer_id, request_key)
+         VALUES ($1, 'customer-1', 'legacy-key') RETURNING id",
+    )
+    .bind(hold_number(&held))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO start_payment_tasks (order_id) VALUES ($1)")
+        .bind(order_id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    migrations.run(&db).await.unwrap();
+    let original: Option<String> =
+        sqlx::query_scalar("SELECT correlation_id FROM start_payment_tasks WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(original, None);
 }

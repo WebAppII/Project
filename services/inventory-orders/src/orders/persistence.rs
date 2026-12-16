@@ -132,6 +132,7 @@ async fn save_order_and_convert_hold(
     order: &Value,
     session: &str,
     hold_id: i64,
+    correlation_id: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE orders SET response=$2 WHERE id=$1")
         .bind(order_id)
@@ -150,8 +151,10 @@ async fn save_order_and_convert_hold(
         .execute(&mut **tx)
         .await?;
 
-    sqlx::query("INSERT INTO start_payment_tasks (order_id) VALUES ($1)")
+    // Persist the originating request ID with the task in the order transaction (L19, L25).
+    sqlx::query("INSERT INTO start_payment_tasks (order_id, correlation_id) VALUES ($1, $2)")
         .bind(order_id)
+        .bind(correlation_id)
         .execute(&mut **tx)
         .await?;
 
@@ -248,13 +251,18 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         Ok((OrderId::new(id), now))
     }
 
-    async fn save_order_and_convert_hold(&mut self, order: &Order) -> Result<(), ServiceError> {
+    async fn save_order_and_convert_hold(
+        &mut self,
+        order: &Order,
+        correlation_id: &str,
+    ) -> Result<(), ServiceError> {
         Ok(save_order_and_convert_hold(
             self,
             order.order_id.number(),
             &encode(order)?,
             order.session_id.as_str(),
             order.hold_id.number(),
+            correlation_id,
         )
         .await?)
     }
