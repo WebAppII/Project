@@ -37,7 +37,9 @@ struct App {
     verifier: JwtVerifier,
 }
 
-/// Accepts API version 1.0 or an omitted version header.
+/// Validates the X-API-Version header (L11, ADR-006).
+/// Version 1.0 is the default when the header is omitted.
+/// Unsupported versions return 400 Bad Request.
 fn version(headers: &HeaderMap) -> Result<()> {
     if headers
         .get("x-api-version")

@@ -13,7 +13,7 @@ serde_json = "1.0.154"
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "postgres", "macros", "migrate", "chrono"] }
 tokio = { version = "1.53", features = ["full"] }
 tracing = "0.1.44"
-validator = "0.21.0"
+validator = { version = "0.21.0", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 tower-http = { version = "0.6", features = ["catch-panic", "cors"] }
@@ -27,6 +27,6 @@ testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
 tower = { version = "0.5.3", features = ["util"] }
 tokio = { version = "1.53", features = ["test-util"] }
 
-# L08: unwrap() turns a case into a bug, so it is allowed only in tests (clippy.toml), enforced in CI
+# L08: unwrap() is forbidden outside tests and enforced by Clippy in CI.
 [lints.clippy]
 unwrap_used = "deny"
