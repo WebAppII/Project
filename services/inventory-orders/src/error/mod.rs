@@ -120,6 +120,11 @@ impl IntoResponse for Problem {
 
 /// Renders attached problems as `application/problem+json`, using the request path as the instance.
 pub(crate) async fn render_problems(request: axum::extract::Request, next: Next) -> Response {
+    // Read the context before handing ownership of the request to the next layer (L12).
+    let context = request
+        .extensions()
+        .get::<crate::request_id::RequestContext>()
+        .cloned();
     let instance = request.uri().path().to_owned();
     let mut response = next.run(request).await;
     let Some(Problem {
@@ -141,6 +146,10 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
         "instance": instance,
         "code": class.code
     });
+    // Keep the request path in instance and expose the correlation ID separately (L13, L25).
+    if let Some(context) = context {
+        body["requestId"] = json!(context.request_id);
+    }
     if !errors.is_empty() {
         body["errors"] = errors
             .iter()
