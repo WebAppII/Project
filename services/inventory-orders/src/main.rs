@@ -1,6 +1,7 @@
 //! Starts Inventory & Orders, applies database migrations, and configures the HTTP routes.
 
 mod auth;
+mod cleanup;
 mod config;
 mod cors;
 mod domain;
@@ -122,11 +123,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 biased;
                 () = cleanup_shutdown.cancelled() => break,
                 _ = interval.tick() => {
-                    if let Err(error) =
-                        store::purge_expired_idempotency_keys(&cleanup_db).await
-                    {
-                        tracing::warn!(%error, "Could not purge expired idempotency keys");
-                    }
+                    cleanup::run_once(&cleanup_db).await;
                 }
             }
         }
