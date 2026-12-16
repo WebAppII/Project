@@ -42,16 +42,21 @@ pub(crate) async fn correlate(mut request: Request, next: Next) -> Response {
 
     // Keep the header, typed context and log span consistent (L25, slides 13-14).
     request.headers_mut().insert(&HEADER, value.clone());
-    let span =
-        tracing::info_span!("http_request", request_id = %request_id, method = %request.method());
+    let span = tracing::info_span!(target: "inventory_orders::context", "http_request", request_id = %request_id, method = %request.method());
     request
         .extensions_mut()
         .insert(RequestContext { request_id });
 
     async move {
+        let started = std::time::Instant::now();
         let mut response = next.run(request).await;
         response.headers_mut().insert(&HEADER, value);
-        tracing::info!(status = response.status().as_u16(), "Request completed");
+        tracing::info!(
+            event = "request_completed",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            status = response.status().as_u16(),
+            "Request completed"
+        );
         response
     }
     .instrument(span)

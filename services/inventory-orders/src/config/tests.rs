@@ -187,3 +187,15 @@ fn origin_patterns_need_a_scheme_and_a_host_without_path() {
         assert!(!valid_origin_pattern(invalid), "{invalid}");
     }
 }
+
+#[test]
+fn logging_configuration_is_validated_at_startup() {
+    use crate::logging::LogFormat;
+    let defaults = config(&[DATABASE]).unwrap();
+    assert_eq!(defaults.log_format, LogFormat::Pretty);
+    let production = config(&[DATABASE, ("LOG_FORMAT", "json"), ("RUST_LOG", "warn")]).unwrap();
+    assert_eq!(production.log_format, LogFormat::Json);
+    assert!(production.log_filter.to_string().contains("warn"));
+    assert!(config(&[DATABASE, ("LOG_FORMAT", "invalid")]).is_err());
+    assert!(config(&[DATABASE, ("RUST_LOG", "sqlx=debug")]).is_err());
+}

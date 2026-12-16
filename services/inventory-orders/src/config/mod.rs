@@ -5,6 +5,8 @@
 //!
 //! | Variable                | Default                                                        | Rule                                |
 //! |-------------------------|----------------------------------------------------------------|-------------------------------------|
+//! | `LOG_FORMAT` | `pretty` | pretty or json |
+//! | `RUST_LOG` | `info` | level and optional inventory_orders module overrides |
 //! | `PORT`                  | `8082`                                                         | 1-65535                             |
 //! | `DATABASE_URL`          | required                                                       | `postgres://` or `postgresql://`    |
 //! | `DB_MAX_CONNECTIONS`    | `12`                                                           | 1-100                               |
@@ -32,6 +34,8 @@ const DEFAULT_CORS_MAX_AGE_SECONDS: u64 = 3600;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Config {
+    pub log_format: crate::logging::LogFormat,
+    pub log_filter: tracing_subscriber::EnvFilter,
     pub port: u16,
     pub database: DatabaseConfig,
     pub request_timeout: Duration,
@@ -116,6 +120,19 @@ impl Config {
             errors: Vec::new(),
         };
 
+        use crate::logging::{LogFormat, levels};
+        let log_format = match reader.text("LOG_FORMAT", "pretty").as_str() {
+            "pretty" => LogFormat::Pretty,
+            "json" => LogFormat::Json,
+            _ => {
+                reader.error("LOG_FORMAT", "expected pretty or json");
+                LogFormat::Pretty
+            }
+        };
+        let log_filter = levels(&reader.text("RUST_LOG", "info"));
+        if log_filter.is_none() {
+            reader.error("RUST_LOG", "expected levels for inventory_orders modules");
+        }
         let port = reader.number("PORT", DEFAULT_PORT, 1, u16::MAX);
         let url = reader.required("DATABASE_URL");
         if let Some(url) = &url
@@ -166,10 +183,15 @@ impl Config {
             86_400,
         );
 
+        let Some(log_filter) = log_filter else {
+            return Err(ConfigError(reader.errors));
+        };
         if !reader.errors.is_empty() {
             return Err(ConfigError(reader.errors));
         }
         Ok(Self {
+            log_format,
+            log_filter,
             port,
             database: DatabaseConfig {
                 url: url.unwrap_or_default(),

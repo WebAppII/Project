@@ -100,5 +100,7 @@ pub(crate) async fn place_hold(
     tx.save_hold_idempotency(session, customer, key, hold_id, now)
         .await?;
     tx.commit().await?;
+    // Emit only for a committed creation, never for a replay (L11, L25).
+    tracing::info!(event = "hold_created", hold_id = %hold.hold_id, "Creation committed");
     Ok(hold)
 }

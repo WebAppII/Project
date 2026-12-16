@@ -182,13 +182,9 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
 
 /// Turns a panic in a handler into an opaque 500 problem document (L13: `CatchPanicLayer`),
 /// so the process keeps serving and the client only learns the failure class.
-pub(crate) fn panic_to_problem(panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
-    let message = panic
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or("unknown panic");
-    tracing::error!(panic_message = %message, "Handler panicked");
+pub(crate) fn panic_to_problem(_panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    // Never log a panic payload: it may contain request data (L25, slides 8-9).
+    tracing::error!(event = "handler_panicked", backtrace = %std::backtrace::Backtrace::force_capture(), "Handler panicked");
     Problem::new(&INTERNAL_ERROR, "An unexpected internal error occurred").into_response()
 }
 
@@ -287,7 +283,16 @@ impl From<ServiceError> for Problem {
                 "Timed out waiting for a database connection",
             ),
             Database(error) => {
-                tracing::error!(error = ?error, "Database operation failed");
+                let kind = if error.is::<sqlx::Error>() {
+                    "sqlx"
+                } else {
+                    "stored_data"
+                };
+                tracing::error!(
+                    event = "database_failed",
+                    error_kind = kind,
+                    "Database operation failed"
+                );
                 Self::new(&INTERNAL_ERROR, "An unexpected internal error occurred")
             }
         }

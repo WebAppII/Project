@@ -8,6 +8,7 @@ mod domain;
 mod error;
 mod holds;
 mod inventory;
+mod logging;
 mod orders;
 mod request_id;
 mod router;
@@ -83,7 +84,7 @@ fn price(amount: &str, currency: &str) -> Option<u64> {
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // Every environment-dependent value is read and validated here, before anything starts (L06, L10)
     let config = Config::from_env()?;
-    tracing_subscriber::fmt::init();
+    logging::init(config.log_format, config.log_filter)?;
 
     let db = PgPoolOptions::new()
         .max_connections(config.database.max_connections)
@@ -106,7 +107,11 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .await
         .expect("Could not bind TCP listener");
 
-    println!("Inventory & Orders listening on {address}");
+    tracing::info!(
+        event = "server_started",
+        port = address.port(),
+        "Inventory & Orders listening"
+    );
 
     // Stop the HTTP server and the cleanup task together (L09).
     let shutdown = tokio_util::sync::CancellationToken::new();
@@ -170,5 +175,5 @@ async fn shutdown_signal() {
         () = ctrl_c => {},
         () = terminate => {},
     }
-    println!("Shutdown signal received, draining in-flight requests");
+    tracing::info!(event = "shutdown_started", "Draining in-flight requests");
 }

@@ -47,6 +47,8 @@ pub(crate) async fn create_order(
     tx.save_order_idempotency(customer, key, order_id, now)
         .await?;
     tx.commit().await?;
+    // Emit only for a committed creation, never for a replay (L11, L25).
+    tracing::info!(event = "order_created", order_id = %order_id, "Creation committed");
     Ok(order_id)
 }
 

@@ -1,22 +1,8 @@
 //! Verify correlation across independent runs without waiting for the hourly timer (L21, L22).
 
 use super::run_once;
-use std::sync::{Arc, Mutex};
+use crate::test_support::LogBuffer;
 use tracing::instrument::WithSubscriber;
-
-#[derive(Clone, Default)]
-struct LogBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogBuffer {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(data);
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -38,7 +24,7 @@ async fn each_run_has_its_own_id_even_when_the_database_is_unavailable() {
     .with_subscriber(subscriber)
     .await;
 
-    let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    let output = logs.contents();
     let ids: Vec<_> = output
         .lines()
         .filter(|line| line.contains("Cleanup started"))

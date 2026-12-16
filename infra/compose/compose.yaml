@@ -70,6 +70,8 @@ services:
     restart: unless-stopped
     environment:
       PORT: 8082
+      LOG_FORMAT: "${INVENTORY_LOG_FORMAT:-json}"
+      RUST_LOG: "${INVENTORY_RUST_LOG:-info}"
       DATABASE_URL: postgres://${INVENTORY_DB_USER:-inventory}:${INVENTORY_DB_PASSWORD:-password}@inventory-db:5432/${INVENTORY_DB_NAME:-inventory_db}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
