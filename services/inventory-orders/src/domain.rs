@@ -243,7 +243,7 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
-    /// The same hold in [state], with the version of that state.
+    /// The same hold in `state`, with the version of that state.
     pub(crate) fn in_state(mut self, state: HoldState) -> Self {
         self.state = state;
         self.version = state.version();
@@ -312,7 +312,7 @@ pub(crate) struct Order {
 }
 
 impl Order {
-    /// The order created from [hold], which has just been converted: it keeps the prices of the hold,
+    /// The order created from `hold`, which has just been converted: it keeps the prices of the hold,
     /// awaits payment, and no payment has started yet.
     pub(crate) fn awaiting_payment(order_id: OrderId, hold: &Hold, now: DateTime<Utc>) -> Self {
         let items = hold

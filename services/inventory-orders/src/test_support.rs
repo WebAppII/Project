@@ -1,14 +1,26 @@
-//! Fixtures shared by `contract_tests.rs` and `db_tests.rs`.
+//! Shared fixtures for HTTP contract and PostgreSQL integration tests (L21, L22).
 //!
 //! - Each database test starts its own PostgreSQL container, which is removed when dropped (Lab03b).
 //!   `database()` applies all migrations; `empty_database()` lets migration tests apply them in stages.
 //! - Fixtures use fixed dates for open and closed sales windows (L21).
 //!   The service checks those windows against the current PostgreSQL time.
 
+use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
+use crate::holds::service::place_hold;
+use crate::orders::service::create_order;
+use crate::{App, router};
+use crate::{service::ServiceError, store};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, Response},
+};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::time::Duration as StdDuration;
 use testcontainers::{ContainerAsync, ImageExt, core::IntoContainerPort, runners::AsyncRunner};
 use testcontainers_modules::postgres::Postgres;
+use tower::ServiceExt;
 
 /// A migrated PostgreSQL 18 of its own; keep the container in a variable until the end of the test.
 pub(crate) async fn database() -> (ContainerAsync<Postgres>, PgPool) {
@@ -50,12 +62,12 @@ pub(crate) fn unreachable_database() -> PgPool {
         .expect("a lazy pool is created without connecting")
 }
 
-/// The identifier of the seat number [index] in the fixtures: `seat-01`, `seat-02`, ...
+/// The identifier of the seat number `index` in the fixtures: `seat-01`, `seat-02`, ...
 pub(crate) fn seat(index: usize) -> String {
     format!("seat-{index:02}")
 }
 
-/// An inventory of [seat_count] seats at 12.00 EUR whose sales are open (2000 to 2100).
+/// An inventory of `seat_count` seats at 12.00 EUR whose sales are open (2000 to 2100).
 pub(crate) fn open_inventory(seat_count: usize) -> Value {
     inventory(
         seat_count,
@@ -65,7 +77,7 @@ pub(crate) fn open_inventory(seat_count: usize) -> Value {
     )
 }
 
-/// An inventory of [seat_count] seats whose sales closed in 2001.
+/// An inventory of `seat_count` seats whose sales closed in 2001.
 pub(crate) fn closed_inventory(seat_count: usize) -> Value {
     inventory(
         seat_count,
@@ -103,4 +115,141 @@ pub(crate) fn hold_number(hold: &Value) -> i64 {
         .and_then(|id| id.strip_prefix("hold_"))
         .and_then(|id| id.parse().ok())
         .expect("a hold response has an id of the form hold_<n>")
+}
+
+pub(crate) async fn provisioned(db: &PgPool, session: &str, configuration: &Value) {
+    assert!(
+        store::insert_configuration(db, session, configuration)
+            .await
+            .unwrap()
+    );
+}
+
+pub(crate) async fn hold(
+    db: &PgPool,
+    session: &str,
+    customer: &str,
+    key: &str,
+    seats: &[String],
+) -> Result<Value, ServiceError> {
+    let hold = place_hold(
+        db,
+        &SessionId::new(session),
+        &CustomerId::new(customer),
+        &RequestKey::unchecked(key),
+        seats.iter().cloned().map(SeatId::new).collect(),
+    )
+    .await?;
+    // Assertions read the hold as clients do: its published JSON
+    Ok(serde_json::to_value(hold).unwrap())
+}
+
+/// Holds one seat for `customer-1` on `session-main` (3 open seats) and returns the hold.
+pub(crate) async fn held_seat(db: &PgPool) -> Value {
+    provisioned(db, "session-main", &open_inventory(3)).await;
+    hold(db, "session-main", "customer-1", "hold-key", &[seat(1)])
+        .await
+        .unwrap()
+}
+
+pub(crate) async fn order_of(db: &PgPool, hold: &Value, key: &str) -> Result<i64, ServiceError> {
+    create_order(
+        db,
+        &CustomerId::new("customer-1"),
+        &RequestKey::unchecked(key),
+        HoldId::new(hold_number(hold)),
+    )
+    .await
+    .map(OrderId::number)
+}
+
+pub(crate) const HOLD_KEY: &str = "11111111-1111-4111-8111-111111111111";
+pub(crate) const ORDER_KEY: &str = "22222222-2222-4222-8222-222222222222";
+
+/// The router over `db`, with the bearer tokens of a customer, of another customer and of Catalogue.
+pub(crate) struct Client {
+    pub(crate) app: Router,
+    pub(crate) customer: String,
+    pub(crate) other_customer: String,
+    pub(crate) provisioner: String,
+}
+
+pub(crate) async fn client(db: PgPool) -> Client {
+    let (verifier, customer, other_customer, provisioner) =
+        crate::auth::tests::router_test_credentials().await;
+    Client {
+        // Timeouts are tested in error/tests.rs: here a slow container must not turn a request into a 503
+        app: router(
+            App { db, verifier },
+            StdDuration::from_secs(30),
+            &crate::config::CorsConfig::default(),
+        ),
+        customer,
+        other_customer,
+        provisioner,
+    }
+}
+
+impl Client {
+    pub(crate) async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        idempotency_key: Option<&str>,
+        payload: Option<Value>,
+    ) -> Response<Body> {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        if let Some(key) = idempotency_key {
+            builder = builder.header("idempotency-key", key);
+        }
+        let body = match payload {
+            Some(payload) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(payload.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.app
+            .clone()
+            .oneshot(builder.body(body).unwrap())
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn provision(&self, session: &str, configuration: Value) -> Response<Body> {
+        let uri = format!("/internal/sessions/{session}/inventory");
+        self.send(
+            "PUT",
+            &uri,
+            Some(&self.provisioner),
+            None,
+            Some(configuration),
+        )
+        .await
+    }
+
+    pub(crate) async fn hold(&self, session: &str, seat_id: &str) -> Response<Body> {
+        let uri = format!("/sessions/{session}/holds");
+        let payload = json!({"seatIds": [seat_id]});
+        self.send(
+            "POST",
+            &uri,
+            Some(&self.customer),
+            Some(HOLD_KEY),
+            Some(payload),
+        )
+        .await
+    }
+
+    pub(crate) async fn get(&self, uri: &str, token: Option<&str>) -> Response<Body> {
+        self.send("GET", uri, token, None, None).await
+    }
+}
+
+pub(crate) async fn json_of(response: Response<Body>) -> Value {
+    serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
 }

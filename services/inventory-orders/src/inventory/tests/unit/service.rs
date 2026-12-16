@@ -1,9 +1,9 @@
 //! Unit tests for inventory validation, provisioning, and error conversion (L15, L21).
-//! PostgreSQL integration tests live in `db_tests.rs`.
+//! PostgreSQL integration tests live in `integration/db.rs`.
 
-use super::ports::InventoryStore;
-use super::service::{SessionInventory, provision_inventory, validate_configuration};
 use crate::domain::SessionId;
+use crate::inventory::ports::InventoryStore;
+use crate::inventory::service::{SessionInventory, provision_inventory, validate_configuration};
 use crate::service::ServiceError;
 use serde_json::{Value, json};
 
@@ -44,12 +44,12 @@ fn converts_database_errors_to_service_errors() {
     ));
 }
 
-/// The configuration bound from [value], as the handler binds the request body.
+/// The configuration bound from `value`, as the handler binds the request body.
 fn parse(value: Value) -> SessionInventory {
     serde_json::from_value(value).expect("the fixture has the shape of a configuration")
 }
 
-/// The (field, code) pairs reported for [value], in the order of the `errors` member.
+/// The (field, code) pairs reported for `value`, in the order of the `errors` member.
 fn violations(value: Value) -> Vec<(String, &'static str)> {
     validate_configuration(&parse(value))
         .expect_err("the configuration should be refused")
