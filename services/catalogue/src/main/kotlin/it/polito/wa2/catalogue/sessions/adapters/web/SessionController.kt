@@ -1,6 +1,7 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
+import it.polito.wa2.catalogue.common.adapters.web.CorrelationIdFilter
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
@@ -132,6 +133,8 @@ class SessionController(
                     sessionId = parseSessionId(sessionId),
                     rawIdempotencyKey = idempotencyKey,
                     expectedVersion = expectedVersion,
+                    // Kept with the outbox task, so the background provisioning is traced to this request
+                    correlationId = CorrelationIdFilter.currentRequestId(),
                 ).value
 
         // Both the first execution and a replay answer 202: the replay returns the recorded outcome

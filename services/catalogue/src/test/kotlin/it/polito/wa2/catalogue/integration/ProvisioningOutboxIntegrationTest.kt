@@ -125,13 +125,68 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
         assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) })
 
-        inTx { outboxPort.enqueuePending(session) }
+        inTx { outboxPort.enqueuePending(session, "req-retry") }
 
         val rows = jdbc.queryForList(
             "select status, attempt_count, last_error from session_provisioning_outbox where session_id = ?",
             session.value
         )
         assertEquals(listOf(mapOf("status" to "PENDING", "attempt_count" to 0, "last_error" to null)), rows)
+    }
+
+    @Test
+    fun `a claimed task carries the correlation id of the request that enqueued it`() {
+        val session = dueTasks(1).single()
+
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        assertEquals("req-${session.value}", task.correlationId)
+        assertEquals("req-${session.value}", correlationIdOf(session))
+    }
+
+    @Test
+    fun `a task retried after a failure keeps its correlation id`() {
+        val session = dueTasks(1).single()
+        val first = assertNotNull(inTx { outboxPort.claimNextPending() })
+        assertEquals(OutboxStatus.PENDING, inTx { outboxPort.recordFailure(first.outboxId, "inventory down", 3) })
+        makeDue(first)
+
+        val retried = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        assertEquals(first.outboxId, retried.outboxId)
+        assertEquals("req-${session.value}", retried.correlationId)
+    }
+
+    @Test
+    fun `a task reclaimed after its lease expired keeps its correlation id`() {
+        val session = dueTasks(1).single()
+        val first = assertNotNull(inTx { outboxPort.claimNextPending() })
+        makeDue(first)
+
+        val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        assertEquals("req-${session.value}", reclaimed.correlationId)
+    }
+
+    @Test
+    fun `enqueueing a session again records the correlation id of the new request`() {
+        val session = dueTasks(1).single()
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+        inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) }
+
+        inTx { outboxPort.enqueuePending(session, "req-second-publication") }
+
+        assertEquals("req-second-publication", correlationIdOf(session))
+    }
+
+    @Test
+    fun `a task written before correlation ids were recorded is claimed without one`() {
+        val session = dueTasks(1).single()
+        jdbc.update("update session_provisioning_outbox set correlation_id = null where session_id = ?", session.value)
+
+        val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        assertNull(task.correlationId)
     }
 
     @Test
@@ -196,7 +251,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val event = anEvent()
         return List(count) {
             val sessionId = aSession(event, venue, plan).sessionId
-            inTx { outboxPort.enqueuePending(sessionId) }
+            inTx { outboxPort.enqueuePending(sessionId, "req-${sessionId.value}") }
             // The claim compares next_attempt_at with the database clock: moving it into the past keeps the
             // tests independent of any drift between the JVM clock and the clock of the Docker VM
             jdbc.update(
@@ -206,6 +261,13 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
             sessionId
         }
     }
+
+    private fun correlationIdOf(session: SessionId): String? =
+        jdbc.queryForObject(
+            "select correlation_id from session_provisioning_outbox where session_id = ?",
+            String::class.java,
+            session.value
+        )
 
     private fun makeDue(task: ProvisioningOutboxTask) {
         jdbc.update(

@@ -44,5 +44,8 @@ class CorrelationIdFilter : OncePerRequestFilter() {
         const val REQUEST_ID_HEADER = "X-Request-Id"
         const val REQUEST_ID_MDC_KEY = "requestId"
         private const val MAX_LENGTH = 128
+
+        /** Correlation id of the request handled by the current thread, or `null` outside a request. */
+        fun currentRequestId(): String? = MDC.get(REQUEST_ID_MDC_KEY)
     }
 }

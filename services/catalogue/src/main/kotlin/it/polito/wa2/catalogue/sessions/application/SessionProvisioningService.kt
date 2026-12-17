@@ -56,8 +56,9 @@ class SessionProvisioningService(
      */
     fun processSingleTask(task: ProvisioningOutboxTask) {
         val sessionId = task.sessionId
-        // Correlation id for the logs of this task and for the outbound call (L13, L25)
-        MDC.put(REQUEST_ID_MDC_KEY, task.outboxId)
+        // The correlation id of the publication request, restored for the logs of this attempt and
+        // forwarded on the outbound call (L25, L28); tasks enqueued without one use the outbox id
+        MDC.put(REQUEST_ID_MDC_KEY, task.correlationId ?: task.outboxId)
         try {
             val (session, seats) =
                 readTx.execute { loadConfiguration(task) }

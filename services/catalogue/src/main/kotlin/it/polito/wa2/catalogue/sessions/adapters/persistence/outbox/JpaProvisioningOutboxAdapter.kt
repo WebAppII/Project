@@ -26,7 +26,7 @@ class JpaProvisioningOutboxAdapter(
     private val leaseDuration: Duration = properties.provisioningWorker.lease
     private val maxBackoff: Duration = properties.provisioningWorker.maxBackoff
 
-    override fun enqueuePending(sessionId: SessionId) {
+    override fun enqueuePending(sessionId: SessionId, correlationId: String?) {
         val now = clock.instant()
         val existing = outboxRepository.findBySessionId(sessionId.value)
         if (existing == null) {
@@ -38,16 +38,19 @@ class JpaProvisioningOutboxAdapter(
                     attemptCount = 0,
                     nextAttemptAt = now,
                     createdAt = now,
-                    updatedAt = now
+                    updatedAt = now,
+                    correlationId = correlationId
                 )
             )
         } else {
-            // Re-enqueue a previously failed task for a fresh provisioning attempt
+            // Re-enqueue a previously failed task for a fresh provisioning attempt,
+            // traced from now on to the request that asked for it
             existing.status = OutboxStatus.PENDING
             existing.attemptCount = 0
             existing.lastError = null
             existing.nextAttemptAt = now
             existing.updatedAt = now
+            existing.correlationId = correlationId
             outboxRepository.saveAndFlush(existing)
         }
     }
@@ -68,7 +71,8 @@ class JpaProvisioningOutboxAdapter(
         return ProvisioningOutboxTask(
             outboxId = saved.outboxId,
             sessionId = SessionId(saved.sessionId),
-            attemptCount = saved.attemptCount
+            attemptCount = saved.attemptCount,
+            correlationId = saved.correlationId
         )
     }
 

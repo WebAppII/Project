@@ -58,6 +58,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Nested
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
@@ -210,7 +212,7 @@ class SessionServicesTest {
             version: Long = 1,
             caller: Caller = owner,
             session: SessionId = sessionId,
-        ) = inTransaction { service.publishSession(caller, session, KEY, version) }
+        ) = inTransaction { service.publishSession(caller, session, KEY, version, REQUEST_ID) }
 
         private fun storedSession(session: Session) = whenever(sessions.findById(sessionId)).thenReturn(session)
 
@@ -220,7 +222,7 @@ class SessionServicesTest {
 
             assertEquals(SessionStatus.PROVISIONING, published.value.state)
             assertFalse(published.replayed)
-            verify(outbox).enqueuePending(sessionId)
+            verify(outbox).enqueuePending(sessionId, REQUEST_ID)
         }
 
         @Test
@@ -231,7 +233,7 @@ class SessionServicesTest {
 
             assertTrue(replay.replayed)
             assertSame(provisioningSession, replay.value)
-            verify(outbox, never()).enqueuePending(any())
+            verify(outbox, never()).enqueuePending(any(), anyOrNull())
         }
 
         @Test
@@ -336,7 +338,7 @@ class SessionServicesTest {
                     provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS),
                 ),
             )
-        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1)
+        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1, REQUEST_ID)
 
         private fun inventoryFails(error: Exception) = doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
 
@@ -355,6 +357,24 @@ class SessionServicesTest {
             verify(inventory).provisionSessionInventory(provisioningSession, listOf(seat))
             verify(outbox).markCompleted(task.outboxId)
             assertEquals(SessionStatus.READY, savedState())
+        }
+
+        /** Correlation id in the MDC while Inventory & Orders is called, i.e. the one the client forwards. */
+        private fun correlationIdSeenByInventory(task: ProvisioningOutboxTask): String? {
+            var seen: String? = null
+            doAnswer { seen = MDC.get("requestId") }.whenever(inventory).provisionSessionInventory(any(), any())
+            service.processSingleTask(task)
+            return seen
+        }
+
+        @Test
+        fun `a task runs under the correlation id of the request that enqueued it`() {
+            assertEquals(REQUEST_ID, correlationIdSeenByInventory(task))
+        }
+
+        @Test
+        fun `a task enqueued without a correlation id runs under its outbox id`() {
+            assertEquals("outbox-1", correlationIdSeenByInventory(task.copy(correlationId = null)))
         }
 
         @Test
@@ -496,5 +516,6 @@ class SessionServicesTest {
 
     private companion object {
         const val MAX_ATTEMPTS = 2
+        const val REQUEST_ID = "req-publication-1"
     }
 }

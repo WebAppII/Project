@@ -43,6 +43,8 @@ class SessionPublicationService(
      * @param caller identity of the caller; idempotency keys are scoped to it.
      * @param expectedVersion the version the client expects (from `If-Match`); a mismatch throws
      * [ConcurrentModificationException].
+     * @param correlationId id of the current request, stored with the outbox task so that the
+     * background provisioning keeps it (L25, L28); `null` when the request has none.
      */
     @Transactional
     fun publishSession(
@@ -50,6 +52,7 @@ class SessionPublicationService(
         sessionId: SessionId,
         rawIdempotencyKey: String?,
         expectedVersion: Long,
+        correlationId: String?,
     ): IdempotentResult<Session> {
         val scope =
             idempotentCommands.scope(
@@ -88,7 +91,7 @@ class SessionPublicationService(
                 }
                 throw ex
             }
-        outboxPort.enqueuePending(sessionId)
+        outboxPort.enqueuePending(sessionId, correlationId)
         idempotencyPort.saveResult(scope, requestHash, savedSession, validSince)
         return IdempotentResult(savedSession, replayed = false)
     }
