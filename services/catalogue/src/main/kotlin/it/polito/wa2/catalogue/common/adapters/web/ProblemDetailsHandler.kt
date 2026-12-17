@@ -13,7 +13,6 @@ import it.polito.wa2.catalogue.idempotency.application.MissingOrInvalidIdempoten
 import it.polito.wa2.catalogue.sessions.domain.InvalidSessionStateTransitionException
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
-import org.slf4j.event.Level
 import org.springframework.beans.TypeMismatchException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -34,7 +33,8 @@ import java.sql.SQLTransientConnectionException
 
 /**
  * Maps Spring MVC exceptions to RFC 9457 problem documents with a stable `code` (L13).
- * Status code, problem type and log level are decided once per failure class, never in controllers.
+ * Status code, problem type and log level are decided once per failure class in [ProblemTypes], never in
+ * controllers: this class only maps each exception to its failure class.
  * Framework failures (binding, unsupported method, unreadable body, unknown route, ...) are handled by
  * [ResponseEntityExceptionHandler] and enriched with the same members.
  */
@@ -44,69 +44,54 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
 
     // ---- client-owned failures -------------------------------------------------------------
 
-    /** One problem class per resource: `session-not-found`, `venue-not-found`, `seating-plan-not-found`, ... */
+    /** One problem class per resource, see [ProblemTypes.notFound]. */
     @ExceptionHandler(ResourceNotFoundException::class)
     fun resourceNotFound(
         ex: ResourceNotFoundException,
         request: HttpServletRequest,
-    ): ResponseEntity<ProblemDetail> {
-        val slug =
-            ex.resource
-                .trim()
-                .lowercase()
-                .replace(' ', '-')
-        val problemClass =
-            ProblemClass(
-                HttpStatus.NOT_FOUND,
-                "$slug-not-found",
-                "${ex.resource} not found",
-                "${slug.replace('-', '_')}_not_found",
-                Level.DEBUG,
-            )
-        return problem(problemClass, ex, request)
-    }
+    ) = problem(ProblemTypes.notFound(ex.resource), ex, request)
 
     @ExceptionHandler(UnsupportedApiVersionException::class)
     fun unsupportedVersion(
         ex: UnsupportedApiVersionException,
         request: HttpServletRequest,
-    ) = problem(UNSUPPORTED_API_VERSION, ex, request)
+    ) = problem(ProblemTypes.UNSUPPORTED_API_VERSION, ex, request)
 
     @ExceptionHandler(MissingOrInvalidIdempotencyKeyException::class)
     fun invalidIdempotencyKey(
         ex: MissingOrInvalidIdempotencyKeyException,
         request: HttpServletRequest,
-    ) = problem(INVALID_IDEMPOTENCY_KEY, ex, request)
+    ) = problem(ProblemTypes.INVALID_IDEMPOTENCY_KEY, ex, request)
 
     @ExceptionHandler(InvalidRequestParameterException::class)
     fun invalidParameter(
         ex: InvalidRequestParameterException,
         request: HttpServletRequest,
-    ) = problem(INVALID_PARAMETER, ex, request)
+    ) = problem(ProblemTypes.INVALID_PARAMETER, ex, request)
 
     @ExceptionHandler(DomainValidationException::class)
     fun validationFailed(
         ex: DomainValidationException,
         request: HttpServletRequest,
-    ) = problem(VALIDATION_FAILED, ex, request)
+    ) = problem(ProblemTypes.VALIDATION_FAILED, ex, request)
 
     @ExceptionHandler(InvalidRequestFieldException::class)
     fun invalidField(
         ex: InvalidRequestFieldException,
         request: HttpServletRequest,
-    ) = problem(VALIDATION_FAILED, ex, request)
+    ) = problem(ProblemTypes.VALIDATION_FAILED, ex, request)
 
     @ExceptionHandler(IdempotencyKeyReusedException::class)
     fun idempotencyKeyReused(
         ex: IdempotencyKeyReusedException,
         request: HttpServletRequest,
-    ) = problem(IDEMPOTENCY_KEY_REUSED, ex, request)
+    ) = problem(ProblemTypes.IDEMPOTENCY_KEY_REUSED, ex, request)
 
     @ExceptionHandler(MissingPreconditionException::class)
     fun preconditionRequired(
         ex: MissingPreconditionException,
         request: HttpServletRequest,
-    ) = problem(PRECONDITION_REQUIRED, ex, request)
+    ) = problem(ProblemTypes.PRECONDITION_REQUIRED, ex, request)
 
     @ExceptionHandler(AuthenticationRequiredException::class)
     fun unauthenticated(
@@ -142,12 +127,12 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         val servletRequest = (request as ServletWebRequest).request
         val response =
             problem(
-                VALIDATION_FAILED,
+                ProblemTypes.VALIDATION_FAILED,
                 ex,
                 servletRequest,
                 detail = "The request body has ${errors.size} invalid field(s)",
             )
-        checkNotNull(response.body).setProperty(ERRORS, errors)
+        checkNotNull(response.body).setProperty(ProblemTypes.ERRORS, errors)
         @Suppress("UNCHECKED_CAST")
         return response as ResponseEntity<Any>
     }
@@ -178,37 +163,37 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     fun invalidTransition(
         ex: InvalidSessionStateTransitionException,
         request: HttpServletRequest,
-    ) = problem(INVALID_STATE_TRANSITION, ex, request)
+    ) = problem(ProblemTypes.INVALID_STATE_TRANSITION, ex, request)
 
     @ExceptionHandler(InvalidEventStateTransitionException::class)
     fun invalidEventTransition(
         ex: InvalidEventStateTransitionException,
         request: HttpServletRequest,
-    ) = problem(INVALID_STATE_TRANSITION, ex, request)
+    ) = problem(ProblemTypes.INVALID_STATE_TRANSITION, ex, request)
 
     @ExceptionHandler(ResourceConflictException::class)
     fun conflict(
         ex: ResourceConflictException,
         request: HttpServletRequest,
-    ) = problem(CONFLICT, ex, request)
+    ) = problem(ProblemTypes.CONFLICT, ex, request)
 
     @ExceptionHandler(EventNotPublishedException::class)
     fun eventNotPublished(
         ex: EventNotPublishedException,
         request: HttpServletRequest,
-    ) = problem(EVENT_NOT_PUBLISHED, ex, request)
+    ) = problem(ProblemTypes.EVENT_NOT_PUBLISHED, ex, request)
 
     @ExceptionHandler(IdempotencyKeyInProgressException::class)
     fun idempotencyKeyInProgress(
         ex: IdempotencyKeyInProgressException,
         request: HttpServletRequest,
-    ) = problem(IDEMPOTENCY_KEY_IN_PROGRESS, ex, request)
+    ) = problem(ProblemTypes.IDEMPOTENCY_KEY_IN_PROGRESS, ex, request)
 
     @ExceptionHandler(ConcurrentModificationException::class)
     fun preconditionFailed(
         ex: ConcurrentModificationException,
         request: HttpServletRequest,
-    ) = problem(PRECONDITION_FAILED, ex, request)
+    ) = problem(ProblemTypes.PRECONDITION_FAILED, ex, request)
 
     // ---- our bugs ----------------------------------------------------------------------------
 
@@ -229,13 +214,13 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         if (connectionUnavailable) {
             log.error("Database connection unavailable on {} {}", request.method, request.requestURI, ex)
             return problem(
-                DATABASE_UNAVAILABLE,
+                ProblemTypes.DATABASE_UNAVAILABLE,
                 request = request,
                 detail = "A database connection is temporarily unavailable",
             )
         }
         log.error("Unhandled exception on {} {}", request.method, request.requestURI, ex)
-        return problem(INTERNAL_ERROR, request = request, detail = "An unexpected internal error occurred")
+        return problem(ProblemTypes.INTERNAL_ERROR, request = request, detail = "An unexpected internal error occurred")
     }
 
     /**
@@ -250,11 +235,11 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         request: WebRequest,
     ): ResponseEntity<Any>? {
         val problem = (body as? ProblemDetail) ?: ProblemDetail.forStatus(statusCode)
-        if (problem.properties?.containsKey(CODE) != true) {
+        if (problem.properties?.containsKey(ProblemTypes.CODE) != true) {
             val (slug, title) = frameworkProblemClass(ex, statusCode)
             problem.type = problemType(slug.replace('_', '-'))
             title?.let { problem.title = it }
-            problem.setProperty(CODE, slug)
+            problem.setProperty(ProblemTypes.CODE, slug)
         }
         // The contract requires `instance` on every problem document, framework failures included
         if (problem.instance == null) {
@@ -274,11 +259,11 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     ): Pair<String, String?> =
         when {
             ex is TypeMismatchException || ex is MissingServletRequestParameterException -> {
-                INVALID_PARAMETER.code to INVALID_PARAMETER.title
+                ProblemTypes.INVALID_PARAMETER.code to ProblemTypes.INVALID_PARAMETER.title
             }
 
             statusCode.value() == HttpStatus.BAD_REQUEST.value() -> {
-                "malformed_request" to "Malformed request"
+                ProblemTypes.MALFORMED_REQUEST.code to ProblemTypes.MALFORMED_REQUEST.title
             }
 
             statusCode.value() == HttpStatus.PAYLOAD_TOO_LARGE.value() -> {
@@ -306,7 +291,7 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
                 type = problemType(problemClass.type)
                 title = problemClass.title
                 instance = URI.create(request.requestURI)
-                setProperty(CODE, problemClass.code)
+                setProperty(ProblemTypes.CODE, problemClass.code)
                 withRequestId()
             }
         return ResponseEntity
@@ -334,77 +319,4 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
             null -> "invalid"
             else -> constraint.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase()
         }
-
-    private companion object {
-        const val CODE = "code"
-        const val ERRORS = "errors"
-
-        val UNSUPPORTED_API_VERSION =
-            ProblemClass(
-                HttpStatus.BAD_REQUEST,
-                "unsupported-api-version",
-                "Unsupported API version",
-                "unsupported_api_version",
-                Level.DEBUG,
-            )
-        val INVALID_IDEMPOTENCY_KEY =
-            ProblemClass(
-                HttpStatus.BAD_REQUEST,
-                "invalid-idempotency-key",
-                "Invalid Idempotency-Key",
-                "invalid_idempotency_key",
-                Level.DEBUG,
-            )
-        val INVALID_PARAMETER =
-            ProblemClass(HttpStatus.BAD_REQUEST, "invalid-parameter", "Invalid request parameter", "invalid_parameter", Level.DEBUG)
-        val VALIDATION_FAILED =
-            ProblemClass(HttpStatus.UNPROCESSABLE_ENTITY, "validation-failed", "Validation failed", "validation_failed", Level.DEBUG)
-        val IDEMPOTENCY_KEY_REUSED =
-            ProblemClass(
-                HttpStatus.UNPROCESSABLE_ENTITY,
-                "idempotency-key-reused",
-                "Idempotency-Key reused",
-                "idempotency_key_reused",
-                Level.DEBUG,
-            )
-        val PRECONDITION_REQUIRED =
-            ProblemClass(
-                HttpStatus.PRECONDITION_REQUIRED,
-                "precondition-required",
-                "Precondition required",
-                "precondition_required",
-                Level.DEBUG,
-            )
-        val INVALID_STATE_TRANSITION =
-            ProblemClass(
-                HttpStatus.CONFLICT,
-                "invalid-state-transition",
-                "Invalid state transition",
-                "invalid_state_transition",
-                Level.INFO,
-            )
-        val CONFLICT = ProblemClass(HttpStatus.CONFLICT, "conflict", "Conflict with the current state", "conflict", Level.INFO)
-        val EVENT_NOT_PUBLISHED =
-            ProblemClass(HttpStatus.CONFLICT, "event-not-published", "Event not published", "event_not_published", Level.INFO)
-        val IDEMPOTENCY_KEY_IN_PROGRESS =
-            ProblemClass(
-                HttpStatus.CONFLICT,
-                "idempotency-key-in-progress",
-                "Request in progress",
-                "idempotency_key_in_progress",
-                Level.INFO,
-            )
-        val PRECONDITION_FAILED =
-            ProblemClass(HttpStatus.PRECONDITION_FAILED, "precondition-failed", "Precondition failed", "precondition_failed", Level.INFO)
-        val DATABASE_UNAVAILABLE =
-            ProblemClass(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "database-unavailable",
-                "Database temporarily unavailable",
-                "database_unavailable",
-                Level.ERROR,
-            )
-        val INTERNAL_ERROR =
-            ProblemClass(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal server error", "internal_error", Level.ERROR)
-    }
 }

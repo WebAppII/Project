@@ -19,11 +19,22 @@ data class ProblemClass(
 )
 
 /**
- * Problem types shared by [ProblemDetailsHandler] and by the components that answer before Spring MVC
- * (security filter chain, request body limit), so every failure uses the same RFC 9457 document (L13).
+ * The catalogue of every RFC 9457 problem type Catalogue answers with (L13), used by [ProblemDetailsHandler]
+ * and by the components that answer before Spring MVC (security filter chain, request body limit), so that
+ * every failure uses the same document. Status, type, title, code and log level of a failure class are
+ * decided here, once; the problem types documented in the OpenAPI contract are the ones listed below.
  */
 object ProblemTypes {
     private const val BASE_URI = "https://api.example.com/problems"
+
+    // ---- extension members ------------------------------------------------------------------
+    // type, title, status, detail and instance are the standard members of RFC 9457; these are ours.
+
+    /** Stable, machine-readable code of the failure class, e.g. `session_not_found`. */
+    const val CODE = "code"
+
+    /** Field violations of an invalid request body, each with `field`, `code` and `detail` (L16). */
+    const val ERRORS = "errors"
 
     /**
      * Member carrying the correlation id of the request, the same value as the `X-Request-Id` response header,
@@ -34,9 +45,106 @@ object ProblemTypes {
     /** Documented URI of the problem type [slug]. */
     fun typeUri(slug: String): URI = URI.create("$BASE_URI/$slug")
 
+    // ---- 400 Bad Request ---------------------------------------------------------------------
+
+    val MALFORMED_REQUEST =
+        ProblemClass(HttpStatus.BAD_REQUEST, "malformed-request", "Malformed request", "malformed_request", Level.DEBUG)
+    val UNSUPPORTED_API_VERSION =
+        ProblemClass(
+            HttpStatus.BAD_REQUEST,
+            "unsupported-api-version",
+            "Unsupported API version",
+            "unsupported_api_version",
+            Level.DEBUG,
+        )
+    val INVALID_IDEMPOTENCY_KEY =
+        ProblemClass(
+            HttpStatus.BAD_REQUEST,
+            "invalid-idempotency-key",
+            "Invalid Idempotency-Key",
+            "invalid_idempotency_key",
+            Level.DEBUG,
+        )
+    val INVALID_PARAMETER =
+        ProblemClass(HttpStatus.BAD_REQUEST, "invalid-parameter", "Invalid request parameter", "invalid_parameter", Level.DEBUG)
+
+    // ---- 401, 403 ----------------------------------------------------------------------------
+
     val UNAUTHORIZED = ProblemClass(HttpStatus.UNAUTHORIZED, "unauthorized", "Authentication required", "unauthorized", Level.DEBUG)
     val FORBIDDEN = ProblemClass(HttpStatus.FORBIDDEN, "forbidden", "Forbidden", "forbidden", Level.INFO)
+
+    // ---- 404 Not Found -----------------------------------------------------------------------
+
+    /** One problem class per resource: `session-not-found`, `venue-not-found`, `seating-plan-not-found`, ... */
+    fun notFound(resource: String): ProblemClass {
+        val slug = resource.trim().lowercase().replace(' ', '-')
+        return ProblemClass(
+            HttpStatus.NOT_FOUND,
+            "$slug-not-found",
+            "$resource not found",
+            "${slug.replace('-', '_')}_not_found",
+            Level.DEBUG,
+        )
+    }
+
+    // ---- 409 Conflict ------------------------------------------------------------------------
+
+    val INVALID_STATE_TRANSITION =
+        ProblemClass(
+            HttpStatus.CONFLICT,
+            "invalid-state-transition",
+            "Invalid state transition",
+            "invalid_state_transition",
+            Level.INFO,
+        )
+    val CONFLICT = ProblemClass(HttpStatus.CONFLICT, "conflict", "Conflict with the current state", "conflict", Level.INFO)
+    val EVENT_NOT_PUBLISHED =
+        ProblemClass(HttpStatus.CONFLICT, "event-not-published", "Event not published", "event_not_published", Level.INFO)
+    val IDEMPOTENCY_KEY_IN_PROGRESS =
+        ProblemClass(
+            HttpStatus.CONFLICT,
+            "idempotency-key-in-progress",
+            "Request in progress",
+            "idempotency_key_in_progress",
+            Level.INFO,
+        )
+
+    // ---- 412, 413, 422, 428 ------------------------------------------------------------------
+
+    val PRECONDITION_FAILED =
+        ProblemClass(HttpStatus.PRECONDITION_FAILED, "precondition-failed", "Precondition failed", "precondition_failed", Level.INFO)
     val CONTENT_TOO_LARGE = ProblemClass(HttpStatus.PAYLOAD_TOO_LARGE, "content-too-large", "Content too large", "content_too_large", Level.INFO)
+    val VALIDATION_FAILED =
+        ProblemClass(HttpStatus.UNPROCESSABLE_ENTITY, "validation-failed", "Validation failed", "validation_failed", Level.DEBUG)
+    val IDEMPOTENCY_KEY_REUSED =
+        ProblemClass(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "idempotency-key-reused",
+            "Idempotency-Key reused",
+            "idempotency_key_reused",
+            Level.DEBUG,
+        )
+    val PRECONDITION_REQUIRED =
+        ProblemClass(
+            HttpStatus.PRECONDITION_REQUIRED,
+            "precondition-required",
+            "Precondition required",
+            "precondition_required",
+            Level.DEBUG,
+        )
+
+    // ---- 5xx: our failures, logged at ERROR --------------------------------------------------
+
+    val INTERNAL_ERROR =
+        ProblemClass(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal server error", "internal_error", Level.ERROR)
+    val DATABASE_UNAVAILABLE =
+        ProblemClass(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "database-unavailable",
+            "Database temporarily unavailable",
+            "database_unavailable",
+            Level.ERROR,
+        )
 }
 
 /**
@@ -63,7 +171,7 @@ class ProblemResponseWriter(
         )
         // CorrelationIdFilter runs before the security chain and the body limit, so the id is already set
         CorrelationIdFilter.currentRequestId()?.let { body[ProblemTypes.REQUEST_ID] = it }
-        body["code"] = problemClass.code
+        body[ProblemTypes.CODE] = problemClass.code
         response.status = problemClass.status.value()
         response.contentType = MediaType.APPLICATION_PROBLEM_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()
