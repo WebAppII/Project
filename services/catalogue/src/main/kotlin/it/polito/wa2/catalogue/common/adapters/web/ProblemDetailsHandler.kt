@@ -260,6 +260,7 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         if (problem.instance == null) {
             (request as? ServletWebRequest)?.request?.requestURI?.let { problem.instance = URI.create(it) }
         }
+        problem.withRequestId()
         log.debug("Framework rejected request with {}: {}", statusCode.value(), ex.message)
         return super.handleExceptionInternal(ex, problem, headers, statusCode, request)
     }
@@ -306,6 +307,7 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
                 title = problemClass.title
                 instance = URI.create(request.requestURI)
                 setProperty(CODE, problemClass.code)
+                withRequestId()
             }
         return ResponseEntity
             .status(problemClass.status)
@@ -314,6 +316,14 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     }
 
     private fun problemType(slug: String) = ProblemTypes.typeUri(slug)
+
+    /**
+     * Adds the correlation id of the request, the link between the problem the client sees and the log
+     * records of the failure (L13): for a 500 it is the only detail the client receives.
+     */
+    private fun ProblemDetail.withRequestId() {
+        CorrelationIdFilter.currentRequestId()?.let { setProperty(ProblemTypes.REQUEST_ID, it) }
+    }
 
     /** Stable API code of a Bean Validation constraint (`NotBlank` -> `required`, `Pattern` -> `invalid_format`). */
     private fun validationCode(constraint: String?): String =

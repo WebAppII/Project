@@ -28,8 +28,13 @@ import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
 import org.springframework.test.web.servlet.put
+import com.jayway.jsonpath.JsonPath
+import org.springframework.test.web.servlet.MockHttpServletRequestDsl
 import java.sql.SQLTransientConnectionException
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 
 /**
  * Verifies RFC 9457 responses with MockMvc (L13).
@@ -51,6 +56,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
+                requestId("req-use-case")
                 jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
             }.andExpect {
                 status { isEqualTo(status) }
@@ -59,6 +65,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 jsonPath("$.code") { value(code) }
                 jsonPath("$.type") { value("https://api.example.com/problems/${code.replace('_', '-')}") }
                 jsonPath("$.instance") { value("/events") }
+                jsonPath("$.requestId") { value("req-use-case") }
             }
     }
 
@@ -71,11 +78,14 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
+                requestId("req-500")
                 jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
             }.andExpect {
                 status { isInternalServerError() }
                 jsonPath("$.code") { value("internal_error") }
                 jsonPath("$.detail") { value("An unexpected internal error occurred") }
+                // The class and the correlation id are all the client gets: the id finds the ERROR record (L13)
+                jsonPath("$.requestId") { value("req-500") }
                 content { string(not(containsString("db-password-42"))) }
             }
     }
@@ -200,10 +210,99 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a safe request id is echoed back on the response`() {
-        mvc.get("/no-such-resource") { header("X-Request-Id", "req-42") }.andExpect {
+        mvc.get("/no-such-resource") { requestId("req-42") }.andExpect {
             header { string("X-Request-Id", "req-42") }
         }
     }
+
+    // ---------------------------------------------------------------- correlation id in the problem document
+
+    @Test
+    fun `a failure detected by Spring MVC carries the request id`() {
+        mvc
+            .post("/events") {
+                asOrganiser()
+                idempotencyKey()
+                requestId("req-malformed")
+                jsonBody("""{"title": "Film",""")
+            }.andExpect {
+                status { isBadRequest() }
+                jsonPath("$.requestId") { value("req-malformed") }
+            }
+        mvc.get("/no-such-resource") { requestId("req-unknown-route") }.andExpect {
+            status { isNotFound() }
+            jsonPath("$.requestId") { value("req-unknown-route") }
+        }
+    }
+
+    @Test
+    fun `an invalid request body carries the request id next to its field errors`() {
+        mvc
+            .post("/events") {
+                asOrganiser()
+                idempotencyKey()
+                requestId("req-invalid-body")
+                jsonBody("""{"title": "", "description": "D", "publicationState": "PUBLISHED"}""")
+            }.andExpect {
+                status { isUnprocessableEntity() }
+                jsonPath("$.errors[0].field") { value("title") }
+                jsonPath("$.requestId") { value("req-invalid-body") }
+            }
+    }
+
+    @Test
+    fun `a request refused by the security chain carries the request id`() {
+        mvc.post("/events") { requestId("req-anonymous") }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.requestId") { value("req-anonymous") }
+        }
+        mvc.post("/events") { bearer("not-a-valid-token"); requestId("req-bad-token") }.andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.requestId") { value("req-bad-token") }
+        }
+        mvc
+            .post("/events") {
+                bearer(CUSTOMER_TOKEN)
+                requestId("req-customer")
+                jsonBody("{}")
+            }.andExpect {
+                status { isForbidden() }
+                jsonPath("$.requestId") { value("req-customer") }
+            }
+    }
+
+    @Test
+    fun `a body refused by the size limit carries the request id`() {
+        mvc
+            .post("/events") {
+                asOrganiser()
+                idempotencyKey()
+                requestId("req-too-large")
+                jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D", "publicationState": "PUBLISHED"}""")
+            }.andExpect {
+                status { isPayloadTooLarge() }
+                jsonPath("$.requestId") { value("req-too-large") }
+            }
+    }
+
+    @Test
+    fun `without a request id from the client the problem carries the generated one`() {
+        val response = mvc.get("/no-such-resource").andReturn().response
+        val generated = assertNotNull(response.getHeader("X-Request-Id"))
+
+        assertEquals(generated, JsonPath.read<String>(response.contentAsString, "$.requestId"))
+    }
+
+    @Test
+    fun `an unsafe request id is replaced in the problem as in the header`() {
+        val response = mvc.get("/no-such-resource") { requestId("bad id;") }.andReturn().response
+        val generated = assertNotNull(response.getHeader("X-Request-Id"))
+
+        assertNotEquals("bad id;", generated)
+        assertEquals(generated, JsonPath.read<String>(response.contentAsString, "$.requestId"))
+    }
+
+    private fun MockHttpServletRequestDsl.requestId(id: String) = header(CorrelationIdFilter.REQUEST_ID_HEADER, id)
 
     companion object {
         @JvmStatic

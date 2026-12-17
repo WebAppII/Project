@@ -1061,6 +1061,12 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         instance: { type: string, format: uri-reference }
+        requestId:
+          type: string
+          description: Correlation identifier returned in the X-Request-Id response header.
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9._-]+$"
         code: { type: string }
         errors:
           { type: array, items: { $ref: "#/components/schemas/FieldError" } }

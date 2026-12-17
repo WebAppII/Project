@@ -25,6 +25,12 @@ data class ProblemClass(
 object ProblemTypes {
     private const val BASE_URI = "https://api.example.com/problems"
 
+    /**
+     * Member carrying the correlation id of the request, the same value as the `X-Request-Id` response header,
+     * so a client that shows the error can quote the id that finds it in the logs (L13).
+     */
+    const val REQUEST_ID = "requestId"
+
     /** Documented URI of the problem type [slug]. */
     fun typeUri(slug: String): URI = URI.create("$BASE_URI/$slug")
 
@@ -48,14 +54,16 @@ class ProblemResponseWriter(
         problemClass: ProblemClass,
         detail: String
     ) {
-        val body = linkedMapOf(
+        val body = linkedMapOf<String, Any>(
             "type" to problemClass.type.let { ProblemTypes.typeUri(it).toString() },
             "title" to problemClass.title,
             "status" to problemClass.status.value(),
             "detail" to detail,
             "instance" to request.requestURI,
-            "code" to problemClass.code
         )
+        // CorrelationIdFilter runs before the security chain and the body limit, so the id is already set
+        CorrelationIdFilter.currentRequestId()?.let { body[ProblemTypes.REQUEST_ID] = it }
+        body["code"] = problemClass.code
         response.status = problemClass.status.value()
         response.contentType = MediaType.APPLICATION_PROBLEM_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()
