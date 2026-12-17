@@ -151,6 +151,51 @@ class CrossServiceE2ETest {
         assertEquals("24.00", text(json(fetchedOrder)["total"]["amount"]))
     }
 
+    /**
+     * Correlation across the asynchronous hop (M4a): the id of the publication request travels through the
+     * Catalogue outbox and its worker to Inventory & Orders, which logs the provisioning call under that id.
+     * The logs are the evidence: they are read from the container of the stack started by Compose.
+     */
+    @Test
+    fun `the publication request id reaches Inventory with the provisioning call`() {
+        val requestId = "e2e-correlation-${UUID.randomUUID()}"
+
+        createAndPublishSession(listOf("seat_c1"), publicationRequestId = requestId)
+
+        val completed = awaitInventoryRequestLog(requestId)
+        assertEquals("PUT", text(completed.path("span").path("method")))
+        assertTrue(completed.path("fields").path("status").asInt() in 200..201, completed.toString())
+    }
+
+    /**
+     * The `request_completed` record Inventory & Orders wrote under [requestId], read with `docker compose logs`.
+     * Polls briefly: the session is READY once Inventory answered, but its log line may still be in flight.
+     */
+    private fun awaitInventoryRequestLog(requestId: String): JsonNode {
+        val composeFile = env("COMPOSE_FILE_PATH", "../../infra/compose/compose.yaml")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var lines = emptyList<String>()
+        while (System.nanoTime() < deadline) {
+            val process =
+                ProcessBuilder("docker", "compose", "-f", composeFile, "logs", "--no-color", "--no-log-prefix", "inventory-orders")
+                    .redirectErrorStream(true)
+                    .start()
+            lines = process.inputStream.bufferedReader().readLines()
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "docker compose logs did not finish")
+            assertEquals(0, process.exitValue(), "docker compose logs failed: ${lines.takeLast(5)}")
+            lines
+                .filter { it.contains(requestId) }
+                .mapNotNull { runCatching { mapper.readTree(it) }.getOrNull() }
+                .firstOrNull {
+                    text(it.path("fields").path("event")) == "request_completed" &&
+                        text(it.path("span").path("request_id")) == requestId
+                }
+                ?.let { return it }
+            Thread.sleep(250)
+        }
+        error("Inventory & Orders logged no request under $requestId (${lines.size} log lines read)")
+    }
+
     @Test
     fun `concurrent holds for one seat produce exactly one order`() {
         val contestedSeat = "seat_01"
@@ -253,7 +298,10 @@ class CrossServiceE2ETest {
         }
     }
 
-    private fun createAndPublishSession(seatIds: List<String>): String {
+    private fun createAndPublishSession(
+        seatIds: List<String>,
+        publicationRequestId: String? = null,
+    ): String {
         val suffix = UUID.randomUUID().toString().take(8)
         val venue =
             send(
@@ -337,6 +385,7 @@ class CrossServiceE2ETest {
                 emptyMap<String, Any>(),
                 idempotencyKey = UUID.randomUUID().toString(),
                 ifMatch = etag,
+                requestId = publicationRequestId,
             )
         assertEquals(202, published.statusCode(), published.body())
 
@@ -360,6 +409,7 @@ class CrossServiceE2ETest {
         body: Any,
         idempotencyKey: String? = null,
         ifMatch: String? = null,
+        requestId: String? = null,
     ): HttpResponse<String> {
         val builder =
             HttpRequest
@@ -370,6 +420,7 @@ class CrossServiceE2ETest {
         if (token != null) builder.header("Authorization", "Bearer $token")
         idempotencyKey?.let { builder.header("Idempotency-Key", it) }
         ifMatch?.let { builder.header("If-Match", it) }
+        requestId?.let { builder.header("X-Request-Id", it) }
         val payload = mapper.writeValueAsString(body)
         builder.header("Content-Type", "application/json")
         builder.method(method, HttpRequest.BodyPublishers.ofString(payload))
