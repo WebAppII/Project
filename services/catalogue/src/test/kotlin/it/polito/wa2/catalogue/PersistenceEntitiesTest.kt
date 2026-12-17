@@ -144,13 +144,13 @@ class PersistenceEntitiesTest {
         assertEquals(listOf(key, "hash", "{}", now), listOf(record.id, record.requestHash, record.responseBody, record.createdAt))
 
         val outbox = SessionProvisioningOutboxEntity(
-            "outbox", "session", OutboxStatus.FAILED, 3, now, "failure", now, now
+            "outbox", "session", OutboxStatus.FAILED, 3, now, "failure", now, now, "request"
         )
         assertEquals(
-            listOf("outbox", "session", OutboxStatus.FAILED, 3, now, "failure", now, now),
+            listOf("outbox", "session", OutboxStatus.FAILED, 3, now, "failure", now, now, "request"),
             listOf(
                 outbox.outboxId, outbox.sessionId, outbox.status, outbox.attemptCount,
-                outbox.nextAttemptAt, outbox.lastError, outbox.createdAt, outbox.updatedAt
+                outbox.nextAttemptAt, outbox.lastError, outbox.createdAt, outbox.updatedAt, outbox.correlationId
             )
         )
 
