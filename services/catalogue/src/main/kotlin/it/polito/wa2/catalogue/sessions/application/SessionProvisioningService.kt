@@ -59,12 +59,18 @@ class SessionProvisioningService(
         // The correlation id of the publication request, restored for the logs of this attempt and
         // forwarded on the outbound call (L25, L28); tasks enqueued without one use the outbox id
         MDC.put(REQUEST_ID_MDC_KEY, task.correlationId ?: task.outboxId)
+        // Attempts already recorded on the task, plus this one
+        val attempt = task.attemptCount + 1
+        // Whether the call to Inventory & Orders was made: a failure before it is not a failure of Inventory
+        var calledInventory = false
         try {
             val (session, seats) =
                 readTx.execute { loadConfiguration(task) }
                     ?: error("Missing configuration for outbox '${task.outboxId}'")
 
-            // Remote I/O runs strictly outside any database transaction
+            // Remote I/O runs strictly outside any database transaction; the HTTP client logs the call itself,
+            // with its status and duration (InventoryOrdersClientConfig)
+            calledInventory = true
             inventoryProvisioningPort.provisionSessionInventory(session, seats)
 
             writeTx.executeWithoutResult {
@@ -76,12 +82,24 @@ class SessionProvisioningService(
             }
             logger.info("Provisioning completed for session '{}', state is now READY", sessionId.value)
         } catch (ex: Exception) {
-            logger.warn(
-                "Provisioning attempt failed for session '{}' (outbox '{}'): {}",
-                sessionId.value,
-                task.outboxId,
-                ex.message,
-            )
+            if (calledInventory) {
+                logger.warn(
+                    "Provisioning attempt {} failed for session '{}' (outbox '{}'): {}",
+                    attempt,
+                    sessionId.value,
+                    task.outboxId,
+                    ex.message,
+                )
+            } else {
+                // Failed before Inventory & Orders was called, e.g. while reading the configuration
+                logger.warn(
+                    "Provisioning attempt {} failed for session '{}' (outbox '{}') before calling Inventory & Orders: {}",
+                    attempt,
+                    sessionId.value,
+                    task.outboxId,
+                    ex.message,
+                )
+            }
             val attemptLimit = if (ex is ProvisioningRejectedException) 1 else maxAttempts
             handleFailedAttempt(task.outboxId, sessionId, ex.message ?: ex.javaClass.simpleName, attemptLimit)
         } finally {

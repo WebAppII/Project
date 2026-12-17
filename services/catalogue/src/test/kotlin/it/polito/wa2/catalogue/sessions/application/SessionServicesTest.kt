@@ -49,6 +49,10 @@ import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
 import it.polito.wa2.catalogue.sessions.domain.SessionStatus
 import it.polito.wa2.catalogue.sessions.domain.SessionValidationException
 import it.polito.wa2.catalogue.venues.application.ports.VenuePort
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -67,6 +71,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -375,6 +380,44 @@ class SessionServicesTest {
         @Test
         fun `a task enqueued without a correlation id runs under its outbox id`() {
             assertEquals("outbox-1", correlationIdSeenByInventory(task.copy(correlationId = null)))
+        }
+
+        /** Log records of the service written while [action] runs. */
+        private fun logsOf(action: () -> Unit): List<ILoggingEvent> {
+            val records = ListAppender<ILoggingEvent>().apply { start() }
+            val logger = LoggerFactory.getLogger(SessionProvisioningService::class.java) as Logger
+            logger.addAppender(records)
+            try {
+                action()
+            } finally {
+                logger.detachAppender(records)
+            }
+            return records.list
+        }
+
+        @Test
+        fun `a failed attempt is logged with its number`() {
+            inventoryFails(IllegalStateException("inventory unavailable"))
+            whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
+
+            val failure = logsOf { service.processSingleTask(task) }.single { it.level == Level.WARN }
+
+            assertEquals(
+                "Provisioning attempt 2 failed for session 'session-1' (outbox 'outbox-1'): inventory unavailable",
+                failure.formattedMessage,
+            )
+            assertEquals(REQUEST_ID, failure.mdcPropertyMap["requestId"])
+        }
+
+        @Test
+        fun `a failure before the call to Inventory says so`() {
+            whenever(sessions.findById(sessionId)).thenReturn(null)
+            whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
+
+            val records = logsOf { service.processSingleTask(task) }
+
+            val failure = records.single { it.level == Level.WARN }
+            assertTrue(failure.formattedMessage.contains("before calling Inventory & Orders"), failure.formattedMessage)
         }
 
         @Test
