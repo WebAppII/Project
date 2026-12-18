@@ -50,6 +50,7 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-password}
       KC_HEALTH_ENABLED: "true"
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}
+      CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:-password}
     ports:
       - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
     volumes:

@@ -16,7 +16,7 @@
   "clients": [
     {
       "clientId": "catalogue-service",
-      "secret": "password",
+      "secret": "${CATALOGUE_CLIENT_SECRET}",
       "serviceAccountsEnabled": true,
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
