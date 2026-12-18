@@ -7,9 +7,18 @@ source = root / "infra/compose/keycloak/ticketing-realm.json"
 output = Path(sys.argv[1])
 realm = json.loads(source.read_text(encoding="utf-8"))
 
-# Enable the password grant only in the realm imported by E2E tests (L23).
-client = next(client for client in realm["clients"] if client["clientId"] == "ticketing-cli")
-client["directAccessGrantsEnabled"] = True
+# The password grant exists only in the realm imported by E2E tests (L23):
+# a test client with the same audiences as the browser client.
+web = next(client for client in realm["clients"] if client["clientId"] == "ticketing-web")
+realm["clients"].append(
+    {
+        "clientId": "ticketing-cli",
+        "publicClient": True,
+        "standardFlowEnabled": False,
+        "directAccessGrantsEnabled": True,
+        "protocolMappers": web["protocolMappers"],
+    }
+)
 
 output.mkdir(parents=True, exist_ok=True)
 (output / "ticketing-realm.json").write_text(

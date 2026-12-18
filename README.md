@@ -157,9 +157,9 @@ The run ends with `test result: ok`. The same tests with a coverage summary, as 
 
 ### 5.3 End-to-end suite (both services and Keycloak)
 
-The default Keycloak realm disables the password grant. For local E2E tests,
-start a separate Compose project with a temporary realm that enables the grant
-for `ticketing-cli`. If the stack from section 2 is using the default ports,
+The default Keycloak realm has no client with the password grant. For local E2E tests,
+start a separate Compose project with a temporary realm that adds the test client
+`ticketing-cli` with that grant. If the stack from section 2 is using the default ports,
 stop it first.
 
 Run these commands from the repository root with Bash and Python 3:
