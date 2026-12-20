@@ -3,21 +3,30 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
-/// An identifier that is an opaque string for this service (L12).
+/// Preserve opaque identifiers exactly and reject empty values (L16).
 macro_rules! text_id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
         #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[serde(try_from = "String")]
         pub(crate) struct $name(String);
 
         impl $name {
-            pub(crate) fn new(value: impl Into<String>) -> Self {
-                Self(value.into())
+            /// Use the same invariant for direct construction and deserialization (L16).
+            pub(crate) fn new(value: impl Into<String>) -> Option<Self> {
+                let value = value.into();
+                (!value.is_empty()).then_some(Self(value))
             }
 
             pub(crate) fn as_str(&self) -> &str {
                 &self.0
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = &'static str;
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                Self::new(value).ok_or("expected a non-empty identifier")
             }
         }
 
@@ -81,8 +90,8 @@ macro_rules! numbered_id {
         pub(crate) struct $name(i64);
 
         impl $name {
-            pub(crate) const fn new(number: i64) -> Self {
-                Self(number)
+            pub(crate) fn new(number: i64) -> Option<Self> {
+                (number > 0).then_some(Self(number))
             }
 
             /// The number behind the public identifier, as stored in the database.
@@ -90,13 +99,13 @@ macro_rules! numbered_id {
                 self.0
             }
 
-            /// Parses the public form `<prefix>_<number>`.
+            /// Accept only the positive decimal form emitted by Display.
             pub(crate) fn parse(value: &str) -> Option<Self> {
-                value
-                    .strip_prefix(concat!($prefix, "_"))?
-                    .parse()
-                    .ok()
-                    .map(Self)
+                let digits = value.strip_prefix(concat!($prefix, "_"))?;
+                if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                Self::new(digits.parse().ok()?)
             }
         }
 

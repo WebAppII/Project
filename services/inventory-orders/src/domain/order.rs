@@ -76,7 +76,7 @@ impl Order {
                 order_item_id: format!("item_{}_{}", order_id.number(), index + 1),
                 seat_id: item.seat_id.clone(),
                 price_tier_id: item.price_tier_id.clone(),
-                unit_price: item.unit_price.clone(),
+                unit_price: item.unit_price,
             })
             .collect();
         Self {
@@ -85,7 +85,7 @@ impl Order {
             session_id: hold.session_id.clone(),
             hold_id: hold.hold_id,
             items,
-            total: hold.total.clone(),
+            total: hold.total,
             state: OrderState::PendingPayment,
             payment_id: None,
             payment_state: PaymentState::NotStarted,

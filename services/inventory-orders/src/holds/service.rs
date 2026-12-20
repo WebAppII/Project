@@ -27,10 +27,7 @@ pub(crate) async fn place_hold(
     mut requested: Vec<SeatId>,
 ) -> Result<Hold, ServiceError> {
     requested.sort();
-    if !(1..=10).contains(&requested.len())
-        || requested.iter().any(|seat| seat.as_str().is_empty())
-        || requested.windows(2).any(|pair| pair[0] == pair[1])
-    {
+    if !(1..=10).contains(&requested.len()) || requested.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(ServiceError::InvalidSeatSelection);
     }
     let mut tx = holds.begin_hold().await?;
@@ -61,22 +58,25 @@ pub(crate) async fn place_hold(
     if count + requested.len() as i64 > 10 {
         return Err(ServiceError::CustomerHoldLimitExceeded);
     }
-    let mut total = 0;
+    let mut total = Money::eur(0);
     let mut items = Vec::new();
     for seat_id in &requested {
         let seat = config
             .seats
             .iter()
-            .find(|seat| &seat.seat_id == seat_id)
+            .find(|seat| seat.seat_id == seat_id.as_str())
             .ok_or(ServiceError::SeatNotFound)?;
-        total += seat
+        let unit_price = seat
             .unit_price
-            .cents()
+            .to_money()
             .ok_or_else(|| corrupt("seat price"))?;
+        total = total
+            .checked_add(unit_price)
+            .ok_or_else(|| corrupt("hold total"))?;
         items.push(HoldItem {
             seat_id: seat_id.clone(),
             price_tier_id: seat.price_tier_id.clone(),
-            unit_price: seat.unit_price.clone(),
+            unit_price,
         });
     }
     let expiry = now + Duration::seconds(600);
@@ -90,7 +90,7 @@ pub(crate) async fn place_hold(
         session_id: session.clone(),
         customer_id: customer.clone(),
         items,
-        total: Money::eur(total),
+        total,
         state: HoldState::Active,
         created_at: now,
         expires_at: expiry,

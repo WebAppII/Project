@@ -25,6 +25,45 @@ fn parses_eur_prices_to_cents_with_strict_validation() {
 
 #[test]
 fn eur_amounts_round_trip_through_cents() {
-    assert_eq!(Money::eur(1605).amount, "16.05");
-    assert_eq!(Money::eur(1605).cents(), Some(1605));
+    let snapshot = serde_json::json!({"amount":"16.05","currency":"EUR"});
+    let amount: Money = serde_json::from_value(snapshot.clone()).unwrap();
+
+    assert_eq!(amount.cents(), 1605);
+    assert_eq!(serde_json::to_value(amount).unwrap(), snapshot);
+}
+
+#[test]
+fn money_rejects_invalid_snapshots() {
+    use serde_json::json;
+    for value in [
+        json!({"amount":"1.00","currency":"USD"}),
+        json!({"amount":"1.0","currency":"EUR"}),
+        json!({"amount":"1.00","currency":"EUR","extra":0}),
+        json!({"amount":1,"currency":"EUR"}),
+    ] {
+        assert!(serde_json::from_value::<Money>(value).is_err());
+    }
+}
+
+#[test]
+fn adding_cents_is_exact() {
+    assert_eq!(
+        Money::eur(10).checked_add(Money::eur(20)),
+        Some(Money::eur(30))
+    );
+}
+
+#[test]
+fn adding_cents_rejects_overflow() {
+    assert_eq!(Money::eur(u64::MAX).checked_add(Money::eur(1)), None);
+}
+
+#[test]
+fn largest_amount_round_trips_without_rounding() {
+    let money = Money::parse("184467440737095516.15", "EUR").unwrap();
+    assert_eq!(money.cents(), u64::MAX);
+    assert_eq!(
+        serde_json::to_value(money).unwrap()["amount"],
+        "184467440737095516.15"
+    );
 }

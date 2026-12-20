@@ -12,13 +12,18 @@ use serde::Deserialize;
 
 use super::service::{get_customer_hold, place_hold};
 use crate::auth::AuthenticatedCustomer;
-use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
+use crate::domain::{Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::error::{self, Problem, Result};
 use crate::service::FieldViolation;
 use crate::state::App;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawHoldRequest {
+    seat_ids: Vec<String>,
+}
+
+/// Construct domain identifiers after collecting field violations (L16).
 pub(crate) struct HoldRequest {
     seat_ids: Vec<SeatId>,
 }
@@ -35,7 +40,7 @@ impl<S: Send + Sync> FromRequest<S> for ValidatedJson<HoldRequest> {
     type Rejection = Problem;
 
     async fn from_request(request: Request, state: &S) -> Result<Self> {
-        let Json(body) = Json::<HoldRequest>::from_request(request, state)
+        let Json(body) = Json::<RawHoldRequest>::from_request(request, state)
             .await
             .map_err(Problem::from)?;
 
@@ -49,24 +54,28 @@ impl<S: Send + Sync> FromRequest<S> for ValidatedJson<HoldRequest> {
         }
 
         let mut seen = HashSet::new();
+        let mut seat_ids = Vec::new();
         for (index, value) in body.seat_ids.iter().enumerate() {
-            if value.as_str().is_empty() {
+            let Some(id) = SeatId::new(value.as_str()) else {
                 errors.push(FieldViolation::new(
                     format!("seatIds[{index}]"),
                     "invalid_value",
                     "must not be empty",
                 ));
-            } else if !seen.insert(value) {
+                continue;
+            };
+            if !seen.insert(value) {
                 errors.push(FieldViolation::new(
                     format!("seatIds[{index}]"),
                     "invalid_value",
                     "must not repeat a previous seat ID",
                 ));
             }
+            seat_ids.push(id);
         }
 
         if errors.is_empty() {
-            Ok(Self(body))
+            Ok(Self(HoldRequest { seat_ids }))
         } else {
             Err(
                 Problem::new(&error::VALIDATION_FAILED, "Supply 1 to 10 distinct seats")
@@ -114,8 +123,10 @@ pub(crate) async fn hold(
     let ValidatedJson(request) = payload?;
     let hold = place_hold(
         &app.db,
-        &SessionId::new(session),
-        &CustomerId::new(customer),
+        &SessionId::new(session).ok_or_else(|| {
+            Problem::new(&error::INVALID_PARAMETER, "Session ID must not be empty")
+        })?,
+        &customer,
         &key,
         request.seat_ids,
     )
@@ -131,7 +142,7 @@ pub(crate) async fn get_hold(
 ) -> Result<Response> {
     let missing = || Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
     let id = HoldId::parse(&id).ok_or_else(missing)?;
-    let hold = get_customer_hold(&app.db, id, &CustomerId::new(owner))
+    let hold = get_customer_hold(&app.db, id, &owner)
         .await?
         .ok_or_else(missing)?;
 

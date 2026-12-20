@@ -2,7 +2,7 @@
 use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::holds::ports::{HoldReader, HoldTransaction, HoldTransactions};
 use crate::inventory::service::SessionInventory;
-use crate::service::ServiceError;
+use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode, hold_in_state, lock_basket};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -286,7 +286,14 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         };
         // A replay returns the hold as it was created, as the first answer did (L11)
         let hold = decode(snapshot, "hold")?;
-        Ok(Some((seats.into_iter().map(SeatId::new).collect(), hold)))
+        Ok(Some((
+            seats
+                .into_iter()
+                .map(SeatId::new)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| corrupt("seat ID"))?,
+            hold,
+        )))
     }
 
     async fn current_time(&mut self) -> Result<DateTime<Utc>, ServiceError> {
@@ -328,7 +335,7 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
             &seat_texts(requested),
         )
         .await?;
-        Ok(HoldId::new(id))
+        HoldId::new(id).ok_or_else(|| corrupt("hold ID"))
     }
 
     async fn reserve_seats_for_hold(

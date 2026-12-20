@@ -135,10 +135,15 @@ pub(crate) async fn hold(
 ) -> Result<Value, ServiceError> {
     let hold = place_hold(
         db,
-        &SessionId::new(session),
-        &CustomerId::new(customer),
+        &SessionId::new(session).unwrap(),
+        &CustomerId::new(customer).unwrap(),
         &RequestKey::unchecked(key),
-        seats.iter().cloned().map(SeatId::new).collect(),
+        seats
+            .iter()
+            .cloned()
+            .map(SeatId::new)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ServiceError::InvalidSeatSelection)?,
     )
     .await?;
     // Assertions read the hold as clients do: its published JSON
@@ -156,9 +161,9 @@ pub(crate) async fn held_seat(db: &PgPool) -> Value {
 pub(crate) async fn order_of(db: &PgPool, hold: &Value, key: &str) -> Result<i64, ServiceError> {
     create_order(
         db,
-        &CustomerId::new("customer-1"),
+        &CustomerId::new("customer-1").unwrap(),
         &RequestKey::unchecked(key),
-        HoldId::new(hold_number(hold)),
+        HoldId::new(hold_number(hold)).unwrap(),
         "test-order-request",
     )
     .await

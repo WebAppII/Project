@@ -2,6 +2,7 @@
 
 use super::jwt::bearer_token;
 use super::{AuthError, JwtVerifier, jwt::AccessTokenClaims};
+use crate::domain::CustomerId;
 use axum::{
     extract::State,
     middleware::Next,
@@ -11,7 +12,7 @@ use axum::{
 const PROVISIONER_ROLE: &str = "INVENTORY_PROVISIONER";
 
 #[derive(Clone)]
-pub(crate) struct AuthenticatedCustomer(pub(crate) String);
+pub(crate) struct AuthenticatedCustomer(pub(crate) CustomerId);
 
 /// Authenticates customer requests before dispatching to the handler (L02).
 pub(crate) async fn require_customer(
@@ -24,7 +25,10 @@ pub(crate) async fn require_customer(
     }
 
     match verifier.authenticate_customer(request.headers()).await {
-        Ok(customer_id) => {
+        Ok(subject) => {
+            let Some(customer_id) = CustomerId::new(subject) else {
+                return AuthError::InvalidToken.into_response();
+            };
             request
                 .extensions_mut()
                 .insert(AuthenticatedCustomer(customer_id));

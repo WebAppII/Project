@@ -1,7 +1,7 @@
 //! PostgreSQL adapter for orders (L17, L19).
 use crate::domain::{CustomerId, Hold, HoldId, Order, OrderId, RequestKey, SeatId, SessionId};
 use crate::orders::ports::{OrderReader, OrderTransaction, OrderTransactions};
-use crate::service::ServiceError;
+use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode, hold_in_state, lock_basket};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -202,11 +202,15 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         customer: &CustomerId,
         key: &RequestKey,
     ) -> Result<Option<(OrderId, HoldId)>, ServiceError> {
-        Ok(
-            find_previous_order(self, customer.as_str(), &key.to_string())
-                .await?
-                .map(|(order, hold)| (OrderId::new(order), HoldId::new(hold))),
-        )
+        let Some((order, hold)) =
+            find_previous_order(self, customer.as_str(), &key.to_string()).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            OrderId::new(order).ok_or_else(|| corrupt("order ID"))?,
+            HoldId::new(hold).ok_or_else(|| corrupt("hold ID"))?,
+        )))
     }
 
     async fn find_hold_basket(
@@ -214,14 +218,19 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         hold: HoldId,
         customer: &CustomerId,
     ) -> Result<Option<(SessionId, Vec<SeatId>)>, ServiceError> {
-        Ok(find_hold_basket(self, hold.number(), customer.as_str())
-            .await?
-            .map(|(session, seats)| {
-                (
-                    SessionId::new(session),
-                    seats.into_iter().map(SeatId::new).collect(),
-                )
-            }))
+        let Some((session, seats)) =
+            find_hold_basket(self, hold.number(), customer.as_str()).await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            SessionId::new(session).ok_or_else(|| corrupt("session ID"))?,
+            seats
+                .into_iter()
+                .map(SeatId::new)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| corrupt("seat ID"))?,
+        )))
     }
 
     async fn lock_basket(
@@ -248,7 +257,7 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
     ) -> Result<(OrderId, DateTime<Utc>), ServiceError> {
         let (id, now) =
             insert_order(self, hold.number(), customer.as_str(), &key.to_string()).await?;
-        Ok((OrderId::new(id), now))
+        Ok((OrderId::new(id).ok_or_else(|| corrupt("order ID"))?, now))
     }
 
     async fn save_order_and_convert_hold(

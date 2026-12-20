@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::AuthenticatedCustomer;
-use crate::domain::{CustomerId, HoldId, OrderId};
+use crate::domain::{HoldId, OrderId};
 use crate::error::{self, Problem, Result};
 use crate::holds::http::{etag, idempotency_key};
 use crate::http::extract::body;
@@ -54,14 +54,7 @@ pub(crate) async fn create(
     let request = body(payload)?;
     let hold = HoldId::parse(&request.hold_id)
         .ok_or(Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
-    let order = create_order(
-        &app.db,
-        &CustomerId::new(customer),
-        &key,
-        hold,
-        &context.request_id,
-    )
-    .await?;
+    let order = create_order(&app.db, &customer, &key, hold, &context.request_id).await?;
     Ok(created(order))
 }
 
@@ -73,7 +66,7 @@ pub(crate) async fn get(
 ) -> Result<Response> {
     let missing = || Problem::new(&error::ORDER_NOT_FOUND, "Order not found");
     let id = OrderId::parse(&id).ok_or_else(missing)?;
-    let order = get_customer_order(&app.db, id, &CustomerId::new(customer))
+    let order = get_customer_order(&app.db, id, &customer)
         .await?
         .ok_or_else(missing)?;
     Ok((

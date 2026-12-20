@@ -25,25 +25,68 @@ pub(super) fn price(amount: &str, currency: &str) -> Option<u64> {
         .checked_add(cents.parse().ok()?)
 }
 
-/// An amount as published: a decimal string with two fractional digits and its currency.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The current API supports EUR only. Integer cents keep arithmetic exact (L30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Currency {
+    Eur,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "MoneyDto", into = "MoneyDto")]
 pub(crate) struct Money {
-    pub amount: String,
-    pub currency: String,
+    cents: u64,
+    currency: Currency,
+}
+
+/// Decimal strings preserve the HTTP contract and existing snapshots (L12, L14).
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoneyDto {
+    amount: String,
+    currency: String,
 }
 
 impl Money {
-    /// An amount in EUR from integer cents.
-    pub(crate) fn eur(cents: u64) -> Self {
+    pub(crate) const fn eur(cents: u64) -> Self {
         Self {
-            amount: format!("{}.{:02}", cents / 100, cents % 100),
-            currency: "EUR".to_owned(),
+            cents,
+            currency: Currency::Eur,
         }
     }
 
-    /// The amount in integer cents, or `None` when it is not a well-formed EUR amount.
-    pub(crate) fn cents(&self) -> Option<u64> {
-        price(&self.amount, &self.currency)
+    /// Reject malformed amounts and unsupported currencies at construction (L16).
+    pub(crate) fn parse(amount: &str, currency: &str) -> Option<Self> {
+        price(amount, currency).map(Self::eur)
+    }
+
+    pub(crate) const fn cents(self) -> u64 {
+        self.cents
+    }
+
+    pub(crate) fn checked_add(self, other: Self) -> Option<Self> {
+        if self.currency != other.currency {
+            return None;
+        }
+        self.cents.checked_add(other.cents).map(Self::eur)
+    }
+}
+
+impl TryFrom<MoneyDto> for Money {
+    type Error = &'static str;
+
+    fn try_from(value: MoneyDto) -> Result<Self, Self::Error> {
+        Self::parse(&value.amount, &value.currency).ok_or("invalid EUR amount")
+    }
+}
+
+impl From<Money> for MoneyDto {
+    fn from(value: Money) -> Self {
+        let cents = value.cents();
+        Self {
+            amount: format!("{}.{:02}", cents / 100, cents % 100),
+            currency: match value.currency {
+                Currency::Eur => "EUR".to_owned(),
+            },
+        }
     }
 }

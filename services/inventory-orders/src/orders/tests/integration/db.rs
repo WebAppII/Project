@@ -312,9 +312,9 @@ async fn holds_and_orders_belong_to_their_customer_only() {
 
     let foreign_order = create_order(
         &db,
-        &CustomerId::new("customer-2"),
+        &CustomerId::new("customer-2").unwrap(),
         &RequestKey::unchecked("key"),
-        HoldId::new(hold_number(&held)),
+        HoldId::new(hold_number(&held)).unwrap(),
         "test-order-request",
     )
     .await;

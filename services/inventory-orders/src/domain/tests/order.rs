@@ -9,7 +9,7 @@ use serde_json::json;
 fn an_order_keeps_the_seats_and_prices_of_its_hold_and_awaits_payment() {
     let now: DateTime<Utc> = "2027-07-10T18:05:00Z".parse().unwrap();
 
-    let order = Order::awaiting_payment(OrderId::new(9), &hold(), now);
+    let order = Order::awaiting_payment(OrderId::new(9).unwrap(), &hold(), now);
 
     assert_eq!(
         serde_json::to_value(&order).unwrap(),

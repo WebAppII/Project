@@ -38,7 +38,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
     assert_eq!(configuration_version, 1);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].seat_id.as_str(), seat(1));
-    assert_eq!(items[0].price_amount, "12.00");
+    assert_eq!(items[0].price.cents(), 1200);
     assert_eq!(next_seat_id.as_deref(), Some("seat-01"));
 
     let second = get_seat_page(
@@ -81,4 +81,33 @@ async fn a_provisioned_configuration_is_stored_once_and_read_back_unchanged() {
         Some(open_inventory(2))
     );
     assert_eq!(store::configuration(&db, "missing").await.unwrap(), None);
+}
+
+/// The migration preserves legacy prices and dual-writes new projections (L20, L22).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn price_expansion_preserves_existing_rows_and_projects_new_cents() {
+    let (_container, db) = empty_database().await;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(7, &db).await.unwrap();
+    provisioned(&db, "before", &open_inventory(1)).await;
+
+    migrations.run(&db).await.unwrap();
+    let mut config = open_inventory(1);
+    config["seats"][0]["unitPrice"]["amount"] = serde_json::json!("12.05");
+    provisioned(&db, "after", &config).await;
+
+    let rows = sqlx::query_as::<_, (String, String, Option<i64>)>(
+        "SELECT session_id, price_amount, price_cents FROM inventory_seats ORDER BY session_id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("after".into(), "12.05".into(), Some(1205)),
+            ("before".into(), "12.00".into(), None)
+        ]
+    );
 }

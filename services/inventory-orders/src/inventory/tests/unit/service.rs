@@ -204,7 +204,7 @@ async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent(
 
     let result = provision_inventory(
         &MissingInventory,
-        &SessionId::new("session-1"),
+        &SessionId::new("session-1").unwrap(),
         &parse(valid_configuration()),
     )
     .await;

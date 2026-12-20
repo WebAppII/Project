@@ -1,10 +1,10 @@
 //! PostgreSQL adapter for inventory (L17, L19).
-use crate::domain::{SeatId, SessionId};
+use crate::domain::{Money, SeatId, SessionId};
 use crate::inventory::ports::{InventoryStore, SeatPageReader};
 use crate::inventory::service::{
     SeatAvailability, SeatAvailabilityItem, SeatPageCursor, SeatPageOutcome, SessionInventory,
 };
-use crate::service::ServiceError;
+use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -59,7 +59,7 @@ impl SeatPageReader for PgPool {
 
         let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
             "WITH page AS MATERIALIZED (
-                SELECT session_id, seat_id, sector, row_label, seat_number, price_amount
+                SELECT session_id, seat_id, sector, row_label, seat_number, price_amount, price_cents
                 FROM inventory_seats WHERE session_id = ",
         );
         query.push_bind(session_id);
@@ -116,7 +116,7 @@ impl SeatPageReader for PgPool {
         }
         query.push(
             ")
-            SELECT p.seat_id, p.sector, p.row_label, p.seat_number, p.price_amount,
+            SELECT p.seat_id, p.sector, p.row_label, p.seat_number, p.price_amount, p.price_cents,
                    c.seat_id IS NOT NULL
             FROM page p
             LEFT JOIN seat_claims c ON c.session_id = p.session_id AND c.seat_id = p.seat_id
@@ -125,7 +125,7 @@ impl SeatPageReader for PgPool {
         );
 
         let mut rows = query
-            .build_query_as::<(String, String, String, String, String, bool)>()
+            .build_query_as::<(String, String, String, String, String, Option<i64>, bool)>()
             .fetch_all(self)
             .await?;
 
@@ -154,20 +154,30 @@ impl SeatPageReader for PgPool {
         let items = rows
             .into_iter()
             .map(
-                |(seat_id, sector, row, number, price_amount, held)| SeatAvailabilityItem {
-                    seat_id: SeatId::new(seat_id),
-                    sector,
-                    row,
-                    number,
-                    price_amount,
-                    availability: if held {
-                        SeatAvailability::Held
-                    } else {
-                        SeatAvailability::Free
-                    },
+                |(seat_id, sector, row, number, price_amount, price_cents, held)| {
+                    // Rows written before the expansion still have their decimal price (L20).
+                    let price = match price_cents {
+                        Some(cents) => {
+                            Money::eur(u64::try_from(cents).map_err(|_| corrupt("seat price"))?)
+                        }
+                        None => Money::parse(&price_amount, "EUR")
+                            .ok_or_else(|| corrupt("seat price"))?,
+                    };
+                    Ok(SeatAvailabilityItem {
+                        seat_id: SeatId::new(seat_id).ok_or_else(|| corrupt("seat ID"))?,
+                        sector,
+                        row,
+                        number,
+                        price,
+                        availability: if held {
+                            SeatAvailability::Held
+                        } else {
+                            SeatAvailability::Free
+                        },
+                    })
                 },
             )
-            .collect();
+            .collect::<Result<Vec<_>, ServiceError>>()?;
 
         Ok(SeatPageOutcome::Found {
             configuration_version,

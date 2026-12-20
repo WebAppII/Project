@@ -27,12 +27,28 @@ pub(crate) struct SessionInventory {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct InventorySeat {
-    pub seat_id: SeatId,
+    // Keep raw input until all provisioning violations can be reported together (L16).
+    pub seat_id: String,
     pub sector: String,
     pub row: String,
     pub number: String,
     pub price_tier_id: String,
-    pub unit_price: Money,
+    pub unit_price: InventoryPrice,
+}
+
+/// Keep raw values until all provisioning violations have been collected (L16).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InventoryPrice {
+    amount: String,
+    currency: String,
+}
+
+impl InventoryPrice {
+    /// A basket contains at most ten seats. Preserve the existing per-seat limit.
+    pub(crate) fn to_money(&self) -> Option<Money> {
+        Money::parse(&self.amount, &self.currency).filter(|m| m.cents() <= u64::MAX / 10)
+    }
 }
 
 /// Checks the session dates, seat IDs, and EUR prices, then returns the configuration version.
@@ -91,7 +107,7 @@ pub(crate) fn validate_configuration(
 
     let mut unique = HashSet::new();
     for (index, seat) in config.seats.iter().enumerate() {
-        if !seat.seat_id.as_str().is_empty() && !unique.insert(seat.seat_id.as_str()) {
+        if !seat.seat_id.is_empty() && !unique.insert(seat.seat_id.as_str()) {
             violations.push(FieldViolation::new(
                 format!("seats[{index}].seatId"),
                 "duplicate",
@@ -104,11 +120,7 @@ pub(crate) fn validate_configuration(
                 "invalid_value",
                 "must be EUR",
             ));
-        } else if seat
-            .unit_price
-            .cents()
-            .is_none_or(|amount| amount > u64::MAX / 10)
-        {
+        } else if seat.unit_price.to_money().is_none() {
             violations.push(FieldViolation::new(
                 format!("seats[{index}].unitPrice.amount"),
                 "invalid_format",
@@ -168,7 +180,7 @@ pub(crate) struct SeatAvailabilityItem {
     pub sector: String,
     pub row: String,
     pub number: String,
-    pub price_amount: String,
+    pub price: Money,
     pub availability: SeatAvailability,
 }
 
