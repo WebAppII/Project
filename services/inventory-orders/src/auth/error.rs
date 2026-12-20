@@ -3,18 +3,30 @@
 use crate::error::{self, Problem};
 use axum::response::{IntoResponse, Response};
 
-/// Describes failures when verifying an access token or checking a caller's role.
-#[derive(Debug)]
+// -----------------------------------------------------------------------------
+// Authentication and authorisation errors
+// -----------------------------------------------------------------------------
+
+/// Typed failures for token verification and role checks (L08, L23, L24).
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum AuthError {
     /// No bearer token in the request.
+    #[error("missing bearer token")]
     MissingToken,
     /// A token is present but its signature, issuer, audience, expiry or subject is not valid.
+    #[error("invalid bearer token")]
     InvalidToken,
     /// The token is valid but lacks the role the operation requires.
+    #[error("insufficient permissions")]
     Forbidden(&'static str),
     /// The signing keys could not be fetched from Keycloak.
+    #[error("identity provider unavailable")]
     Unavailable,
 }
+
+// -----------------------------------------------------------------------------
+// HTTP challenges and problem mapping
+// -----------------------------------------------------------------------------
 
 /// Challenges sent with authentication failures, with the RFC 6750 §3.1 error codes
 /// (the same values Spring Security sends from Catalogue).
