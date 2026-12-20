@@ -50,10 +50,3 @@ async fn a_method_the_route_does_not_support_answers_405() {
 
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
-
-#[tokio::test]
-async fn check_allow_review() {
-    let c = client(unreachable_database()).await;
-    let r = c.send("POST", "/health", None, None, None).await;
-    println!("allow={:?}", r.headers().get("allow"));
-}
