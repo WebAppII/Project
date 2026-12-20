@@ -393,3 +393,45 @@ async fn administrator_can_read_another_customers_hold() {
     assert_eq!(response.headers()["etag"], "\"1\"");
     assert_eq!(json_of(response).await, hold);
 }
+
+/// A conditional GET still enforces ownership before checking the ETag (L11, L24).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn conditional_hold_reads_respect_visibility_and_version() {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let created = client.hold("s1", &seat(1)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let hold = json_of(created).await;
+    let uri = format!("/holds/{}", hold["holdId"].as_str().unwrap());
+
+    let read = |token: &str, tag: &str| {
+        let request = Request::get(uri.as_str())
+            .header("authorization", format!("Bearer {token}"))
+            .header("if-none-match", tag)
+            .body(Body::empty())
+            .unwrap();
+        client.app.clone().oneshot(request)
+    };
+    let current = read(&client.customer, "\"0\"").await.unwrap();
+    assert_eq!(current.status(), StatusCode::OK);
+    assert_eq!(current.headers()["etag"], "\"1\"");
+    let tag = current.headers()["etag"].to_str().unwrap();
+    let same = read(&client.customer, tag).await.unwrap();
+    assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(same.headers()["etag"], tag);
+    assert_eq!(same.headers()["cache-control"], "no-store");
+    assert!(
+        axum::body::to_bytes(same.into_body(), 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let hidden = read(&client.other_customer, tag).await.unwrap();
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+    assert!(!hidden.headers().contains_key("etag"));
+}

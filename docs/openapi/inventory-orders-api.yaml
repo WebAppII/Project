@@ -244,7 +244,10 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/HoldId" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
       responses:
+        "304":
+          $ref: "#/components/responses/NotModified"
         "200":
           description: The hold with its current state and expiry time.
           headers:
@@ -458,7 +461,10 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/OrderId" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
       responses:
+        "304":
+          $ref: "#/components/responses/NotModified"
         "200":
           description: The current order state and checkout details.
           headers:
@@ -776,6 +782,15 @@ components:
         in the same transaction.
       schema: { type: string, format: uuid }
 
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: >-
+        A list of entity tags or *. A weak match against the visible
+        representation returns 304 without a body.
+      schema: { type: string }
+      example: '"1"'
     IfMatch:
       name: If-Match
       in: header
@@ -1198,6 +1213,16 @@ components:
       required: [orderId, customerId, sessionId, state, expectedTicketCount]
 
   responses:
+    NotModified:
+      description: The visible representation matches If-None-Match. No response body.
+      headers:
+        ETag:
+          required: true
+          schema: { type: string }
+          example: '"1"'
+        Cache-Control:
+          required: true
+          schema: { type: string, enum: [no-store] }
     MalformedRequest:
       description: The request cannot be read, a header is malformed or the API version is unsupported.
       content:

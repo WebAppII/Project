@@ -1,29 +1,12 @@
-//! Shared version checks, JSON extraction and validation errors (L10, L11, L13, L16).
+//! JSON extraction and validation errors (L10, L12, L13, L16).
 
 use crate::error::{self, Problem, Result};
 use crate::service::FieldViolation;
 use axum::{
     Json,
     extract::{FromRequest, Request, rejection::JsonRejection},
-    http::HeaderMap,
 };
 use serde::de::DeserializeOwned;
-
-/// Checks the requested API version (L11, ADR-006).
-/// Version `1.0` is the default when the header is omitted.
-/// Unsupported versions return `400 Bad Request`.
-pub(crate) fn version(headers: &HeaderMap) -> Result<()> {
-    if headers
-        .get("x-api-version")
-        .is_some_and(|value| value != "1.0")
-    {
-        return Err(Problem::new(
-            &error::UNSUPPORTED_API_VERSION,
-            "Supported X-API-Version is 1.0",
-        ));
-    }
-    Ok(())
-}
 
 /// Unwraps the parsed JSON body and maps extractor
 /// rejections to the API's standard error format (L10, L13).
@@ -44,7 +27,7 @@ pub(crate) trait JsonInput: TryFrom<Self::Raw, Error = Vec<FieldViolation>> {
     const DETAIL: &'static str;
 }
 
-/// Preserve JSON rejection statuses and report field violations together (L13, L16).
+/// Map JSON rejections to API problems and report field violations together (L13, L16).
 pub(crate) struct ValidatedJson<T>(pub(crate) T);
 
 impl<S: Send + Sync, T: JsonInput> FromRequest<S> for ValidatedJson<T> {

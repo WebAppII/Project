@@ -15,7 +15,7 @@ use crate::auth::AuthenticatedCustomer;
 use crate::domain::{HoldId, OrderId, ReadScope};
 use crate::error::{self, Problem, Result};
 use crate::http::extract::body;
-use crate::http::headers::{etag, idempotency_key};
+use crate::http::headers::{conditional_json, idempotency_key};
 use crate::request_id::RequestContext;
 use crate::state::App;
 
@@ -72,18 +72,12 @@ pub(crate) async fn get(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Extension(scope): Extension<ReadScope>,
+    headers: HeaderMap,
 ) -> Result<Response> {
     let missing = || Problem::new(&error::ORDER_NOT_FOUND, "Order not found");
     let id = OrderId::parse(&id).ok_or_else(missing)?;
     let order = get_visible_order(&app.db, id, &scope)
         .await?
         .ok_or_else(missing)?;
-    Ok((
-        [
-            ("cache-control", "no-store".to_owned()),
-            ("etag", etag(order.version)),
-        ],
-        Json(order),
-    )
-        .into_response())
+    Ok(conditional_json(&headers, order.version, order))
 }

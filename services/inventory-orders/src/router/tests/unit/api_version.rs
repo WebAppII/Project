@@ -1,5 +1,5 @@
 //! API version selection (L11).
-use crate::http::extract::version;
+use crate::http::headers::version;
 use axum::http::{HeaderMap, HeaderValue};
 
 #[test]

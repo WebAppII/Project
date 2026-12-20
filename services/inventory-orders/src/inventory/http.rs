@@ -18,7 +18,10 @@ use super::service::{
 use super::validation::ValidatedInventory;
 use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
-use crate::http::extract::{JsonInput, ValidatedJson, version};
+use crate::http::{
+    extract::{JsonInput, ValidatedJson},
+    headers::version,
+};
 use crate::service::FieldViolation;
 use crate::state::App;
 

@@ -20,7 +20,7 @@ pub(crate) async fn require_customer(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    if let Err(problem) = crate::http::extract::version(request.headers()) {
+    if let Err(problem) = crate::http::headers::version(request.headers()) {
         return problem.into_response();
     }
 
@@ -44,7 +44,7 @@ pub(crate) async fn require_customer_or_admin(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    if let Err(problem) = crate::http::extract::version(request.headers()) {
+    if let Err(problem) = crate::http::headers::version(request.headers()) {
         return problem.into_response();
     }
     let Some(token) = bearer_token(request.headers()) else {
