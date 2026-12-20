@@ -140,7 +140,7 @@ async fn check_availability(
 }
 
 /// Use the configured seat prices and add them in integer cents (L30).
-fn build_hold_items(
+pub(super) fn build_hold_items(
     config: &SessionInventory,
     requested: &[SeatId],
 ) -> Result<(Vec<HoldItem>, Money), ServiceError> {
