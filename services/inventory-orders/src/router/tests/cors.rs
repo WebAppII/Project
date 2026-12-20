@@ -1,0 +1,77 @@
+//! Browser preflight requests through the application router (L24).
+
+use crate::test_support::unreachable_database;
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use tower::ServiceExt;
+
+async fn preflight(origins: Vec<String>, path: &str) -> axum::response::Response {
+    let (verifier, ..) = crate::auth::tests::router_test_credentials().await;
+    let cors = crate::router::CorsConfig {
+        allowed_origins: origins,
+        ..Default::default()
+    };
+    let state = crate::router::App {
+        db: unreachable_database(),
+        verifier,
+    };
+    let app = crate::router::router(state, crate::router::Duration::from_secs(5), &cors);
+    let request = Request::builder()
+        .method("OPTIONS")
+        .uri(path)
+        .header("origin", "https://app.example.com")
+        .header("access-control-request-method", "GET")
+        .body(Body::empty())
+        .unwrap();
+    app.oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn disabled_cors_leaves_options_to_the_router() {
+    let response = preflight(vec![], "/health").await;
+
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert!(
+        !response
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+    assert!(response.headers().contains_key("x-request-id"));
+}
+
+#[tokio::test]
+async fn enabled_cors_answers_preflight_for_an_allowed_origin() {
+    let response = preflight(vec!["https://app.example.com".into()], "/health").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "https://app.example.com"
+    );
+    assert!(response.headers().contains_key("x-request-id"));
+}
+
+#[tokio::test]
+async fn preflight_does_not_allow_an_unlisted_origin() {
+    let response = preflight(vec!["https://other.example.com".into()], "/health").await;
+
+    assert!(
+        !response
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+}
+
+#[tokio::test]
+async fn protected_route_answers_preflight_without_a_bearer_token() {
+    let response = preflight(vec!["https://app.example.com".into()], "/holds/hold_1").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "https://app.example.com"
+    );
+    assert!(response.headers().contains_key("x-request-id"));
+}

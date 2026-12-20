@@ -1,18 +1,39 @@
 //! Axum routes and middleware ordering (L10, L12).
-use crate::auth::require_inventory_provisioner;
-use crate::config::CorsConfig;
-use crate::error::Problem;
-use crate::state::App;
-use crate::{auth, cors, error, holds, inventory, orders, request_id};
+
+use crate::{
+    auth,
+    config::CorsConfig,
+    cors,
+    error::{self, Problem},
+    holds, inventory, orders, request_id,
+    state::App,
+};
 use axum::{
     Json, Router,
-    middleware::{self, from_fn_with_state},
+    extract::{DefaultBodyLimit, Request, State},
+    middleware::{self, Next, from_fn_with_state},
+    response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use serde_json::json;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Semaphore;
+use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
+
+// -----------------------------------------------------------------------------
+// Request limits
+// -----------------------------------------------------------------------------
+
+const MAX_CONCURRENT_REQUESTS: usize = 64;
+// Size JSON body limits for each operation (L12).
+const CUSTOMER_COMMAND_MAX_BYTES: usize = 8 * 1024;
+const INVENTORY_PROVISIONING_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+// -----------------------------------------------------------------------------
+// Health check and admission control
+// -----------------------------------------------------------------------------
+
 /// Reports that Inventory & Orders is up for the Docker health check.
 async fn health() -> Json<serde_json::Value> {
     Json(json!({
@@ -23,12 +44,10 @@ async fn health() -> Json<serde_json::Value> {
 
 /// Rejects excess requests immediately instead of queueing them (L04).
 async fn limit_concurrent_requests(
-    axum::extract::State(permits): axum::extract::State<std::sync::Arc<tokio::sync::Semaphore>>,
-    request: axum::extract::Request,
-    next: middleware::Next,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-
+    State(permits): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let Ok(_permit) = permits.try_acquire() else {
         return Problem::new(
             &error::SERVICE_OVERLOADED,
@@ -40,26 +59,23 @@ async fn limit_concurrent_requests(
     next.run(request).await
 }
 
-// Size JSON body limits for each operation (L12).
-const CUSTOMER_COMMAND_MAX_BYTES: usize = 8 * 1024;
-const INVENTORY_PROVISIONING_MAX_BYTES: usize = 2 * 1024 * 1024;
+// -----------------------------------------------------------------------------
+// Routes and middleware
+// -----------------------------------------------------------------------------
 
+/// Restricts each role check to its protected routes (L10, L24).
 pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> Router {
     let verifier = app.verifier.clone();
 
     let customer_routes = Router::new()
         .route(
             "/sessions/{id}/holds",
-            post(holds::http::hold).layer(axum::extract::DefaultBodyLimit::max(
-                CUSTOMER_COMMAND_MAX_BYTES,
-            )),
+            post(holds::http::hold).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
         )
         .route("/holds/{id}", get(holds::http::get_hold))
         .route(
             "/orders",
-            post(orders::http::create).layer(axum::extract::DefaultBodyLimit::max(
-                CUSTOMER_COMMAND_MAX_BYTES,
-            )),
+            post(orders::http::create).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
         )
         .route("/orders/{id}", get(orders::http::get))
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
@@ -68,13 +84,12 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
     let internal_routes = Router::new()
         .route(
             "/internal/sessions/{session_id}/inventory",
-            put(inventory::http::provision_session_inventory).layer(
-                axum::extract::DefaultBodyLimit::max(INVENTORY_PROVISIONING_MAX_BYTES),
-            ),
+            put(inventory::http::provision_session_inventory)
+                .layer(DefaultBodyLimit::max(INVENTORY_PROVISIONING_MAX_BYTES)),
         )
         .route_layer(from_fn_with_state(
-            verifier.clone(),
-            require_inventory_provisioner,
+            verifier,
+            auth::require_inventory_provisioner,
         ));
 
     let app = Router::new()
@@ -84,18 +99,23 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .merge(internal_routes)
         .fallback(error::route_not_found)
         .method_not_allowed_fallback(error::method_not_allowed)
-        // Layers run outside-in from the last one: problems are rendered for timeouts and panics too
-        .layer(CatchPanicLayer::custom(error::panic_to_problem))
-        .layer(from_fn_with_state(request_timeout, error::enforce_timeout))
-        .layer(from_fn_with_state(
-            std::sync::Arc::new(tokio::sync::Semaphore::new(64)),
-            limit_concurrent_requests,
-        ))
-        .layer(middleware::from_fn(error::render_problems))
-        // Handle CORS preflights before authentication.
-        .layer(cors::layer(cors).unwrap_or_default())
+        // ServiceBuilder runs request layers from top to bottom (L10).
+        .layer(
+            ServiceBuilder::new()
+                // Handle preflight before authentication when CORS is enabled.
+                .option_layer(cors::layer(cors))
+                // Render overload, timeout and panic responses as problems (L13).
+                .layer(middleware::from_fn(error::render_problems))
+                .layer(from_fn_with_state(
+                    Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+                    limit_concurrent_requests,
+                ))
+                .layer(from_fn_with_state(request_timeout, error::enforce_timeout))
+                .layer(CatchPanicLayer::custom(error::panic_to_problem)),
+        )
         .with_state(Arc::new(app));
 
+    // Assign the request ID before tracing and keep timeouts observable (L10).
     request_id::with_correlation(app)
 }
 
