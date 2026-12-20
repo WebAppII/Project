@@ -1,33 +1,12 @@
 //! Tests for routing, middleware and shared HTTP behaviour (L21, L22).
+use crate::http::extract::version;
 use crate::test_support::HOLD_KEY;
 use crate::test_support::{Client, client, json_of, unreachable_database};
-use crate::{price, version};
 use axum::http::StatusCode;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::{body::Body, http::Request};
 use serde_json::json;
 use tower::ServiceExt;
-
-#[test]
-fn parses_eur_prices_to_cents_with_strict_validation() {
-    assert_eq!(price("12.34", "EUR"), Some(1234));
-    assert_eq!(price("0.00", "EUR"), Some(0));
-    assert_eq!(price("1.00", "USD"), None);
-
-    for amount in [
-        "1",
-        "01.00",
-        ".00",
-        "1.0",
-        "1.000",
-        "-1.00",
-        "1.a0",
-        "18446744073709551616.00",
-        "184467440737095516.16",
-    ] {
-        assert_eq!(price(amount, "EUR"), None, "{amount}");
-    }
-}
 
 #[test]
 fn accepts_only_api_version_one_or_an_omitted_header() {

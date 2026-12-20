@@ -8,8 +8,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
-use crate::price;
-
 /// An identifier that is an opaque string for this service (L12).
 macro_rules! text_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -140,6 +138,29 @@ numbered_id!(
     OrderId,
     "ord"
 );
+
+/// Parses a EUR amount into integer cents with overflow checks.
+/// Using integer minor units avoids floating-point rounding errors (L30).
+fn price(amount: &str, currency: &str) -> Option<u64> {
+    if currency != "EUR" {
+        return None;
+    }
+    let (units, cents) = amount.split_once('.')?;
+    if (units.len() > 1 && units.starts_with('0'))
+        || cents.len() != 2
+        || !units
+            .bytes()
+            .chain(cents.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    units
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(cents.parse().ok()?)
+}
 
 /// An amount as published: a decimal string with two fractional digits and its currency.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,6 +460,27 @@ mod tests {
                 "createdAt": "2027-07-10T18:05:00Z", "updatedAt": "2027-07-10T18:05:00Z", "version": 1
             })
         );
+    }
+
+    #[test]
+    fn parses_eur_prices_to_cents_with_strict_validation() {
+        assert_eq!(price("12.34", "EUR"), Some(1234));
+        assert_eq!(price("0.00", "EUR"), Some(0));
+        assert_eq!(price("1.00", "USD"), None);
+
+        for amount in [
+            "1",
+            "01.00",
+            ".00",
+            "1.0",
+            "1.000",
+            "-1.00",
+            "1.a0",
+            "18446744073709551616.00",
+            "184467440737095516.16",
+        ] {
+            assert_eq!(price(amount, "EUR"), None, "{amount}");
+        }
     }
 
     #[test]

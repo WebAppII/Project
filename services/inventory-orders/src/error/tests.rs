@@ -35,7 +35,7 @@ struct RequiredBody {
 async fn parse_body(
     payload: std::result::Result<Json<RequiredBody>, JsonRejection>,
 ) -> Result<StatusCode> {
-    let body = crate::body(payload)?;
+    let body = crate::http::extract::body(payload)?;
     let _value = body.value;
     Ok(StatusCode::NO_CONTENT)
 }

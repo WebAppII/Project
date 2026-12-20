@@ -8,7 +8,8 @@
 use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
 use crate::holds::service::place_hold;
 use crate::orders::service::create_order;
-use crate::{App, router};
+use crate::router::router;
+use crate::state::App;
 use crate::{service::ServiceError, store};
 use axum::{
     Router,

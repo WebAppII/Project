@@ -11,11 +11,11 @@ use axum::{
 use serde::Deserialize;
 
 use super::service::{get_customer_hold, place_hold};
-use crate::App;
 use crate::auth::AuthenticatedCustomer;
 use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::error::{self, Problem, Result};
 use crate::service::FieldViolation;
+use crate::state::App;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

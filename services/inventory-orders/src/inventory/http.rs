@@ -16,8 +16,9 @@ use super::service::{
 };
 use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
+use crate::http::extract::{body, version};
 use crate::service::FieldViolation;
-use crate::{App, body, version};
+use crate::state::App;
 
 use std::sync::Arc;
 

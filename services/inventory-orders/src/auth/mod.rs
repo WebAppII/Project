@@ -217,7 +217,7 @@ pub(crate) async fn require_customer(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    if let Err(problem) = crate::version(request.headers()) {
+    if let Err(problem) = crate::http::extract::version(request.headers()) {
         return problem.into_response();
     }
 

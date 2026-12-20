@@ -15,8 +15,9 @@ use crate::auth::AuthenticatedCustomer;
 use crate::domain::{CustomerId, HoldId, OrderId};
 use crate::error::{self, Problem, Result};
 use crate::holds::http::{etag, idempotency_key};
+use crate::http::extract::body;
 use crate::request_id::RequestContext;
-use crate::{App, body};
+use crate::state::App;
 
 use super::service::{create_order, get_customer_order};
 

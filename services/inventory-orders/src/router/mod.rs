@@ -2,7 +2,8 @@
 use crate::auth::require_inventory_provisioner;
 use crate::config::CorsConfig;
 use crate::error::Problem;
-use crate::{App, auth, cors, error, holds, inventory, orders, request_id};
+use crate::state::App;
+use crate::{auth, cors, error, holds, inventory, orders, request_id};
 use axum::{
     Json, Router,
     middleware::{self, from_fn_with_state},
