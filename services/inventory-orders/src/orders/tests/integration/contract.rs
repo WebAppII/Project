@@ -1,68 +1,196 @@
-//! Orders HTTP contracts via oneshot (L21, Lab03 contract_tests).
+//! Order HTTP contracts exercised in process through Tower's oneshot (L21, Lab03).
+//! Database-backed scenarios use PostgreSQL through Testcontainers (L22).
+
 use crate::test_support::{
-    ORDER_KEY, client, database, json_of, open_inventory, seat, unreachable_database,
+    Client, HOLD_KEY, ORDER_KEY, client, database, json_of, open_inventory, seat,
+    unreachable_database,
 };
-use axum::http::StatusCode;
-use serde_json::json;
+use axum::{
+    http::{StatusCode, header},
+    response::Response,
+};
+use serde_json::{Value, json};
+
+const SECOND_HOLD_KEY: &str = "33333333-3333-4333-8333-333333333333";
+const SECOND_ORDER_KEY: &str = "44444444-4444-4444-8444-444444444444";
+
+async fn provision(client: &Client) {
+    let response = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+async fn create_hold(client: &Client, number: usize, key: &str) -> String {
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(key),
+            Some(json!({"seatIds": [seat(number)]})),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    json_of(response).await["holdId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn post_order(client: &Client, key: Option<&str>, body: Value) -> Response {
+    client
+        .send("POST", "/orders", Some(&client.customer), key, Some(body))
+        .await
+}
+
+async fn create_order(client: &Client, hold_id: &str) -> Value {
+    let response = post_order(client, Some(ORDER_KEY), json!({"holdId": hold_id})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let location = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let order = json_of(response).await;
+    let id = order["orderId"].as_str().unwrap();
+    assert_eq!(location, format!("/orders/{id}"));
+    assert_eq!(order["state"], "PENDING_PAYMENT");
+    order
+}
+
+async fn assert_problem(response: Response, status: StatusCode, code: &str) {
+    assert_eq!(response.status(), status);
+    assert_eq!(json_of(response).await["code"], code);
+}
+
+// -----------------------------------------------------------------------------
+// Request binding and validation (L12, L16)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_missing_hold_id_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = post_order(&client, Some(ORDER_KEY), json!({})).await;
+
+    assert_problem(response, StatusCode::BAD_REQUEST, "malformed_request").await;
+}
+
+#[tokio::test]
+async fn an_unknown_order_field_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = post_order(
+        &client,
+        Some(ORDER_KEY),
+        json!({"holdId": "hold_1", "extra": true}),
+    )
+    .await;
+
+    assert_problem(response, StatusCode::BAD_REQUEST, "malformed_request").await;
+}
+
+#[tokio::test]
+async fn a_missing_idempotency_key_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = post_order(&client, None, json!({"holdId": "hold_1"})).await;
+
+    assert_problem(response, StatusCode::BAD_REQUEST, "invalid_idempotency_key").await;
+}
+
+#[tokio::test]
+async fn an_invalid_idempotency_key_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = post_order(&client, Some("not-a-uuid"), json!({"holdId": "hold_1"})).await;
+
+    assert_problem(response, StatusCode::BAD_REQUEST, "invalid_idempotency_key").await;
+}
+
+#[tokio::test]
+async fn an_oversized_order_body_answers_413() {
+    let client = client(unreachable_database()).await;
+
+    let response = post_order(
+        &client,
+        Some(ORDER_KEY),
+        json!({"holdId": "x".repeat(8 * 1024)}),
+    )
+    .await;
+
+    assert_problem(response, StatusCode::PAYLOAD_TOO_LARGE, "content_too_large").await;
+}
+
+// -----------------------------------------------------------------------------
+// Order creation and idempotency (L11, L22)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_answers_201_and_converts_its_hold() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    client.provision("s1", open_inventory(2)).await;
-    let hold = json_of(client.hold("s1", &seat(1)).await).await;
-    let hold_id = hold["holdId"].as_str().unwrap();
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
 
-    let response = client
-        .send(
-            "POST",
-            "/orders",
-            Some(&client.customer),
-            Some(ORDER_KEY),
-            Some(json!({"holdId": hold_id})),
-        )
+    create_order(&client, &hold_id).await;
+
+    let converted = client
+        .get(&format!("/holds/{hold_id}"), Some(&client.customer))
         .await;
-    let converted = json_of(
-        client
-            .get(&format!("/holds/{hold_id}"), Some(&client.customer))
-            .await,
-    )
-    .await;
-
-    assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(converted["state"], "CONVERTED");
+    assert_eq!(converted.status(), StatusCode::OK);
+    assert_eq!(json_of(converted).await["state"], "CONVERTED");
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn customers_can_only_read_their_own_orders() {
+async fn an_unknown_hold_answers_404() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    client.provision("s1", open_inventory(2)).await;
-    let hold = json_of(client.hold("s1", &seat(1)).await).await;
-    let order = json_of(
-        client
-            .send(
-                "POST",
-                "/orders",
-                Some(&client.customer),
-                Some(ORDER_KEY),
-                Some(json!({"holdId": hold["holdId"]})),
-            )
-            .await,
+
+    let response = post_order(&client, Some(ORDER_KEY), json!({"holdId": "hold_1"})).await;
+
+    assert_problem(response, StatusCode::NOT_FOUND, "hold_not_found").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_converted_hold_with_a_new_key_answers_409() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+    create_order(&client, &hold_id).await;
+
+    // A new key forces a new attempt to convert the same hold (L11).
+    let response = post_order(&client, Some(SECOND_ORDER_KEY), json!({"holdId": hold_id})).await;
+
+    assert_problem(response, StatusCode::CONFLICT, "hold_inactive").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn reusing_an_order_key_for_a_different_hold_answers_422() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    provision(&client).await;
+    let first = create_hold(&client, 1, HOLD_KEY).await;
+    let second = create_hold(&client, 2, SECOND_HOLD_KEY).await;
+    create_order(&client, &first).await;
+
+    let response = post_order(&client, Some(ORDER_KEY), json!({"holdId": second})).await;
+
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency_key_reused",
     )
     .await;
-    let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
-
-    let own = client.get(&uri, Some(&client.customer)).await;
-    let foreign = client.get(&uri, Some(&client.other_customer)).await;
-
-    assert_eq!(own.status(), StatusCode::OK);
-    assert_eq!(own.headers()["etag"], "\"1\"");
-    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_of(foreign).await["code"], "order_not_found");
 }
+
+// -----------------------------------------------------------------------------
+// Request correlation and replay (L11, L25)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -72,8 +200,8 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
 
     let (_container, db) = database().await;
     let client = client(db.clone()).await;
-    client.provision("s1", open_inventory(2)).await;
-    let hold = json_of(client.hold("s1", &seat(1)).await).await;
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
 
     // Two HTTP requests, one business operation (L11, L25).
     let mut orders = Vec::new();
@@ -83,7 +211,7 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
             .header("content-type", "application/json")
             .header("idempotency-key", ORDER_KEY)
             .header("x-request-id", request_id)
-            .body(Body::from(json!({"holdId": hold["holdId"]}).to_string()))
+            .body(Body::from(json!({"holdId": hold_id}).to_string()))
             .unwrap();
         let response = client.app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
@@ -102,8 +230,52 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
 }
 
 // -----------------------------------------------------------------------------
-// Administrator access (L21, L22, L24)
+// Ownership and role-based authorisation (L24)
 // -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn another_customers_hold_answers_404() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&client.other_customer),
+            Some(ORDER_KEY),
+            Some(json!({"holdId": hold_id})),
+        )
+        .await;
+
+    assert_problem(response, StatusCode::NOT_FOUND, "hold_not_found").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn customers_can_only_read_their_own_orders() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+    let order = create_order(&client, &hold_id).await;
+    let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
+
+    let own = client.get(&uri, Some(&client.customer)).await;
+    let foreign = client.get(&uri, Some(&client.other_customer)).await;
+
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(own.headers()[header::ETAG], "\"1\"");
+    assert_eq!(own.headers()[header::CACHE_CONTROL], "no-store");
+    let body = json_of(own).await;
+    assert_eq!(body["orderId"], order["orderId"]);
+    assert_eq!(body["holdId"], hold_id);
+    assert_eq!(body["state"], "PENDING_PAYMENT");
+    assert_problem(foreign, StatusCode::NOT_FOUND, "order_not_found").await;
+}
 
 #[tokio::test]
 async fn administrator_role_alone_cannot_create_orders() {
@@ -140,27 +312,16 @@ async fn administrator_passes_the_role_check_before_order_id_parsing() {
 async fn administrator_can_read_another_customers_order() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    let provisioned = client.provision("s1", open_inventory(2)).await;
-    assert_eq!(provisioned.status(), StatusCode::CREATED);
-    let held = client.hold("s1", &seat(1)).await;
-    assert_eq!(held.status(), StatusCode::CREATED);
-    let hold = json_of(held).await;
-    let created = client
-        .send(
-            "POST",
-            "/orders",
-            Some(&client.customer),
-            Some(ORDER_KEY),
-            Some(json!({"holdId": hold["holdId"]})),
-        )
-        .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let uri = created.headers()["location"].to_str().unwrap();
-    let owner = client.get(uri, Some(&client.customer)).await;
+
+    provision(&client).await;
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+    let order = create_order(&client, &hold_id).await;
+    let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
+    let owner = client.get(&uri, Some(&client.customer)).await;
     assert_eq!(owner.status(), StatusCode::OK);
     let token = crate::auth::tests::admin_token();
 
-    let response = client.get(uri, Some(&token)).await;
+    let response = client.get(&uri, Some(&token)).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");

@@ -1,9 +1,14 @@
-//! Orders on PostgreSQL (L22, Lab03 db_tests).
+//! Order creation, ownership and atomicity on PostgreSQL (L19, L22, Lab03).
+
 use crate::domain::{CustomerId, HoldId, RequestKey};
 use crate::orders::service::create_order;
 use crate::service::ServiceError;
 use crate::store;
 use crate::test_support::{database, held_seat, hold, hold_number, order_of, seat};
+
+// -----------------------------------------------------------------------------
+// Hold conversion and seat allocation (L19)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -31,6 +36,82 @@ async fn an_order_converts_its_hold_and_keeps_the_seats_claimed() {
         ["seat-01"]
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_second_order_on_a_converted_hold_is_refused() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+    order_of(&db, &held, "order-key").await.unwrap();
+
+    let outcome = order_of(&db, &held, "another-order-key").await;
+
+    assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+
+    // Expire the hold and its claim without waiting ten minutes (L22).
+    for expire in [
+        "UPDATE holds SET expires_at = now() - interval '1 second' WHERE id = $1",
+        "UPDATE seat_claims SET expires_at = now() - interval '1 second' WHERE hold_id = $1",
+    ] {
+        sqlx::query(expire)
+            .bind(hold_number(&held))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+
+    let outcome = order_of(&db, &held, "order-key").await;
+
+    assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
+    let (_, expires_at, checked_at, _) = store::find_hold(&db, hold_number(&held), "customer-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(expires_at <= checked_at);
+    assert!(
+        store::claimed_seats(&db, "session-main")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn converted_seat_claims_survive_the_original_hold_expiry() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+    let hold_id = hold_number(&held);
+    order_of(&db, &held, "order-key").await.unwrap();
+
+    // Move only the original deadline. Conversion must already have cleared the claim expiry.
+    let updated = sqlx::query(
+        "UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(hold_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    let attempt = hold(&db, "session-main", "customer-2", "other-key", &[seat(1)]).await;
+
+    assert!(matches!(attempt, Err(ServiceError::SeatAlreadyReserved)));
+    let claim: (i64, bool) = sqlx::query_as(
+        "SELECT hold_id, expires_at IS NULL FROM seat_claims WHERE session_id = $1 AND seat_id = $2"
+    ).bind("session-main").bind(seat(1)).fetch_one(&db).await.unwrap();
+    assert_eq!(claim, (hold_id, true));
+}
+
+// -----------------------------------------------------------------------------
+// Failure handling and transaction rollback (L19, L22)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -63,7 +144,7 @@ async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
     let held = held_seat(&db).await;
     let hold_id = hold_number(&held);
 
-    // Fail the last write of the order transaction (L19).
+    // Fail payment task insertion after the order and hold changes (L19).
     sqlx::query(
         "ALTER TABLE start_payment_tasks
          ADD CONSTRAINT reject_payment_task_in_test CHECK (false) NOT VALID",
@@ -103,209 +184,71 @@ async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn an_order_retried_with_the_same_key_returns_the_same_order() {
+async fn a_failed_idempotency_write_rolls_back_the_payment_task() {
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
-    let first = order_of(&db, &held, "order-key").await.unwrap();
-
-    let retry = order_of(&db, &held, "order-key").await.unwrap();
-
-    assert_eq!(retry, first);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn an_expired_order_key_can_be_reused() {
-    let (_container, db) = database().await;
-    let first_hold = held_seat(&db).await;
-    let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
-
-    // Move the request key past its replay window while keeping the order (L11).
-    sqlx::query(
-        "UPDATE order_idempotency
-         SET expires_at = clock_timestamp() - interval '1 second'
-         WHERE customer_id = $1 AND request_key = $2",
-    )
-    .bind("customer-1")
-    .bind("order-key")
-    .execute(&db)
-    .await
-    .unwrap();
-
-    let second_hold = hold(
-        &db,
-        "session-main",
-        "customer-1",
-        "second-hold-key",
-        &[seat(2)],
-    )
-    .await
-    .unwrap();
-    let second_order = order_of(&db, &second_hold, "order-key").await.unwrap();
-
-    assert_ne!(first_order, second_order);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn purging_expired_keys_preserves_holds_orders_and_valid_keys() {
-    let (_container, db) = database().await;
-    let first_hold = held_seat(&db).await;
-    let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
-
-    let second_hold = hold(
-        &db,
-        "session-main",
-        "customer-1",
-        "second-hold-key",
-        &[seat(2)],
-    )
-    .await
-    .unwrap();
-    let second_order = order_of(&db, &second_hold, "second-order-key")
-        .await
-        .unwrap();
-
-    // Expire only the request keys for the first hold and order.
-    sqlx::query(
-        "UPDATE hold_idempotency
-         SET expires_at = clock_timestamp() - interval '1 second'
-         WHERE request_key = $1",
-    )
-    .bind("hold-key")
-    .execute(&db)
-    .await
-    .unwrap();
-
-    sqlx::query(
-        "UPDATE order_idempotency
-         SET expires_at = clock_timestamp() - interval '1 second'
-         WHERE request_key = $1",
-    )
-    .bind("order-key")
-    .execute(&db)
-    .await
-    .unwrap();
-
-    store::purge_expired_idempotency_keys(&db).await.unwrap();
-
-    let remaining_hold_keys: Vec<String> =
-        sqlx::query_scalar("SELECT request_key FROM hold_idempotency")
-            .fetch_all(&db)
-            .await
-            .unwrap();
-    let remaining_order_keys: Vec<String> =
-        sqlx::query_scalar("SELECT request_key FROM order_idempotency")
-            .fetch_all(&db)
-            .await
-            .unwrap();
-
-    assert_eq!(remaining_hold_keys, ["second-hold-key"]);
-    assert_eq!(remaining_order_keys, ["second-order-key"]);
-
-    let hold_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM holds ORDER BY id")
-        .fetch_all(&db)
-        .await
-        .unwrap();
-    let order_ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM orders ORDER BY id")
-        .fetch_all(&db)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        hold_ids,
-        [hold_number(&first_hold), hold_number(&second_hold)]
-    );
-    assert_eq!(order_ids, [first_order, second_order]);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn an_order_key_reused_for_another_hold_is_refused() {
-    let (_container, db) = database().await;
-    let held = held_seat(&db).await;
-    order_of(&db, &held, "order-key").await.unwrap();
-    let other = hold(
-        &db,
-        "session-main",
-        "customer-1",
-        "another-hold",
-        &[seat(2)],
-    )
-    .await
-    .unwrap();
-
-    let outcome = order_of(&db, &other, "order-key").await;
-
-    assert!(matches!(outcome, Err(ServiceError::OrderKeyReused)));
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn a_second_order_on_a_converted_hold_is_refused() {
-    let (_container, db) = database().await;
-    let held = held_seat(&db).await;
-    order_of(&db, &held, "order-key").await.unwrap();
-
-    let outcome = order_of(&db, &held, "another-order-key").await;
-
-    assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
-    let (_container, db) = database().await;
-    let held = held_seat(&db).await;
-    // Ten minutes pass: the hold and its seat claim expire
-    for expire in [
-        "UPDATE holds SET expires_at = now() - interval '1 second' WHERE id = $1",
-        "UPDATE seat_claims SET expires_at = now() - interval '1 second' WHERE hold_id = $1",
-    ] {
-        sqlx::query(expire)
-            .bind(hold_number(&held))
-            .execute(&db)
-            .await
-            .unwrap();
-    }
-
-    let outcome = order_of(&db, &held, "order-key").await;
-
-    assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
-    let (_, expires_at, checked_at, _) = store::find_hold(&db, hold_number(&held), "customer-1")
+    let hold_id = hold_number(&held);
+    let (_, original_expiry, _, _) = store::find_hold(&db, hold_id, "customer-1")
         .await
         .unwrap()
         .unwrap();
-    assert!(expires_at <= checked_at);
-    assert!(
-        store::claimed_seats(&db, "session-main")
-            .await
-            .unwrap()
-            .is_empty()
+
+    // The trigger fires only if the task is already visible inside this transaction.
+    // The private SQLSTATE identifies the intended failure (L19, L22).
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_order_key() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM start_payment_tasks WHERE order_id = NEW.order_id) THEN
+                 RAISE EXCEPTION 'forced order key failure' USING ERRCODE = 'P7002';
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER reject_order_key BEFORE INSERT ON order_idempotency
+         FOR EACH ROW EXECUTE FUNCTION reject_order_key();",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let result = order_of(&db, &held, "rollback-key").await;
+
+    let Err(ServiceError::Database(source)) = result else {
+        panic!("expected a database failure while saving the order key");
+    };
+    let error = source.downcast_ref::<sqlx::Error>().unwrap();
+    assert_eq!(
+        error.as_database_error().unwrap().code().as_deref(),
+        Some("P7002")
     );
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM orders),
+                (SELECT count(*) FROM start_payment_tasks),
+                (SELECT count(*) FROM order_idempotency)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(counts, (0, 0, 0));
+    let state: (bool, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
+        "SELECT h.converted, c.expires_at FROM holds h
+         JOIN seat_claims c ON c.hold_id = h.id WHERE h.id = $1 AND c.seat_id = $2",
+    )
+    .bind(hold_id)
+    .bind(seat(1))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(state, (false, Some(original_expiry)));
 }
+
+// -----------------------------------------------------------------------------
+// Customer ownership (L24)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn an_order_whose_key_is_being_processed_is_in_progress() {
-    let (_container, db) = database().await;
-    let held = held_seat(&db).await;
-    let mut in_flight = db.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 6831))")
-        .bind("customer-1:busy-order")
-        .execute(&mut *in_flight)
-        .await
-        .unwrap();
-
-    let outcome = order_of(&db, &held, "busy-order").await;
-
-    assert!(matches!(outcome, Err(ServiceError::OrderInProgress)));
-    in_flight.rollback().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn holds_and_orders_belong_to_their_customer_only() {
+async fn customers_cannot_read_or_convert_another_customers_hold_or_read_their_order() {
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
@@ -332,36 +275,4 @@ async fn holds_and_orders_belong_to_their_customer_only() {
             .unwrap()
             .is_none()
     );
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn upgrading_preserves_tasks_without_an_original_request_id() {
-    let (_container, db) = crate::test_support::empty_database().await;
-    let migrations = sqlx::migrate!();
-    migrations.run_to(6, &db).await.unwrap();
-    let held = held_seat(&db).await;
-    // Use the previous schema's write shape before applying the expansion (L20).
-    let order_id: i64 = sqlx::query_scalar(
-        "INSERT INTO orders (hold_id, customer_id, request_key)
-         VALUES ($1, 'customer-1', 'legacy-key') RETURNING id",
-    )
-    .bind(hold_number(&held))
-    .fetch_one(&db)
-    .await
-    .unwrap();
-    sqlx::query("INSERT INTO start_payment_tasks (order_id) VALUES ($1)")
-        .bind(order_id)
-        .execute(&db)
-        .await
-        .unwrap();
-
-    migrations.run(&db).await.unwrap();
-    let original: Option<String> =
-        sqlx::query_scalar("SELECT correlation_id FROM start_payment_tasks WHERE order_id = $1")
-            .bind(order_id)
-            .fetch_one(&db)
-            .await
-            .unwrap();
-    assert_eq!(original, None);
 }

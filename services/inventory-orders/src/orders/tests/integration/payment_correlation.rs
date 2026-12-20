@@ -1,8 +1,10 @@
-//! Exercise the M2 POST /payments boundary with a local stub (L22, L25, L30).
-//! The test drives two attempts explicitly. Saga scheduling belongs to the worker.
+//! Payment task correlation, schema upgrades and retries against a local stub (L20, L22, L25, L30).
+//! The retry test drives both attempts explicitly. Saga scheduling belongs to the worker.
 
 use crate::request_id::CorrelationId;
-use crate::test_support::{ORDER_KEY, client, database, json_of, open_inventory, seat};
+use crate::test_support::{
+    ORDER_KEY, client, database, held_seat, hold_number, json_of, open_inventory, order_of, seat,
+};
 use axum::{
     Json, Router,
     body::Body,
@@ -11,19 +13,38 @@ use axum::{
     routing::post,
 };
 use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
+// -----------------------------------------------------------------------------
+// Payment retries with a local stub (L22, L25, L30)
+// -----------------------------------------------------------------------------
+
 type Capture = mpsc::UnboundedSender<(HeaderMap, Value)>;
 
+#[derive(Clone)]
+struct PaymentStub {
+    sender: Capture,
+    first_attempt: Arc<AtomicBool>,
+}
+
+// Only the response status is simulated. The first attempt fails before creation (L22).
 async fn payments(
-    State(sender): State<Capture>,
+    State(stub): State<PaymentStub>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> StatusCode {
-    sender.send((headers, body)).unwrap();
-    StatusCode::SERVICE_UNAVAILABLE
+    stub.sender.send((headers, body)).unwrap();
+    if stub.first_attempt.swap(false, Ordering::Relaxed) {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::CREATED
+    }
 }
 
 #[tokio::test]
@@ -42,12 +63,16 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
         .unwrap();
     let response = caller.app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()["x-request-id"], "checkout-123");
     let order = json_of(response).await;
 
     let (sender, mut captured) = mpsc::unbounded_channel();
     let stub = Router::new()
         .route("/payments", post(payments))
-        .with_state(sender);
+        .with_state(PaymentStub {
+            sender,
+            first_attempt: Arc::new(AtomicBool::new(true)),
+        });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/payments", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, stub).await.unwrap() });
@@ -60,7 +85,8 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
     // Fixture values only. A real worker supplies its service JWT and durable operation key.
     let key = "99999999-9999-4999-8999-999999999999";
     let mut attempts = Vec::new();
-    for _ in 0..2 {
+    // Reload the durable context for each attempt, including the retry (L25, L30).
+    for expected in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::CREATED] {
         let (stored_id, snapshot): (String, Value) = sqlx::query_as(
             "SELECT t.correlation_id, o.response FROM start_payment_tasks t
              JOIN orders o ON o.id = t.order_id WHERE o.response->>'orderId' = $1",
@@ -69,6 +95,7 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
         .fetch_one(&db)
         .await
         .unwrap();
+        assert_eq!(stored_id, "checkout-123");
         let id = CorrelationId::parse(&stored_id).unwrap();
         let mut outgoing = http
             .post(&url)
@@ -84,16 +111,77 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
             .unwrap();
         id.apply(outgoing.headers_mut());
         let reply = http.execute(outgoing).await.unwrap();
-        assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(reply.status(), expected);
         let (headers, body) = captured.try_recv().unwrap();
         assert_eq!(headers.get_all("x-request-id").iter().count(), 1);
         assert_eq!(headers["x-request-id"], "checkout-123");
         assert_eq!(headers["idempotency-key"], key);
         assert_eq!(headers["authorization"], "Bearer test-service-token");
         assert_eq!(body["orderId"], order["orderId"]);
-        assert!(body["amount"].is_object());
+        assert_eq!(body["customerId"], "customer-1");
+        assert_eq!(
+            body["amount"],
+            json!({"amount": "12.00", "currency": "EUR"})
+        );
         attempts.push(body);
     }
     server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
     assert_eq!(attempts[0], attempts[1]);
+}
+
+// -----------------------------------------------------------------------------
+// Durable payment tasks and schema upgrades (L19, L20, L25)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn an_order_creates_exactly_one_payment_task() {
+    let (_container, db) = database().await;
+    let held = held_seat(&db).await;
+
+    let order_id = order_of(&db, &held, "order-key").await.unwrap();
+
+    // order_of supplies the originating request ID to the order service (L25).
+    let tasks: Vec<(i64, Option<String>)> =
+        sqlx::query_as("SELECT order_id, correlation_id FROM start_payment_tasks")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        tasks,
+        vec![(order_id, Some("test-order-request".to_owned()))]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn upgrading_preserves_tasks_without_an_original_request_id() {
+    let (_container, db) = crate::test_support::empty_database().await;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(6, &db).await.unwrap();
+    let held = held_seat(&db).await;
+    // Use the previous schema's write shape before applying the expansion (L20).
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders (hold_id, customer_id, request_key)
+         VALUES ($1, 'customer-1', 'legacy-key') RETURNING id",
+    )
+    .bind(hold_number(&held))
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO start_payment_tasks (order_id) VALUES ($1)")
+        .bind(order_id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    migrations.run(&db).await.unwrap();
+    let original: Option<String> =
+        sqlx::query_scalar("SELECT correlation_id FROM start_payment_tasks WHERE order_id = $1")
+            .bind(order_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(original, None);
 }

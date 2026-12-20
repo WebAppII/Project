@@ -1,4 +1,5 @@
 //! PostgreSQL adapter for orders (L17, L19).
+
 use crate::domain::{
     CustomerId, Hold, HoldId, Order, OrderId, ReadScope, RequestKey, SeatId, SessionId,
 };
@@ -9,164 +10,50 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
 
+// -----------------------------------------------------------------------------
+// PostgreSQL row mapping (L17)
+// -----------------------------------------------------------------------------
+
+struct ReplayRow {
+    id: i64,
+    hold_id: i64,
+}
+
+struct HoldBasketRow {
+    session_id: String,
+    seat_ids: Vec<String>,
+}
+
+struct HoldRow {
+    response: Value,
+    expires_at: DateTime<Utc>,
+    checked_at: DateTime<Utc>,
+    converted: bool,
+}
+
+struct InsertedOrderRow {
+    id: i64,
+    created_at: DateTime<Utc>,
+}
+
+// -----------------------------------------------------------------------------
+// Order lookup (L24)
+// -----------------------------------------------------------------------------
+
 /// Loads the stored order response for the given customer and order ID.
 pub(crate) async fn find_order(
     db: &PgPool,
     id: i64,
     customer: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    sqlx::query_scalar("SELECT response FROM orders WHERE id=$1 AND customer_id=$2")
-        .bind(id)
-        .bind(customer)
-        .fetch_optional(db)
-        .await
-}
-
-/// Tries to lock the order request key for the duration of the transaction.
-async fn try_lock_order_key(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    lock_key: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 6831))")
-        .bind(lock_key)
-        .fetch_one(&mut **tx)
-        .await
-}
-
-/// Loads the original order ID and its hold ID while the request key is valid (L11).
-async fn find_previous_order(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    customer: &str,
-    key: &str,
-) -> Result<Option<(i64, i64)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT o.id, o.hold_id
-         FROM order_idempotency AS i
-         JOIN orders AS o ON o.id = i.order_id
-         WHERE i.customer_id = $1
-           AND i.request_key = $2
-           AND i.expires_at > clock_timestamp()",
+    sqlx::query_scalar!(
+        "SELECT response FROM orders WHERE id=$1 AND customer_id=$2",
+        id,
+        customer
     )
-    .bind(customer)
-    .bind(key)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(db)
     .await
 }
-
-/// Records the order for retries within 24 hours.
-/// The caller holds the request-key lock and checks for a valid replay before calling this.
-async fn save_order_idempotency(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    customer: &str,
-    key: &str,
-    order_id: i64,
-    created_at: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO order_idempotency (
-             customer_id, request_key, order_id, expires_at
-         )
-         VALUES ($1, $2, $3, $4::timestamptz + interval '24 hours')
-         ON CONFLICT (customer_id, request_key)
-         DO UPDATE SET
-             order_id = EXCLUDED.order_id,
-             expires_at = EXCLUDED.expires_at",
-    )
-    .bind(customer)
-    .bind(key)
-    .bind(order_id)
-    .bind(created_at)
-    .execute(&mut **tx)
-    .await?;
-
-    Ok(())
-}
-
-/// Finds the session and seats of a hold owned by the customer.
-async fn find_hold_basket(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    hold_id: i64,
-    customer: &str,
-) -> Result<Option<(String, Vec<String>)>, sqlx::Error> {
-    sqlx::query_as("SELECT session_id, seat_ids FROM holds WHERE id = $1 AND customer_id = $2")
-        .bind(hold_id)
-        .bind(customer)
-        .fetch_optional(&mut **tx)
-        .await
-}
-
-/// Reads the hold after the basket locks are held (L19).
-async fn read_locked_hold(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    hold_id: i64,
-) -> Result<(Value, DateTime<Utc>, DateTime<Utc>, bool), sqlx::Error> {
-    sqlx::query_as(
-        "SELECT response, expires_at, clock_timestamp(), converted FROM holds WHERE id=$1",
-    )
-    .bind(hold_id)
-    .fetch_one(&mut **tx)
-    .await
-}
-
-/// Inserts the order and returns its generated ID and the current database time.
-async fn insert_order(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    hold_id: i64,
-    customer: &str,
-    key: &str,
-) -> Result<(i64, DateTime<Utc>), sqlx::Error> {
-    sqlx::query_as(
-        "INSERT INTO orders (hold_id, customer_id, request_key)
-         VALUES ($1, $2, $3) RETURNING id, clock_timestamp()",
-    )
-    .bind(hold_id)
-    .bind(customer)
-    .bind(key)
-    .fetch_one(&mut **tx)
-    .await
-}
-
-/// Stores the order response, converts the hold, and queues payment initiation.
-/// Clears the seat claim expiry so the original hold deadline cannot free the seats.
-async fn save_order_and_convert_hold(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    order_id: i64,
-    order: &Value,
-    session: &str,
-    hold_id: i64,
-    correlation_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE orders SET response=$2 WHERE id=$1")
-        .bind(order_id)
-        .bind(order)
-        .execute(&mut **tx)
-        .await?;
-
-    sqlx::query("UPDATE holds SET converted=true WHERE id=$1")
-        .bind(hold_id)
-        .execute(&mut **tx)
-        .await?;
-
-    sqlx::query("UPDATE seat_claims SET expires_at=NULL WHERE session_id=$1 AND hold_id=$2")
-        .bind(session)
-        .bind(hold_id)
-        .execute(&mut **tx)
-        .await?;
-
-    // Persist the originating request ID with the task in the order transaction (L19, L25).
-    sqlx::query("INSERT INTO start_payment_tasks (order_id, correlation_id) VALUES ($1, $2)")
-        .bind(order_id)
-        .bind(correlation_id)
-        .execute(&mut **tx)
-        .await?;
-
-    Ok(())
-}
-
-// ------------------------------------------------------------ ports on PostgreSQL (L15, L17)
-//
-// The queries above work on columns; the implementations below translate between rows and the
-// domain types of the ports. A stored snapshot that does not parse is a fault of this service.
 
 impl OrderReader for PgPool {
     async fn find_order(
@@ -178,8 +65,7 @@ impl OrderReader for PgPool {
         let row = match scope {
             ReadScope::Own(customer) => find_order(self, order.number(), customer.as_str()).await?,
             ReadScope::All => {
-                sqlx::query_scalar::<_, Value>("SELECT response FROM orders WHERE id = $1")
-                    .bind(order.number())
+                sqlx::query_scalar!("SELECT response FROM orders WHERE id = $1", order.number())
                     .fetch_optional(self)
                     .await?
             }
@@ -187,6 +73,10 @@ impl OrderReader for PgPool {
         row.map(|stored| decode(stored, "order")).transpose()
     }
 }
+
+// -----------------------------------------------------------------------------
+// Transaction management (L15, L19)
+// -----------------------------------------------------------------------------
 
 impl OrderTransactions for PgPool {
     type Transaction = sqlx::Transaction<'static, sqlx::Postgres>;
@@ -196,6 +86,10 @@ impl OrderTransactions for PgPool {
     }
 }
 
+// -----------------------------------------------------------------------------
+// Transactional order operations (L19)
+// -----------------------------------------------------------------------------
+
 impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
     async fn try_lock_request(
         &mut self,
@@ -203,7 +97,14 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         key: &RequestKey,
     ) -> Result<bool, ServiceError> {
         let lock_key = format!("{customer}:{key}");
-        Ok(try_lock_order_key(self, &lock_key).await?)
+
+        // Refuse concurrent attempts with the same customer and key (L11, L19).
+        Ok(sqlx::query_scalar!(
+            r#"SELECT pg_try_advisory_xact_lock(hashtextextended($1, 6831)) AS "locked!""#,
+            lock_key
+        )
+        .fetch_one(&mut **self)
+        .await?)
     }
 
     async fn find_previous_order(
@@ -211,14 +112,26 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         customer: &CustomerId,
         key: &RequestKey,
     ) -> Result<Option<(OrderId, HoldId)>, ServiceError> {
-        let Some((order, hold)) =
-            find_previous_order(self, customer.as_str(), &key.to_string()).await?
+        // Replay only while the original key is valid (L11).
+        let Some(row) = sqlx::query_as!(
+            ReplayRow,
+            "SELECT o.id, o.hold_id
+         FROM order_idempotency AS i
+         JOIN orders AS o ON o.id = i.order_id
+         WHERE i.customer_id = $1
+           AND i.request_key = $2
+           AND i.expires_at > clock_timestamp()",
+            customer.as_str(),
+            key.to_string()
+        )
+        .fetch_optional(&mut **self)
+        .await?
         else {
             return Ok(None);
         };
         Ok(Some((
-            OrderId::new(order).ok_or_else(|| corrupt("order ID"))?,
-            HoldId::new(hold).ok_or_else(|| corrupt("hold ID"))?,
+            OrderId::new(row.id).ok_or_else(|| corrupt("order ID"))?,
+            HoldId::new(row.hold_id).ok_or_else(|| corrupt("hold ID"))?,
         )))
     }
 
@@ -227,14 +140,21 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         hold: HoldId,
         customer: &CustomerId,
     ) -> Result<Option<(SessionId, Vec<SeatId>)>, ServiceError> {
-        let Some((session, seats)) =
-            find_hold_basket(self, hold.number(), customer.as_str()).await?
+        // Only the owner may convert a hold into an order (L24).
+        let Some(row) = sqlx::query_as!(
+            HoldBasketRow,
+            "SELECT session_id, seat_ids FROM holds WHERE id = $1 AND customer_id = $2",
+            hold.number(),
+            customer.as_str()
+        )
+        .fetch_optional(&mut **self)
+        .await?
         else {
             return Ok(None);
         };
         Ok(Some((
-            SessionId::new(session).ok_or_else(|| corrupt("session ID"))?,
-            seats
+            SessionId::new(row.session_id).ok_or_else(|| corrupt("session ID"))?,
+            row.seat_ids
                 .into_iter()
                 .map(SeatId::new)
                 .collect::<Option<Vec<_>>>()
@@ -253,9 +173,9 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
     }
 
     async fn read_locked_hold(&mut self, hold: HoldId) -> Result<Hold, ServiceError> {
-        let (snapshot, expires_at, checked_at, converted) =
-            read_locked_hold(self, hold.number()).await?;
-        hold_in_state(snapshot, expires_at, checked_at, converted)
+        // Check expiry using database time after the basket locks are acquired (L19).
+        let row = sqlx::query_as!(HoldRow, r#"SELECT response, expires_at, clock_timestamp() AS "checked_at!", converted FROM holds WHERE id=$1"#, hold.number()).fetch_one(&mut **self).await?;
+        hold_in_state(row.response, row.expires_at, row.checked_at, row.converted)
     }
 
     async fn insert_order(
@@ -264,9 +184,20 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         customer: &CustomerId,
         key: &RequestKey,
     ) -> Result<(OrderId, DateTime<Utc>), ServiceError> {
-        let (id, now) =
-            insert_order(self, hold.number(), customer.as_str(), &key.to_string()).await?;
-        Ok((OrderId::new(id).ok_or_else(|| corrupt("order ID"))?, now))
+        let row = sqlx::query_as!(
+            InsertedOrderRow,
+            r#"INSERT INTO orders (hold_id, customer_id, request_key)
+         VALUES ($1, $2, $3) RETURNING id, clock_timestamp() AS "created_at!""#,
+            hold.number(),
+            customer.as_str(),
+            key.to_string()
+        )
+        .fetch_one(&mut **self)
+        .await?;
+        Ok((
+            OrderId::new(row.id).ok_or_else(|| corrupt("order ID"))?,
+            row.created_at,
+        ))
     }
 
     async fn save_order_and_convert_hold(
@@ -274,15 +205,41 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         order: &Order,
         correlation_id: &str,
     ) -> Result<(), ServiceError> {
-        Ok(save_order_and_convert_hold(
-            self,
-            order.order_id.number(),
-            &encode(order)?,
-            order.session_id.as_str(),
-            order.hold_id.number(),
-            correlation_id,
+        let order_id = order.order_id.number();
+        let hold_id = order.hold_id.number();
+        let snapshot = encode(order)?;
+
+        sqlx::query!(
+            "UPDATE orders SET response=$2 WHERE id=$1",
+            order_id,
+            snapshot
         )
-        .await?)
+        .execute(&mut **self)
+        .await?;
+
+        sqlx::query!("UPDATE holds SET converted=true WHERE id=$1", hold_id)
+            .execute(&mut **self)
+            .await?;
+
+        // The original hold deadline must no longer release the ordered seats.
+        sqlx::query!(
+            "UPDATE seat_claims SET expires_at=NULL WHERE session_id=$1 AND hold_id=$2",
+            order.session_id.as_str(),
+            hold_id
+        )
+        .execute(&mut **self)
+        .await?;
+
+        // Persist the original request ID with the payment task in this transaction (L19, L25).
+        sqlx::query!(
+            "INSERT INTO start_payment_tasks (order_id, correlation_id) VALUES ($1, $2)",
+            order_id,
+            correlation_id
+        )
+        .execute(&mut **self)
+        .await?;
+
+        Ok(())
     }
 
     async fn save_order_idempotency(
@@ -292,14 +249,24 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         order: OrderId,
         created_at: DateTime<Utc>,
     ) -> Result<(), ServiceError> {
-        Ok(save_order_idempotency(
-            self,
+        // Replace an expired key only after checking for an active replay (L11).
+        sqlx::query!(
+            "INSERT INTO order_idempotency (
+             customer_id, request_key, order_id, expires_at
+         )
+         VALUES ($1, $2, $3, $4::timestamptz + interval '24 hours')
+         ON CONFLICT (customer_id, request_key)
+         DO UPDATE SET
+             order_id = EXCLUDED.order_id,
+             expires_at = EXCLUDED.expires_at",
             customer.as_str(),
-            &key.to_string(),
+            key.to_string(),
             order.number(),
-            created_at,
+            created_at
         )
-        .await?)
+        .execute(&mut **self)
+        .await?;
+        Ok(())
     }
 
     async fn commit(self) -> Result<(), ServiceError> {

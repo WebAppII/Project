@@ -4,9 +4,12 @@ use super::ports::{OrderReader, OrderTransaction, OrderTransactions};
 use crate::domain::{CustomerId, HoldId, Order, OrderId, ReadScope, RequestKey};
 use crate::service::ServiceError;
 
-/// Converts an active hold into a pending-payment order.
-/// Commits the order, hold conversion, seat claims, and payment task together (L19).
-/// Saves the idempotency record in the same transaction so a retry can return the original order ID (L11).
+// -----------------------------------------------------------------------------
+// Order creation (L15, L19)
+// -----------------------------------------------------------------------------
+
+/// Converts an active hold into an order awaiting payment.
+/// An identical retry returns the original order ID (L11).
 pub(crate) async fn create_order(
     orders: &impl OrderTransactions,
     customer: &CustomerId,
@@ -15,9 +18,14 @@ pub(crate) async fn create_order(
     correlation_id: &str,
 ) -> Result<OrderId, ServiceError> {
     let mut tx = orders.begin_order().await?;
+
+    // Prevent concurrent processing of the same customer's idempotency key (L11, L19).
     if !tx.try_lock_request(customer, key).await? {
         return Err(ServiceError::OrderInProgress);
     }
+
+    // Replay the original order ID without creating another payment task
+    // or replacing its correlation ID (L11, L25).
     if let Some((order_id, recorded_hold)) = tx.find_previous_order(customer, key).await? {
         if recorded_hold != hold_id {
             return Err(ServiceError::OrderKeyReused);
@@ -30,9 +38,13 @@ pub(crate) async fn create_order(
         .find_hold_basket(hold_id, customer)
         .await?
         .ok_or(ServiceError::HoldNotFound)?;
+
     tx.lock_basket(&session, customer, &seats).await?;
+
+    // The hold may have expired or been converted while waiting for the locks (L19).
     let hold = tx.read_locked_hold(hold_id).await?;
-    // The lifecycle decides: only an active hold becomes an order (L16)
+
+    // The domain enforces the transition from ACTIVE to CONVERTED (L16).
     let converted = hold
         .state
         .convert()
@@ -41,16 +53,23 @@ pub(crate) async fn create_order(
 
     let (order_id, now) = tx.insert_order(hold_id, customer, key).await?;
     let order = Order::awaiting_payment(order_id, &hold, now);
-    // A replay returns above, preserving the original task's correlation ID (L11, L25).
+
+    // Persist the order, hold conversion, seat claims, payment task
+    // and idempotency record in the same transaction (L19).
     tx.save_order_and_convert_hold(&order, correlation_id)
         .await?;
     tx.save_order_idempotency(customer, key, order_id, now)
         .await?;
     tx.commit().await?;
+
     // Emit only for a committed creation, never for a replay (L11, L25).
     tracing::info!(event = "order_created", order_id = %order_id, "Creation committed");
     Ok(order_id)
 }
+
+// -----------------------------------------------------------------------------
+// Order lookup (L15, L24)
+// -----------------------------------------------------------------------------
 
 /// Loads an order within the caller's read scope (L24).
 pub(crate) async fn get_visible_order(
