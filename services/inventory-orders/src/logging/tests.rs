@@ -9,6 +9,12 @@ use crate::test_support::LogBuffer;
 // Log capture
 // -----------------------------------------------------------------------------
 
+fn parse_event(output: &str) -> serde_json::Value {
+    assert!(!output.trim().is_empty(), "Expected a log event");
+
+    serde_json::from_str(output).expect("Expected one valid JSON log event")
+}
+
 fn capture(format: LogFormat, spec: &str, action: impl FnOnce()) -> String {
     let output = LogBuffer::default();
     let writer = output.clone();
@@ -58,7 +64,7 @@ async fn json_keeps_context_and_typed_fields_without_credentials() {
 
     assert!(!out.contains("secret-"));
 
-    let event: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let event: serde_json::Value = parse_event(&out);
 
     assert_eq!(event["span"]["request_id"], "abc-123");
     assert_eq!(event["span"]["method"], "GET");
@@ -83,7 +89,7 @@ fn nested_spans_preserve_the_request_id() {
         tracing::error!(event = "database_failed", "Database operation failed");
     });
 
-    let event: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let event: serde_json::Value = parse_event(&out);
 
     assert_eq!(event["span"]["name"], "create_hold");
     assert_eq!(event["span"]["hold_id"], 5);
@@ -97,29 +103,36 @@ fn nested_spans_preserve_the_request_id() {
     );
 }
 
+fn check_error_context(level: &str) {
+    let out = capture(LogFormat::Json, level, || {
+        let span = tracing::info_span!(
+            target: "inventory_orders::context",
+            "http_request",
+            request_id = "req-2"
+        );
+        let _entered = span.enter();
+
+        tracing::info!("Filtered");
+        tracing::error!(event = "database_failed", "Database operation failed");
+    });
+
+    assert!(!out.contains("Filtered"));
+
+    let event: serde_json::Value = parse_event(&out);
+
+    assert_eq!(event["level"], "ERROR");
+    assert_eq!(event["fields"]["event"], "database_failed");
+    assert_eq!(event["span"]["request_id"], "req-2");
+}
+
 #[test]
-fn filtering_info_preserves_the_error_context() {
-    for level in ["warn", "error"] {
-        let out = capture(LogFormat::Json, level, || {
-            let span = tracing::info_span!(
-                target: "inventory_orders::context",
-                "http_request",
-                request_id = "req-2"
-            );
-            let _entered = span.enter();
+fn warn_preserves_the_request_id() {
+    check_error_context("warn");
+}
 
-            tracing::info!("Filtered");
-            tracing::error!(event = "database_failed", "Database operation failed");
-        });
-
-        assert!(!out.contains("Filtered"));
-
-        let event: serde_json::Value = serde_json::from_str(&out).unwrap();
-
-        assert_eq!(event["level"], "ERROR");
-        assert_eq!(event["fields"]["event"], "database_failed");
-        assert_eq!(event["span"]["request_id"], "req-2");
-    }
+#[test]
+fn error_preserves_the_request_id() {
+    check_error_context("error");
 }
 
 // -----------------------------------------------------------------------------
@@ -127,19 +140,48 @@ fn filtering_info_preserves_the_error_context() {
 // -----------------------------------------------------------------------------
 
 #[test]
-fn pretty_allows_module_debug_but_excludes_unapproved_fields_and_targets() {
+fn module_override_enables_debug() {
     let out = capture(
         LogFormat::Pretty,
         "info,inventory_orders::logging=debug",
         || {
             tracing::debug!("Visible diagnostic");
-            tracing::info!(authorization = "secret-1", "Credential");
-            tracing::warn!(body = "secret-2", "Payload");
-            tracing::error!(target: "sqlx", "secret-3");
         },
     );
 
     assert!(out.contains("Visible diagnostic"));
+}
+
+#[test]
+fn excludes_authorization() {
+    let out = capture(LogFormat::Pretty, "info", || {
+        tracing::info!("Visible control");
+        tracing::info!(authorization = "secret-1", "Credential");
+    });
+
+    assert!(out.contains("Visible control"));
+    assert!(!out.contains("secret-"));
+}
+
+#[test]
+fn excludes_body() {
+    let out = capture(LogFormat::Pretty, "info", || {
+        tracing::info!("Visible control");
+        tracing::warn!(body = "secret-2", "Payload");
+    });
+
+    assert!(out.contains("Visible control"));
+    assert!(!out.contains("secret-"));
+}
+
+#[test]
+fn excludes_external_target() {
+    let out = capture(LogFormat::Pretty, "info", || {
+        tracing::info!("Visible control");
+        tracing::error!(target: "sqlx", "secret-3");
+    });
+
+    assert!(out.contains("Visible control"));
     assert!(!out.contains("secret-"));
 }
 
@@ -154,6 +196,6 @@ fn database_error_details_are_not_logged() {
             crate::error::Problem::from(crate::service::ServiceError::Database("secret-4".into()));
     });
 
-    assert!(out.contains("database_failed"));
+    assert_eq!(parse_event(&out)["fields"]["event"], "database_failed");
     assert!(!out.contains("secret-4"));
 }

@@ -1,19 +1,20 @@
+//! Authentication and role checks using test tokens and a local JWKS server (L23, L24).
+
 use super::{
-    AccessTokenClaims, CachedKeys, JwtVerifier, RealmAccess, has_inventory_provisioner_role,
+    JwtVerifier,
+    jwks::CachedKeys,
+    jwt::{AccessTokenClaims, RealmAccess},
+    middleware::has_inventory_provisioner_role,
 };
+
 use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{
-    net::TcpListener,
-    sync::{Mutex, RwLock, oneshot},
-    task::JoinHandle,
-};
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
 const PRIVATE_KEY: &[u8] = b"-----BEGIN PRIVATE KEY-----\n\
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC+dObQ8DfhYbUF\n\
@@ -93,17 +94,15 @@ async fn serve_jwks(body: Value, status: StatusCode) -> (String, TestServer) {
 }
 
 fn verifier(jwks_url: String) -> JwtVerifier {
-    JwtVerifier {
+    JwtVerifier::new(&crate::config::KeycloakConfig {
         issuer: ISSUER.to_owned(),
         jwks_url,
-        audience: "inventory-orders".to_owned(),
-        http: reqwest::Client::new(),
-        keys: Arc::new(RwLock::new(None)),
-        refresh_lock: Arc::new(Mutex::new(())),
-    }
+        ..Default::default()
+    })
+    .unwrap()
 }
 
-fn jwks() -> Value {
+pub(super) fn jwks() -> Value {
     json!({"keys": [
         {"kid":"test-key","kty":"RSA","alg":"RS256","use":"sig","n":MODULUS,"e":"AQAB"},
         {"kid":"no-alg","kty":"RSA","n":MODULUS,"e":"AQAB"},
@@ -218,7 +217,7 @@ fn creates_verifier_from_the_default_configuration() {
 
 #[test]
 fn extracts_only_non_empty_bearer_tokens() {
-    use super::bearer_token;
+    use super::jwt::bearer_token;
     use axum::http::{HeaderMap, HeaderValue, header};
 
     assert_eq!(bearer_token(&HeaderMap::new()), None);
@@ -529,4 +528,39 @@ fn unavailable_authentication_error_maps_to_service_unavailable() {
         super::AuthError::Unavailable.into_response().status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
+
+// -----------------------------------------------------------------------------
+// Signing key rotation and refresh coordination
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rotation_refreshes_a_missing_key_before_the_cache_expires() {
+    let (url, server) = serve_jwks(jwks(), StatusCode::OK).await;
+    let verifier = verifier(url);
+
+    *verifier.keys.write().await = Some(CachedKeys {
+        fetched_at: Instant::now() - Duration::from_secs(10),
+        keys: HashMap::new(),
+    });
+
+    let result = verifier.decoding_key("test-key").await;
+
+    server.stop().await;
+
+    assert!(result.is_ok());
+    assert!(verifier.decoding_key("test-key").await.is_ok());
+}
+
+#[tokio::test]
+async fn recent_failed_refresh_does_not_start_another_request() {
+    let verifier = verifier("http://127.0.0.1:1/".into());
+    let previous = Instant::now();
+
+    *verifier.refresh_lock.lock().await = Some(previous);
+
+    let result = verifier.decoding_key("unknown").await;
+
+    assert!(matches!(result, Err(super::AuthError::Unavailable)));
+    assert_eq!(*verifier.refresh_lock.lock().await, Some(previous));
 }
