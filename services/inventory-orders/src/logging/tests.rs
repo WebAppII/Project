@@ -67,6 +67,32 @@ async fn json_keeps_context_and_typed_fields_without_credentials() {
 }
 
 #[test]
+fn nested_spans_preserve_the_request_id() {
+    let out = capture(LogFormat::Json, "info", || {
+        let request = tracing::info_span!(
+            target: "inventory_orders::context",
+            "http_request",
+            request_id = "req-3"
+        );
+        let _request = request.enter();
+        let hold = tracing::info_span!("create_hold", hold_id = 5);
+        let _hold = hold.enter();
+
+        tracing::error!(event = "database_failed", "Database operation failed");
+    });
+
+    let event: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(event["span"]["name"], "create_hold");
+    assert_eq!(event["span"]["hold_id"], 5);
+    let spans = event["spans"].as_array().unwrap();
+    assert!(
+        spans
+            .iter()
+            .any(|span| { span["name"] == "http_request" && span["request_id"] == "req-3" })
+    );
+}
+
+#[test]
 fn filtering_info_preserves_the_error_context() {
     for level in ["warn", "error"] {
         let out = capture(LogFormat::Json, level, || {

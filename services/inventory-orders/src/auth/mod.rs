@@ -71,7 +71,8 @@ impl JwtVerifier {
     /// Configures the JWT verifier from the validated Keycloak issuer, JWKS URL, and expected audience.
     pub(crate) fn new(config: &KeycloakConfig) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
+            // Bound key retrieval within the HTTP request budget (L13).
+            .timeout(config.jwks_timeout)
             .build()?;
 
         Ok(Self {

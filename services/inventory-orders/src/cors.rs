@@ -1,8 +1,7 @@
 //! CORS policy for browser clients (the SPA), mirroring Catalogue's `CorsConfig`.
 //!
-//! Allowed origins come from the validated configuration (`CORS_ALLOWED_ORIGINS`, see `config.rs`):
-//! origins or patterns with a port wildcard (`http://localhost:*`). An empty list disables CORS, as
-//! behind the API gateway the SPA and the API share one origin.
+//! Only exact origins from configuration are allowed (L24).
+//! An empty list disables this layer.
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -14,7 +13,7 @@ pub(crate) fn layer(config: &CorsConfig) -> Option<CorsLayer> {
     if config.allowed_origins.is_empty() {
         return None;
     }
-    let patterns = config.allowed_origins.clone();
+    let origins = config.allowed_origins.clone();
     let max_age = config.max_age;
 
     Some(
@@ -22,7 +21,7 @@ pub(crate) fn layer(config: &CorsConfig) -> Option<CorsLayer> {
             .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
                 origin
                     .to_str()
-                    .is_ok_and(|origin| patterns.iter().any(|p| origin_matches(p, origin)))
+                    .is_ok_and(|origin| origins.iter().any(|p| origin_matches(p, origin)))
             }))
             .allow_methods([
                 Method::GET,
@@ -55,15 +54,9 @@ pub(crate) fn layer(config: &CorsConfig) -> Option<CorsLayer> {
     )
 }
 
-/// Matches an origin against an exact origin or a pattern ending in `:*` (any numeric port).
-fn origin_matches(pattern: &str, origin: &str) -> bool {
-    match pattern.strip_suffix(":*") {
-        Some(base) => origin
-            .strip_prefix(base)
-            .and_then(|rest| rest.strip_prefix(':'))
-            .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())),
-        None => origin == pattern,
-    }
+/// Compare the browser origin with one validated origin (L24).
+fn origin_matches(allowed: &str, origin: &str) -> bool {
+    allowed == origin
 }
 
 #[cfg(test)]
@@ -136,20 +129,17 @@ mod tests {
     }
 
     #[test]
-    fn port_wildcard_matches_only_numeric_ports_of_the_same_host() {
-        assert!(origin_matches(
-            "http://localhost:*",
-            "http://localhost:3000"
-        ));
-        assert!(!origin_matches("http://localhost:*", "http://localhost"));
-        assert!(!origin_matches(
-            "http://localhost:*",
-            "http://localhost.evil.com:3000"
-        ));
-        assert!(!origin_matches(
-            "http://localhost:*",
-            "https://localhost:3000"
-        ));
+    fn only_the_configured_origin_matches() {
+        let allowed = "http://localhost:3000";
+        assert!(origin_matches(allowed, allowed));
+        for other in [
+            "http://localhost",
+            "http://localhost:3001",
+            "http://localhost.evil.com:3000",
+            "https://localhost:3000",
+        ] {
+            assert!(!origin_matches(allowed, other));
+        }
         assert!(origin_matches(
             "https://app.example.com",
             "https://app.example.com"

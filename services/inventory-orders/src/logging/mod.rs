@@ -9,6 +9,8 @@ use tracing_subscriber::{EnvFilter, filter::filter_fn, fmt::MakeWriter, layer::S
 // Output format
 // -----------------------------------------------------------------------------
 
+/// Human-readable logs for development and structured JSON logs
+/// for production (L25).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogFormat {
     Pretty,
@@ -70,7 +72,8 @@ pub(crate) fn levels(spec: &str) -> Option<EnvFilter> {
         }
     }
 
-    // Keep the request span enabled when the application logs only warnings or errors.
+    // Keep correlation spans enabled for HTTP requests and background
+    // tasks even when INFO events are filtered out (L25).
     let spec = format!("info,{spec},inventory_orders::context=info");
     EnvFilter::try_new(spec).ok()
 }
@@ -99,7 +102,10 @@ where
         LogFormat::Pretty => {
             Box::new(base.with(layer.pretty())) as Box<dyn Subscriber + Send + Sync>
         }
-        LogFormat::Json => Box::new(base.with(layer.json().with_span_list(false))),
+        LogFormat::Json => {
+            // Preserve the request correlation ID across nested spans (L25).
+            Box::new(base.with(layer.json().with_span_list(true)))
+        }
     }
 }
 

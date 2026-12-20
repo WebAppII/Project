@@ -4,6 +4,7 @@
 //! One test uses a child process to verify real environment variable
 //! loading without interfering with other tests (L21).
 
+use super::validation::valid_origin_pattern;
 use super::*;
 use std::collections::HashMap;
 
@@ -34,8 +35,21 @@ fn only_the_database_url_is_required_and_the_rest_has_defaults() {
     assert_eq!(config.database.max_lifetime, Duration::from_secs(1800));
     assert_eq!(config.database.acquire_timeout, Duration::from_millis(3000));
     assert_eq!(config.request_timeout, Duration::from_millis(4000));
-    assert_eq!(config.keycloak, KeycloakConfig::default());
-    assert_eq!(config.cors, CorsConfig::default());
+    assert_eq!(
+        config.keycloak.issuer,
+        "http://localhost:8080/realms/ticketing"
+    );
+    assert_eq!(
+        config.keycloak.jwks_url,
+        "http://localhost:8080/realms/ticketing/protocol/openid-connect/certs"
+    );
+    assert_eq!(config.keycloak.audience, "inventory-orders");
+    assert_eq!(config.keycloak.jwks_timeout, Duration::from_secs(1));
+    assert_eq!(
+        config.cors.allowed_origins,
+        ["http://localhost:3000", "http://127.0.0.1:3000"]
+    );
+    assert_eq!(config.cors.max_age, Duration::from_secs(3600));
 }
 
 #[test]
@@ -152,11 +166,7 @@ fn blank_origin_entries_produce_an_empty_allowlist() {
 
 #[test]
 fn origin_patterns_need_a_scheme_and_a_host_without_path() {
-    for valid in [
-        "https://app.example.com",
-        "http://localhost:*",
-        "http://localhost:3000",
-    ] {
+    for valid in ["https://app.example.com", "http://localhost:3000"] {
         assert!(valid_origin_pattern(valid), "{valid}");
     }
     for invalid in [
@@ -165,6 +175,12 @@ fn origin_patterns_need_a_scheme_and_a_host_without_path() {
         "https://",
         "https://a.com/",
         "https://*.a.com",
+        "http://localhost:*",
+        "https://example.com:*",
+        "http://localhost:abc",
+        "http://localhost:99999",
+        "https://example.com?x=1",
+        "https://user:password@example.com",
     ] {
         assert!(!valid_origin_pattern(invalid), "{invalid}");
     }
@@ -281,16 +297,40 @@ fn invalid_pool_lifetimes_are_rejected() {
         );
     }
 }
+
+// -----------------------------------------------------------------------------
+// Keycloak endpoints, timeout budget and credential redaction
+// -----------------------------------------------------------------------------
+
 #[test]
-fn review_prefix_only_and_debug() {
-    assert!(config(&[DATABASE, ("KEYCLOAK_JWKS_URI", "https://")]).is_ok());
-    assert!(config(&[DATABASE, ("CORS_ALLOWED_ORIGINS", "http://localhost:abc")]).is_ok());
-    assert!(
-        config(&[
-            DATABASE,
-            ("CORS_ALLOWED_ORIGINS", "https://app.example.com:*")
-        ])
-        .is_ok()
-    );
-    assert!(format!("{:?}", config(&[DATABASE]).unwrap()).contains(DATABASE.1));
+fn invalid_keycloak_endpoints_are_rejected() {
+    for name in ["KEYCLOAK_ISSUER_URI", "KEYCLOAK_JWKS_URI"] {
+        for value in [
+            "https://",
+            "http:///missing",
+            "https://user:secret@example.com",
+            "http://localhost:99999",
+        ] {
+            let error = config(&[DATABASE, (name, value)]).unwrap_err();
+            assert!(error.to_string().contains(name));
+            assert!(!error.to_string().contains("secret"));
+        }
+    }
+}
+
+#[test]
+fn jwks_timeout_respects_the_request_budget() {
+    for value in ["0", "4000", "4001", "invalid"] {
+        let error = config(&[DATABASE, ("KEYCLOAK_JWKS_TIMEOUT_MS", value)]).unwrap_err();
+        assert!(error.to_string().contains("KEYCLOAK_JWKS_TIMEOUT_MS"));
+    }
+    let cfg = config(&[DATABASE, ("KEYCLOAK_JWKS_TIMEOUT_MS", "3999")]).unwrap();
+    assert_eq!(cfg.keycloak.jwks_timeout, Duration::from_millis(3999));
+}
+
+#[test]
+fn database_credentials_are_redacted() {
+    let cfg = config(&[DATABASE]).unwrap();
+    assert!(!format!("{cfg:?}").contains("secret"));
+    assert!(!format!("{:?}", cfg.database).contains("secret"));
 }
