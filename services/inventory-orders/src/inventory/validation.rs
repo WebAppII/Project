@@ -5,6 +5,10 @@ use crate::service::FieldViolation;
 use std::collections::HashSet;
 use validator::{Validate, ValidationErrors, ValidationErrorsKind};
 
+// -----------------------------------------------------------------------------
+// Validated inventory (L16)
+// -----------------------------------------------------------------------------
+
 /// The private field keeps unvalidated configurations out of provisioning (L16).
 #[derive(Debug)]
 pub(crate) struct ValidatedInventory(SessionInventory);
@@ -24,7 +28,11 @@ impl TryFrom<SessionInventory> for ValidatedInventory {
     }
 }
 
-/// Preserve DTO paths and the existing public error codes (L13, L16).
+// -----------------------------------------------------------------------------
+// Field-level validation errors (L13, L16)
+// -----------------------------------------------------------------------------
+
+/// Map validator errors to the field paths and codes exposed by the API.
 fn collect_fields(errors: &ValidationErrors, prefix: &str, out: &mut Vec<FieldViolation>) {
     for (name, kind) in errors.errors() {
         let field = match name.as_ref() {
@@ -64,16 +72,12 @@ fn collect_fields(errors: &ValidationErrors, prefix: &str, out: &mut Vec<FieldVi
     }
 }
 
-/// Return the configuration version or violations sorted by field path (L16).
-pub(super) fn validate_configuration(
-    config: &SessionInventory,
-) -> Result<i64, Vec<FieldViolation>> {
-    let mut violations = Vec::new();
-    if let Err(errors) = config.validate() {
-        collect_fields(&errors, "", &mut violations);
-    }
+// -----------------------------------------------------------------------------
+// Cross-field and collection validation (L16)
+// -----------------------------------------------------------------------------
 
-    // Cross-field rules still run when individual fields fail validation (L16).
+/// Sales must open before closing and close no later than the session start.
+fn validate_sales_window(config: &SessionInventory, violations: &mut Vec<FieldViolation>) {
     if config.sales_open_at >= config.sales_close_at {
         violations.push(FieldViolation::new(
             "salesOpenAt",
@@ -88,7 +92,10 @@ pub(super) fn validate_configuration(
             "must not be later than startsAt",
         ));
     }
+}
 
+/// Check seat ID uniqueness and report currency and amount errors independently.
+fn validate_seats(config: &SessionInventory, violations: &mut Vec<FieldViolation>) {
     let mut unique = HashSet::new();
     for (index, seat) in config.seats.iter().enumerate() {
         if !seat.seat_id.is_empty() && !unique.insert(seat.seat_id.as_str()) {
@@ -113,6 +120,24 @@ pub(super) fn validate_configuration(
             ));
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// Configuration validation
+// -----------------------------------------------------------------------------
+
+/// Return the configuration version or violations sorted by field path (L16).
+pub(super) fn validate_configuration(
+    config: &SessionInventory,
+) -> Result<i64, Vec<FieldViolation>> {
+    let mut violations = Vec::new();
+    if let Err(errors) = config.validate() {
+        collect_fields(&errors, "", &mut violations);
+    }
+
+    // Collect independent violations even when individual field checks fail (L16).
+    validate_sales_window(config, &mut violations);
+    validate_seats(config, &mut violations);
 
     if violations.is_empty() {
         Ok(config.configuration_version)

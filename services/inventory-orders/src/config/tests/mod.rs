@@ -7,14 +7,8 @@
 use super::*;
 use std::collections::HashMap;
 
-mod cors;
-mod database;
-mod defaults;
-mod environment;
-mod errors;
-mod http;
-mod keycloak;
-mod logging;
+mod integration;
+mod unit;
 
 const DATABASE: (&str, &str) = ("DATABASE_URL", "postgres://user:secret@db:5432/inventory");
 

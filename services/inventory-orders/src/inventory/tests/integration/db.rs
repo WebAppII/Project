@@ -1,6 +1,56 @@
-//! Inventory on PostgreSQL (L22, Lab03 db_tests).
+//! PostgreSQL integration tests for inventory persistence and schema upgrades (L20, L22, Lab03).
+
 use crate::store;
 use crate::test_support::{database, empty_database, open_inventory, provisioned, seat};
+
+// -----------------------------------------------------------------------------
+// Inventory persistence (L17, L22)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn stores_and_reads_back_an_inventory_configuration() {
+    let (_container, db) = database().await;
+    let configuration = open_inventory(2);
+
+    provisioned(&db, "session-main", &configuration).await;
+    let stored = store::configuration(&db, "session-main").await.unwrap();
+
+    assert_eq!(stored, Some(configuration));
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn does_not_overwrite_an_existing_configuration() {
+    let (_container, db) = database().await;
+    let original = open_inventory(2);
+    provisioned(&db, "session-main", &original).await;
+    let mut different = original.clone();
+    different["eventId"] = serde_json::json!("different-event");
+
+    let inserted = store::insert_configuration(&db, "session-main", &different)
+        .await
+        .unwrap();
+    let stored = store::configuration(&db, "session-main").await.unwrap();
+
+    assert!(!inserted);
+    assert_eq!(stored, Some(original));
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn returns_none_for_an_unknown_session() {
+    let (_container, db) = database().await;
+    provisioned(&db, "session-main", &open_inventory(2)).await;
+
+    let stored = store::configuration(&db, "missing").await.unwrap();
+
+    assert_eq!(stored, None);
+}
+
+// -----------------------------------------------------------------------------
+// Schema migration and backward compatibility (L20, L22)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -10,7 +60,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
 
-    // Store a seat map using the schema before the projection (L20).
+    // Seed version 4 before migration 0005 builds the seat projection (L20).
     migrations.run_to(4, &db).await.unwrap();
     provisioned(&db, "existing-session", &open_inventory(2)).await;
 
@@ -60,34 +110,20 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
     assert!(next_seat_id.is_none());
 }
 
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn a_provisioned_configuration_is_stored_once_and_read_back_unchanged() {
-    let (_container, db) = database().await;
-    provisioned(&db, "session-main", &open_inventory(2)).await;
-
-    let second_insert = store::insert_configuration(&db, "session-main", &open_inventory(2))
-        .await
-        .unwrap();
-
-    assert!(!second_insert);
-    assert_eq!(
-        store::configuration(&db, "session-main").await.unwrap(),
-        Some(open_inventory(2))
-    );
-    assert_eq!(store::configuration(&db, "missing").await.unwrap(), None);
-}
-
-/// The migration preserves legacy prices and dual-writes new projections (L20, L22).
+/// Checks legacy rows and new writes after the price schema expansion (L20, L22).
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn price_expansion_preserves_existing_rows_and_projects_new_cents() {
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
+
+    // Seed version 7 before migration 0008 adds the nullable price_cents column (L20).
     migrations.run_to(7, &db).await.unwrap();
     provisioned(&db, "before", &open_inventory(1)).await;
 
     migrations.run(&db).await.unwrap();
+
+    // New inserts populate both price columns while existing rows retain the legacy price.
     let mut config = open_inventory(1);
     config["seats"][0]["unitPrice"]["amount"] = serde_json::json!("12.05");
     provisioned(&db, "after", &config).await;

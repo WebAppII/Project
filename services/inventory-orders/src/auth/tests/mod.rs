@@ -16,11 +16,9 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
-mod errors;
 mod fixtures;
-mod jwks;
-mod jwt;
-mod roles;
+mod integration;
+mod unit;
 
 pub(super) use fixtures::jwks;
 use fixtures::*;

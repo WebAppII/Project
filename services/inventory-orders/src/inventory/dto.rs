@@ -5,6 +5,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+// -----------------------------------------------------------------------------
+// Session inventory
+// -----------------------------------------------------------------------------
+
+/// Catalogue supplies the session identifiers, sales window and seat map.
 /// Reject unknown fields during binding, before validating field values (L12, L16).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -27,10 +32,15 @@ pub(crate) struct SessionInventory {
     pub seats: Vec<InventorySeat>,
 }
 
+// -----------------------------------------------------------------------------
+// Seat configuration
+// -----------------------------------------------------------------------------
+
+/// Describes one seat and its price tier in the session inventory.
+/// Keep the submitted values to report all field violations together (L16).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct InventorySeat {
-    // Keep raw input until all provisioning violations can be reported together (L16).
     #[validate(length(min = 1))]
     pub seat_id: String,
     #[validate(length(min = 1))]
@@ -44,7 +54,14 @@ pub(crate) struct InventorySeat {
     pub unit_price: InventoryPrice,
 }
 
-/// Keep raw values until all provisioning violations have been collected (L16).
+// -----------------------------------------------------------------------------
+// Unit price
+// -----------------------------------------------------------------------------
+
+// A basket of ten seats must fit in a u64 total.
+const MAX_UNIT_PRICE_CENTS: u64 = u64::MAX / 10;
+
+/// Keep amount and currency separate so both errors can be reported together (L16).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct InventoryPrice {
@@ -55,11 +72,11 @@ pub(crate) struct InventoryPrice {
 impl InventoryPrice {
     /// Check the decimal value independently of the submitted currency (L16).
     pub(super) fn valid_amount(&self) -> bool {
-        Money::parse(&self.amount, "EUR").is_some_and(|m| m.cents() <= u64::MAX / 10)
+        Money::parse(&self.amount, "EUR").is_some_and(|m| m.cents() <= MAX_UNIT_PRICE_CENTS)
     }
 
-    /// Bound the unit price so ten seats fit in a u64 total (L30).
+    /// Convert an accepted EUR price to integer cents (L30).
     pub(crate) fn to_money(&self) -> Option<Money> {
-        Money::parse(&self.amount, &self.currency).filter(|m| m.cents() <= u64::MAX / 10)
+        Money::parse(&self.amount, &self.currency).filter(|m| m.cents() <= MAX_UNIT_PRICE_CENTS)
     }
 }

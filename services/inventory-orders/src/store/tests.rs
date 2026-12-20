@@ -1,4 +1,4 @@
-//! Tests for snapshot serialization failures (L21).
+//! Tests for snapshot serialization and SQLx error conversion (L21).
 
 use super::{ServiceError, encode};
 use serde::{Serialize, Serializer};
@@ -26,4 +26,15 @@ fn a_snapshot_serialization_failure_is_a_database_error() {
         is_expected_error,
         "expected a database error, got {outcome:?}"
     );
+}
+
+#[test]
+fn converts_database_errors_to_service_errors() {
+    let error = ServiceError::from(sqlx::Error::RowNotFound);
+
+    assert!(matches!(
+        error,
+        ServiceError::Database(source)
+            if matches!(source.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::RowNotFound))
+    ));
 }
