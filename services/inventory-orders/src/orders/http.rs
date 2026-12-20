@@ -14,8 +14,8 @@ use serde_json::json;
 use crate::auth::AuthenticatedCustomer;
 use crate::domain::{HoldId, OrderId};
 use crate::error::{self, Problem, Result};
-use crate::holds::http::{etag, idempotency_key};
 use crate::http::extract::body;
+use crate::http::headers::{etag, idempotency_key};
 use crate::request_id::RequestContext;
 use crate::state::App;
 

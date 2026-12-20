@@ -4,6 +4,13 @@ use super::{CustomerId, HoldId, IllegalTransition, Money, SeatId, SessionId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// Scope of a verified caller's access to hold details (L24).
+#[derive(Clone)]
+pub(crate) enum HoldReadScope {
+    Own(CustomerId),
+    All,
+}
+
 /// Exhaustive matches make each transition explicit (L08, L16).
 ///
 /// `RELEASED`, in the contract, is not a state yet: no operation of this service releases a hold.

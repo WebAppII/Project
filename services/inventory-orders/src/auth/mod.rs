@@ -8,7 +8,7 @@ mod middleware;
 pub(crate) use error::AuthError;
 pub(crate) use jwt::JwtVerifier;
 pub(crate) use middleware::{
-    AuthenticatedCustomer, require_customer, require_inventory_provisioner,
+    AuthenticatedCustomer, require_customer, require_hold_reader, require_inventory_provisioner,
 };
 
 #[cfg(test)]

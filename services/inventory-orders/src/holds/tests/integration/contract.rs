@@ -1,9 +1,18 @@
-//! Holds HTTP contracts via oneshot (L21, Lab03 contract_tests).
+//! HTTP contract tests for hold creation, lookup and authorisation (L21, L24).
+//!
+//! Requests run in process through Tower's oneshot (L21, Lab03).
+//! Database-backed scenarios use PostgreSQL through Testcontainers (L22).
+
 use crate::test_support::{
-    HOLD_KEY, client, database, json_of, open_inventory, seat, unreachable_database,
+    HOLD_KEY, client, closed_inventory, database, json_of, open_inventory, seat,
+    unreachable_database,
 };
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use serde_json::json;
+
+// -----------------------------------------------------------------------------
+// Request binding and validation (L12, L16)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 async fn a_hold_body_with_an_unknown_field_answers_400() {
@@ -92,6 +101,32 @@ async fn a_hold_body_over_the_size_limit_answers_413() {
 }
 
 #[tokio::test]
+async fn eleven_distinct_seats_exceed_the_hold_limit() {
+    let client = client(unreachable_database()).await;
+    let ids: Vec<_> = (1..=11).map(seat).collect();
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": ids})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = json_of(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(problem["errors"][0]["field"], "seatIds");
+    assert_eq!(problem["errors"][0]["code"], "invalid_value");
+}
+
+// -----------------------------------------------------------------------------
+// Hold creation and idempotency (L11, L22)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
 async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
     let client = client(unreachable_database()).await;
 
@@ -106,6 +141,25 @@ async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
         .await;
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_of(response).await["code"], "invalid_idempotency_key");
+}
+
+#[tokio::test]
+async fn a_missing_idempotency_key_answers_400() {
+    let client = client(unreachable_database()).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            None,
+            Some(json!({"seatIds": [seat(1)]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json_of(response).await["code"], "invalid_idempotency_key");
 }
 
 #[tokio::test]
@@ -113,12 +167,26 @@ async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
 async fn a_hold_answers_201_and_shows_its_seat_as_held() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    client.provision("s1", open_inventory(2)).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
-    let seat_map = json_of(client.get("/sessions/s1/seats", None).await).await;
 
     assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let location = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let hold = json_of(response).await;
+    assert_eq!(
+        location,
+        format!("/holds/{}", hold["holdId"].as_str().unwrap())
+    );
+
+    let response = client.get("/sessions/s1/seats", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let seat_map = json_of(response).await;
     assert_eq!(seat_map["items"][0]["status"], "HELD");
     assert_eq!(seat_map["items"][1]["status"], "FREE");
 }
@@ -128,39 +196,99 @@ async fn a_hold_answers_201_and_shows_its_seat_as_held() {
 async fn a_hold_retried_with_the_same_key_returns_the_same_hold() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    client.provision("s1", open_inventory(2)).await;
-    let first = json_of(client.hold("s1", &seat(1)).await).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let first = client.hold("s1", &seat(1)).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let location = first.headers()[header::LOCATION].clone();
+    let first = json_of(first).await;
 
     // The idempotency key lets this POST replay the original 201 and body (L11).
     let retry = client.hold("s1", &seat(1)).await;
 
     assert_eq!(retry.status(), StatusCode::CREATED);
+    assert_eq!(retry.headers()[header::LOCATION], location);
     assert_eq!(json_of(retry).await, first);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn a_hold_is_visible_only_to_its_customer() {
+async fn reusing_the_same_key_for_different_seats_answers_422() {
     let (_container, db) = database().await;
     let client = client(db).await;
-    client.provision("s1", open_inventory(2)).await;
-    let hold = json_of(client.hold("s1", &seat(1)).await).await;
-    let uri = format!("/holds/{}", hold["holdId"].as_str().unwrap());
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let first = client.hold("s1", &seat(1)).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
 
-    let own = client.get(&uri, Some(&client.customer)).await;
-    let foreign = client.get(&uri, Some(&client.other_customer)).await;
+    // The test client reuses HOLD_KEY for both requests (L11).
+    let response = client.hold("s1", &seat(2)).await;
 
-    assert_eq!(own.status(), StatusCode::OK);
-    assert_eq!(own.headers()["etag"], "\"1\"");
-    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(json_of(response).await["code"], "idempotency_key_reused");
 }
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_seat_reserved_by_another_customer_answers_409() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let first = client.hold("s1", &seat(1)).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.other_customer),
+            Some("33333333-3333-4333-8333-333333333333"),
+            Some(json!({"seatIds": [seat(1)]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(json_of(response).await["code"], "seat_already_reserved");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_hold_after_sales_close_answers_410() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let provisioned = client.provision("s1", closed_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+
+    assert_eq!(response.status(), StatusCode::GONE);
+    assert_eq!(json_of(response).await["code"], "sales_closed");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_hold_without_session_inventory_answers_404() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let response = client.hold("missing", &seat(1)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await["code"], "inventory_not_found");
+}
+
+// -----------------------------------------------------------------------------
+// Hold lookup, expiry and ETags (L11, L22)
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_expired_hold_is_returned_with_its_current_state_and_etag() {
     let (_container, db) = database().await;
     let client = client(db.clone()).await;
-    client.provision("s1", open_inventory(2)).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let created = client.hold("s1", &seat(1)).await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -186,4 +314,82 @@ async fn an_expired_hold_is_returned_with_its_current_state_and_etag() {
     let hold = json_of(response).await;
     assert_eq!(hold["state"], "EXPIRED");
     assert_eq!(hold["version"], json!(2));
+}
+
+// -----------------------------------------------------------------------------
+// Ownership and role-based authorisation (L24)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn customers_can_only_read_their_own_holds() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let created = client.hold("s1", &seat(1)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let hold = json_of(created).await;
+    let uri = format!("/holds/{}", hold["holdId"].as_str().unwrap());
+
+    let own = client.get(&uri, Some(&client.customer)).await;
+    let foreign = client.get(&uri, Some(&client.other_customer)).await;
+
+    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(own.headers()["etag"], "\"1\"");
+    assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(foreign).await["code"], "hold_not_found");
+}
+
+#[tokio::test]
+async fn administrator_role_alone_does_not_allow_hold_creation() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::admin_token();
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&token),
+            Some(HOLD_KEY),
+            Some(json!({"seatIds": ["seat-01"]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_of(response).await["code"], "forbidden");
+}
+
+#[tokio::test]
+async fn administrator_reaches_hold_lookup_for_an_invalid_id() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::admin_token();
+
+    let response = client.get("/holds/invalid", Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await["code"], "hold_not_found");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn administrator_can_read_another_customers_hold() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    assert_eq!(
+        client.provision("s1", open_inventory(2)).await.status(),
+        StatusCode::CREATED
+    );
+    let created = client.hold("s1", &seat(1)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let hold = json_of(created).await;
+    let uri = format!("/holds/{}", hold["holdId"].as_str().unwrap());
+    let token = crate::auth::tests::admin_token();
+
+    let response = client.get(&uri, Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["etag"], "\"1\"");
+    assert_eq!(json_of(response).await, hold);
 }

@@ -3,9 +3,9 @@
 
 mod dto;
 pub(crate) mod http;
-mod persistence;
 mod ports;
 mod service;
+mod store;
 mod validation;
 
 // Holds reads the session configuration through the inventory feature (L06).
@@ -16,4 +16,4 @@ mod tests;
 
 // Expose persistence helpers only to tests outside this feature.
 #[cfg(test)]
-pub(crate) use persistence::{configuration, insert_configuration};
+pub(crate) use self::store::{configuration, insert_configuration};

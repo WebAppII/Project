@@ -175,3 +175,12 @@ pub(crate) async fn router_test_credentials() -> (JwtVerifier, String, String, S
     );
     (verifier, customer, another_customer, provisioner)
 }
+
+pub(crate) fn admin_token() -> String {
+    token(
+        &["ADMIN"],
+        Some("admin-1"),
+        Algorithm::RS256,
+        Some("test-key"),
+    )
+}

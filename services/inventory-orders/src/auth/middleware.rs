@@ -2,7 +2,7 @@
 
 use super::jwt::bearer_token;
 use super::{AuthError, JwtVerifier, jwt::AccessTokenClaims};
-use crate::domain::CustomerId;
+use crate::domain::{CustomerId, HoldReadScope};
 use axum::{
     extract::State,
     middleware::Next,
@@ -36,6 +36,41 @@ pub(crate) async fn require_customer(
         }
         Err(error) => error.into_response(),
     }
+}
+
+/// Grant administrators read access to holds and restrict customers to their own (L24).
+pub(crate) async fn require_hold_reader(
+    State(verifier): State<JwtVerifier>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if let Err(problem) = crate::http::extract::version(request.headers()) {
+        return problem.into_response();
+    }
+    let Some(token) = bearer_token(request.headers()) else {
+        return AuthError::MissingToken.into_response();
+    };
+    let claims = match verifier.verify(token).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_response(),
+    };
+    let Some(subject) = claims.sub.filter(|id| !id.trim().is_empty()) else {
+        return AuthError::InvalidToken.into_response();
+    };
+    let roles = claims.realm_access.roles;
+    let scope = if roles.iter().any(|role| role == "ADMIN") {
+        HoldReadScope::All
+    } else if roles.iter().any(|role| role == "CUSTOMER") {
+        let Some(customer) = CustomerId::new(subject) else {
+            return AuthError::InvalidToken.into_response();
+        };
+        HoldReadScope::Own(customer)
+    } else {
+        return AuthError::Forbidden("Missing customer or administrator role").into_response();
+    };
+
+    request.extensions_mut().insert(scope);
+    next.run(request).await
 }
 
 /// Requires a valid access token with the inventory provisioner role before forwarding the request.
