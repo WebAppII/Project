@@ -16,15 +16,10 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
 
     migrations.run(&db).await.unwrap();
 
-    let first = get_seat_page(
-        &db,
-        "existing-session",
-        Some("Main"),
-        SeatPageCursor::First,
-        1,
-    )
-    .await
-    .unwrap();
+    let session = crate::domain::SessionId::new("existing-session").unwrap();
+    let first = get_seat_page(&db, &session, Some("Main"), SeatPageCursor::First, 1)
+        .await
+        .unwrap();
 
     let SeatPageOutcome::Found {
         configuration_version,
@@ -43,7 +38,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
 
     let second = get_seat_page(
         &db,
-        "existing-session",
+        &session,
         Some("Main"),
         SeatPageCursor::AfterSeat(next_seat_id.unwrap()),
         1,

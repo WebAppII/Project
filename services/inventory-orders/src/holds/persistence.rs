@@ -1,7 +1,7 @@
 //! PostgreSQL adapter for holds (L17, L19).
 use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
 use crate::holds::ports::{HoldReader, HoldTransaction, HoldTransactions};
-use crate::inventory::service::SessionInventory;
+use crate::inventory::SessionInventory;
 use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode, hold_in_state, lock_basket};
 use chrono::{DateTime, Utc};

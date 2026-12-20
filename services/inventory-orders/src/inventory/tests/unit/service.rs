@@ -3,7 +3,9 @@
 
 use crate::domain::SessionId;
 use crate::inventory::ports::InventoryStore;
-use crate::inventory::service::{SessionInventory, provision_inventory, validate_configuration};
+use crate::inventory::{
+    SessionInventory, service::provision_inventory, validation::validate_configuration,
+};
 use crate::service::ServiceError;
 use serde_json::{Value, json};
 
@@ -202,10 +204,13 @@ async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent(
         }
     }
 
+    let input =
+        crate::inventory::validation::ValidatedInventory::try_from(parse(valid_configuration()))
+            .unwrap();
     let result = provision_inventory(
         &MissingInventory,
         &SessionId::new("session-1").unwrap(),
-        &parse(valid_configuration()),
+        &input,
     )
     .await;
 

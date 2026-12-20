@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, Query, State, rejection::JsonRejection},
+    extract::{FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
@@ -10,17 +10,38 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::SessionInventory;
 use super::service::{
-    ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome, SessionInventory,
-    get_seat_page, provision_inventory,
+    ProvisioningOutcome, SeatAvailability, SeatPageCursor, SeatPageOutcome, get_seat_page,
+    provision_inventory,
 };
+use super::validation::ValidatedInventory;
 use crate::domain::SessionId;
 use crate::error::{self, Problem, Result};
-use crate::http::extract::{body, version};
+use crate::http::extract::{JsonInput, ValidatedJson, version};
 use crate::service::FieldViolation;
 use crate::state::App;
 
 use std::sync::Arc;
+
+// -----------------------------------------------------------------------------
+// Path parameters
+// -----------------------------------------------------------------------------
+
+/// Validate the path identifier before passing it to the service (L16).
+fn session_id(raw: String) -> Result<SessionId> {
+    SessionId::new(raw)
+        .ok_or_else(|| Problem::new(&error::INVALID_PARAMETER, "Session ID must not be empty"))
+}
+
+// -----------------------------------------------------------------------------
+// Inventory provisioning
+// -----------------------------------------------------------------------------
+
+impl JsonInput for ValidatedInventory {
+    type Raw = SessionInventory;
+    const DETAIL: &'static str = "Invalid inventory configuration";
+}
 
 /// Creates the session inventory on the first PUT and accepts identical retries (L11).
 /// A different configuration for the same session produces a conflict.
@@ -28,38 +49,26 @@ pub(crate) async fn provision_session_inventory(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    payload: std::result::Result<Json<SessionInventory>, JsonRejection>,
+    payload: Result<ValidatedJson<ValidatedInventory>>,
 ) -> Result<Response> {
     version(&headers)?;
-    let configuration = body(payload)?;
+    let ValidatedJson(configuration) = payload?;
 
-    let (status, configuration_version) = match provision_inventory(
-        &app.db,
-        &SessionId::new(id.clone()).ok_or_else(|| {
-            Problem::new(&error::INVALID_PARAMETER, "Session ID must not be empty")
-        })?,
-        &configuration,
-    )
-    .await?
-    {
-        ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
-        ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
-        ProvisioningOutcome::Conflict => {
-            return Err(Problem::new(
-                &error::INVENTORY_CONFIGURATION_CONFLICT,
-                "Session already has a different configuration",
-            ));
-        }
-        ProvisioningOutcome::InvalidConfiguration(violations) => {
-            return Err(
-                Problem::new(&error::VALIDATION_FAILED, "Invalid inventory configuration")
-                    .with_errors(violations),
-            );
-        }
-    };
+    let session = session_id(id)?;
+    let (status, configuration_version) =
+        match provision_inventory(&app.db, &session, &configuration).await? {
+            ProvisioningOutcome::Created(version) => (StatusCode::CREATED, version),
+            ProvisioningOutcome::Unchanged(version) => (StatusCode::OK, version),
+            ProvisioningOutcome::Conflict => {
+                return Err(Problem::new(
+                    &error::INVENTORY_CONFIGURATION_CONFLICT,
+                    "Session already has a different configuration",
+                ));
+            }
+        };
 
     let response = json!({
-        "sessionId": id,
+        "sessionId": session,
         "configurationVersion": configuration_version,
         "state": "READY"
     });
@@ -68,7 +77,7 @@ pub(crate) async fn provision_session_inventory(
         return Ok((
             status,
             [
-                ("location", format!("/sessions/{id}/seats")),
+                ("location", format!("/sessions/{session}/seats")),
                 ("cache-control", "no-store".to_owned()),
             ],
             Json(response),
@@ -78,6 +87,10 @@ pub(crate) async fn provision_session_inventory(
 
     Ok((status, [("cache-control", "no-store")], Json(response)).into_response())
 }
+
+// -----------------------------------------------------------------------------
+// Pagination extractor
+// -----------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(crate) struct Page {
@@ -122,27 +135,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Pagination {
             );
         }
 
-        // A missing cursor starts on the first page. The service handles invalid cursors.
-        let cursor = match page.cursor.as_deref() {
-            None => SeatPageCursor::First,
-            Some(encoded) => {
-                let decoded = URL_SAFE_NO_PAD
-                    .decode(encoded)
-                    .ok()
-                    .and_then(|bytes| String::from_utf8(bytes).ok());
-
-                match decoded.as_deref() {
-                    Some(value) if value.starts_with("seat:") && value.len() > 5 => {
-                        SeatPageCursor::AfterSeat(value[5..].to_owned())
-                    }
-                    Some(value) => match value.parse::<usize>() {
-                        Ok(offset) => SeatPageCursor::LegacyOffset(offset),
-                        Err(_) => SeatPageCursor::Invalid,
-                    },
-                    None => SeatPageCursor::Invalid,
-                }
-            }
-        };
+        let cursor = decode_cursor(page.cursor.as_deref());
 
         Ok(Self {
             limit: page.limit.min(100) as usize,
@@ -151,6 +144,34 @@ impl<S: Send + Sync> FromRequestParts<S> for Pagination {
         })
     }
 }
+
+/// Accept both seat cursors and legacy offsets (L11, L18).
+fn decode_cursor(raw: Option<&str>) -> SeatPageCursor {
+    match raw {
+        None => SeatPageCursor::First,
+        Some(encoded) => {
+            let decoded = URL_SAFE_NO_PAD
+                .decode(encoded)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok());
+
+            match decoded.as_deref() {
+                Some(value) if value.starts_with("seat:") && value.len() > 5 => {
+                    SeatPageCursor::AfterSeat(value[5..].to_owned())
+                }
+                Some(value) => match value.parse::<usize>() {
+                    Ok(offset) => SeatPageCursor::LegacyOffset(offset),
+                    Err(_) => SeatPageCursor::Invalid,
+                },
+                None => SeatPageCursor::Invalid,
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Seat availability
+// -----------------------------------------------------------------------------
 
 /// Lists seats with their current availability, with optional sector filtering and cursor pagination.
 pub(crate) async fn seats(
@@ -166,8 +187,9 @@ pub(crate) async fn seats(
         sector,
     } = pagination?;
 
+    let session = session_id(id)?;
     let (configuration_version, items, next_seat_id) =
-        match get_seat_page(&app.db, &id, sector.as_deref(), cursor, limit).await? {
+        match get_seat_page(&app.db, &session, sector.as_deref(), cursor, limit).await? {
             SeatPageOutcome::Found {
                 configuration_version,
                 items,
@@ -208,7 +230,7 @@ pub(crate) async fn seats(
     // Return no-store because seat availability can change between requests (L11).
     // The hold transaction decides whether a seat can actually be reserved.
     let page = json!({
-        "sessionId": id,
+        "sessionId": session,
         "configurationVersion": configuration_version,
         "items": items,
         "nextCursor": next_seat_id.map(|seat_id| URL_SAFE_NO_PAD.encode(format!("seat:{seat_id}"))),

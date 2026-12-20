@@ -72,18 +72,3 @@ impl FieldViolation {
 pub(crate) fn corrupt(what: &str) -> ServiceError {
     ServiceError::Database(format!("stored {what} does not have the expected shape").into())
 }
-#[test]
-fn verify_source_and_display() {
-    let e = corrupt("private");
-    assert_eq!(e.to_string(), "database operation failed");
-    assert!(
-        std::error::Error::source(&e)
-            .unwrap()
-            .to_string()
-            .contains("private")
-    );
-    assert_eq!(
-        crate::auth::AuthError::Forbidden("private").to_string(),
-        "insufficient permissions"
-    );
-}

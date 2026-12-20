@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 
 use crate::domain::{CustomerId, Hold, HoldId, RequestKey, SeatId, SessionId};
-use crate::inventory::service::SessionInventory;
+use crate::inventory::SessionInventory;
 use crate::service::ServiceError;
 
 /// Opens the transaction used by the seat reservation use case (L15).

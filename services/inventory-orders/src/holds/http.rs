@@ -2,13 +2,15 @@
 
 use std::{collections::HashSet, sync::Arc};
 
+use crate::http::extract::{JsonInput, ValidatedJson};
 use axum::{
     Extension, Json,
-    extract::{FromRequest, Path, Request, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
+use validator::Validate;
 
 use super::service::{get_customer_hold, place_hold};
 use crate::auth::AuthenticatedCustomer;
@@ -17,9 +19,10 @@ use crate::error::{self, Problem, Result};
 use crate::service::FieldViolation;
 use crate::state::App;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RawHoldRequest {
+pub(crate) struct RawHoldRequest {
+    #[validate(length(min = 1, max = 10))]
     seat_ids: Vec<String>,
 }
 
@@ -33,19 +36,17 @@ pub(crate) fn etag(version: u32) -> String {
     format!("\"{version}\"")
 }
 
-/// Parses JSON and reports all hold DTO violations in one response (L16).
-pub(crate) struct ValidatedJson<T>(T);
+impl JsonInput for HoldRequest {
+    type Raw = RawHoldRequest;
+    const DETAIL: &'static str = "Supply 1 to 10 distinct seats";
+}
 
-impl<S: Send + Sync> FromRequest<S> for ValidatedJson<HoldRequest> {
-    type Rejection = Problem;
+impl TryFrom<RawHoldRequest> for HoldRequest {
+    type Error = Vec<FieldViolation>;
 
-    async fn from_request(request: Request, state: &S) -> Result<Self> {
-        let Json(body) = Json::<RawHoldRequest>::from_request(request, state)
-            .await
-            .map_err(Problem::from)?;
-
+    fn try_from(body: RawHoldRequest) -> std::result::Result<Self, Self::Error> {
         let mut errors = Vec::new();
-        if !(1..=10).contains(&body.seat_ids.len()) {
+        if body.validate().is_err() {
             errors.push(FieldViolation::new(
                 "seatIds",
                 "invalid_value",
@@ -75,12 +76,9 @@ impl<S: Send + Sync> FromRequest<S> for ValidatedJson<HoldRequest> {
         }
 
         if errors.is_empty() {
-            Ok(Self(HoldRequest { seat_ids }))
+            Ok(Self { seat_ids })
         } else {
-            Err(
-                Problem::new(&error::VALIDATION_FAILED, "Supply 1 to 10 distinct seats")
-                    .with_errors(errors),
-            )
+            Err(errors)
         }
     }
 }

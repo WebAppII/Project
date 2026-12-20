@@ -1,7 +1,13 @@
-//! Shared API version checks and JSON rejection mapping (L11, L13).
+//! Shared version checks, JSON extraction and validation errors (L10, L11, L13, L16).
 
 use crate::error::{self, Problem, Result};
-use axum::{Json, extract::rejection::JsonRejection, http::HeaderMap};
+use crate::service::FieldViolation;
+use axum::{
+    Json,
+    extract::{FromRequest, Request, rejection::JsonRejection},
+    http::HeaderMap,
+};
+use serde::de::DeserializeOwned;
 
 /// Checks the requested API version (L11, ADR-006).
 /// Version `1.0` is the default when the header is omitted.
@@ -25,5 +31,32 @@ pub(crate) fn body<T>(payload: std::result::Result<Json<T>, JsonRejection>) -> R
     match payload {
         Ok(Json(value)) => Ok(value),
         Err(rejection) => Err(Problem::from(rejection)),
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Validated request bodies
+// -----------------------------------------------------------------------------
+
+/// Each feature converts its raw DTO into a checked input (L16).
+pub(crate) trait JsonInput: TryFrom<Self::Raw, Error = Vec<FieldViolation>> {
+    type Raw: DeserializeOwned;
+    const DETAIL: &'static str;
+}
+
+/// Preserve JSON rejection statuses and report field violations together (L13, L16).
+pub(crate) struct ValidatedJson<T>(pub(crate) T);
+
+impl<S: Send + Sync, T: JsonInput> FromRequest<S> for ValidatedJson<T> {
+    type Rejection = Problem;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self> {
+        let Json(raw) = Json::<T::Raw>::from_request(request, state)
+            .await
+            .map_err(Problem::from)?;
+
+        T::try_from(raw).map(Self).map_err(|errors| {
+            Problem::new(&error::VALIDATION_FAILED, T::DETAIL).with_errors(errors)
+        })
     }
 }

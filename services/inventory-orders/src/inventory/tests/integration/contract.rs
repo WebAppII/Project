@@ -304,3 +304,27 @@ async fn seat_map_page_sizes_preserve_order_without_duplicates() {
         );
     }
 }
+
+/// Independent nested violations share one response (L16, L21).
+#[tokio::test]
+async fn provisioning_reports_invalid_amount_currency_and_nested_fields_together() {
+    let client = client(unreachable_database()).await;
+    let mut config = open_inventory(2);
+    config["eventId"] = json!("");
+    config["seats"][1]["priceTierId"] = json!("");
+    config["seats"][1]["unitPrice"] = json!({"amount":"12.0","currency":"USD"});
+
+    let response = client.provision("s1", config).await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = json_of(response).await;
+    assert_eq!(
+        problem["errors"],
+        json!([
+            {"field":"eventId","code":"required","detail":"must not be empty"},
+            {"field":"seats[1].priceTierId","code":"required","detail":"must not be empty"},
+            {"field":"seats[1].unitPrice.amount","code":"invalid_format","detail":"must be a decimal amount with two fractional digits"},
+            {"field":"seats[1].unitPrice.currency","code":"invalid_value","detail":"must be EUR"}
+        ])
+    );
+}
