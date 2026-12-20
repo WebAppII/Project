@@ -1,4 +1,4 @@
-# Selects the Rust 1.94 series for local builds and CI (L08).
+# Pin the compiler version for reproducible local and CI builds (L08).
 # Keep it in sync with the Rust base image in the Dockerfile.
 [toolchain]
 channel = "1.94"
