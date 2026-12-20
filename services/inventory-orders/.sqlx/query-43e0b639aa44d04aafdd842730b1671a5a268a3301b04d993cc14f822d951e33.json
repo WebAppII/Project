@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.seat_ids, h.response\n         FROM hold_idempotency AS i\n         JOIN holds AS h ON h.session_id = i.session_id AND h.id = i.hold_id\n         WHERE i.session_id = $1\n           AND i.customer_id = $2\n           AND i.request_key = $3\n           AND i.expires_at > clock_timestamp()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seat_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "seat_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "response",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "response"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "43e0b639aa44d04aafdd842730b1671a5a268a3301b04d993cc14f822d951e33"
+}

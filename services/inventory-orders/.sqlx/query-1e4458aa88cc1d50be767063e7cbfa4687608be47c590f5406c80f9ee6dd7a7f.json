@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO order_idempotency (\n             customer_id, request_key, order_id, expires_at\n         )\n         VALUES ($1, $2, $3, $4::timestamptz + interval '24 hours')\n         ON CONFLICT (customer_id, request_key)\n         DO UPDATE SET\n             order_id = EXCLUDED.order_id,\n             expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e4458aa88cc1d50be767063e7cbfa4687608be47c590f5406c80f9ee6dd7a7f"
+}

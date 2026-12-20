@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO hold_idempotency (\n             session_id, customer_id, request_key, hold_id, expires_at\n         )\n         VALUES ($1, $2, $3, $4, $5::timestamptz + interval '24 hours')\n         ON CONFLICT (session_id, customer_id, request_key)\n         DO UPDATE SET\n             hold_id = EXCLUDED.hold_id,\n             expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d27e663dc40812d82e4d4d442463471aa149c0898d48551f5c2bb63b57a9770f"
+}

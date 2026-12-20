@@ -67,15 +67,23 @@ services:
     build:
       context: ../../services/inventory-orders
       dockerfile: Dockerfile
+    # The service only needs outbound connections and an unprivileged HTTP port (L26).
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     environment:
       PORT: 8082
       LOG_FORMAT: "${INVENTORY_LOG_FORMAT:-json}"
+      DB_MAX_LIFETIME_SECS: "${INVENTORY_DB_MAX_LIFETIME_SECS:-1800}"
       RUST_LOG: "${INVENTORY_RUST_LOG:-info}"
       DATABASE_URL: postgres://${INVENTORY_DB_USER:-inventory}:${INVENTORY_DB_PASSWORD:-password}@inventory-db:5432/${INVENTORY_DB_NAME:-inventory_db}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
       KEYCLOAK_AUDIENCE: inventory-orders
+      KEYCLOAK_JWKS_TIMEOUT_MS: "${INVENTORY_JWKS_TIMEOUT_MS:-1000}"
+      CORS_ALLOWED_ORIGINS: "${INVENTORY_CORS_ALLOWED_ORIGINS-http://localhost:3000,http://127.0.0.1:3000}"
     depends_on:
       inventory-db:
         condition: service_healthy
@@ -83,12 +91,7 @@ services:
         condition: service_healthy
     networks:
       - ticketing-network
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8082/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 10s
+    # Inherit the image health check so Compose and standalone runs use the same probe (L26).
 
   catalogue:
     build:

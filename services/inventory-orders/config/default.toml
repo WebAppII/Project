@@ -1,0 +1,21 @@
+# Application defaults overridden by environment variables (L10).
+# DATABASE_URL must be supplied through the environment (L24).
+LOG_FORMAT = "pretty"
+RUST_LOG = "info"
+PORT = 8082
+REQUEST_TIMEOUT_MS = 4000
+
+# PostgreSQL connection pool and acquisition timeout (L13, L17).
+DB_MAX_CONNECTIONS = 12
+DB_ACQUIRE_TIMEOUT_MS = 3000
+DB_MAX_LIFETIME_SECS = 1800
+
+# Local Keycloak endpoints and public key retrieval timeout (L13, L23).
+KEYCLOAK_ISSUER_URI = "http://localhost:8080/realms/ticketing"
+KEYCLOAK_JWKS_URI = "http://localhost:8080/realms/ticketing/protocol/openid-connect/certs"
+KEYCLOAK_AUDIENCE = "inventory-orders"
+KEYCLOAK_JWKS_TIMEOUT_MS = 1000
+
+# Allow exact development origins. An empty string disables CORS (L24).
+CORS_ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000"
+CORS_MAX_AGE_SECONDS = 3600

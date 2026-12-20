@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sector, row_label, seat_number FROM inventory_seats WHERE session_id = $1 AND seat_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sector",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_seats",
+            "name": "sector"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "row_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_seats",
+            "name": "row_label"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "seat_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_seats",
+            "name": "seat_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8a40f27c14c5ceaa014f2793740c95322ab497a03fff1a6891b887f0ba7b0615"
+}

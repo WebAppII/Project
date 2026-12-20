@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT configuration_version FROM inventory WHERE session_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "configuration_version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "inventory",
+            "name": "configuration_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "52ca84d009a6762f3a276d9ad540c5dad8e4c2e1635b300db98bab976c8b01b9"
+}
