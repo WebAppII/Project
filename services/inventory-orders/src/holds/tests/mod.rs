@@ -1,3 +1,4 @@
-//! HTTP contract and PostgreSQL integration tests for holds (L21, L22).
+//! Hold rules, HTTP contracts and PostgreSQL integration tests (L21, L22).
 
 mod integration;
+mod unit;

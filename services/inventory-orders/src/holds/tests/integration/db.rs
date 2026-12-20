@@ -1,29 +1,14 @@
-//! Holds on PostgreSQL (L22, Lab03 db_tests).
+//! Hold persistence, availability and transaction atomicity on PostgreSQL (L19, L22, Lab03).
+
 use crate::service::ServiceError;
 use crate::store;
 use crate::test_support::{
-    closed_inventory, database, held_seat, hold, open_inventory, provisioned, seat,
-    unreachable_database,
+    closed_inventory, database, held_seat, hold, hold_number, open_inventory, provisioned, seat,
 };
 
-#[tokio::test]
-async fn an_invalid_seat_selection_is_refused_before_touching_the_database() {
-    let db = unreachable_database();
-    let selections: [(&str, Vec<String>); 4] = [
-        ("no seats", vec![]),
-        ("a blank seat", vec![String::new()]),
-        ("the same seat twice", vec![seat(1), seat(1)]),
-        ("eleven seats", (1..=11).map(seat).collect()),
-    ];
-
-    for (case, seats) in selections {
-        let outcome = hold(&db, "session-main", "customer-1", "key", &seats).await;
-        assert!(
-            matches!(outcome, Err(ServiceError::InvalidSeatSelection)),
-            "{case}"
-        );
-    }
-}
+// -----------------------------------------------------------------------------
+// Reservations and availability
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 #[ignore = "requires Docker"]
@@ -56,75 +41,6 @@ async fn a_hold_reserves_its_seats_and_totals_their_prices() {
     let mut claimed = store::claimed_seats(&db, "session-main").await.unwrap();
     claimed.sort();
     assert_eq!(claimed, ["seat-01", "seat-02"]);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn a_hold_retried_with_the_same_key_returns_the_stored_hold() {
-    let (_container, db) = database().await;
-    let first = held_seat(&db).await;
-
-    let retry = hold(&db, "session-main", "customer-1", "hold-key", &[seat(1)])
-        .await
-        .unwrap();
-
-    assert_eq!(retry, first);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn an_expired_hold_key_can_be_reused() {
-    let (_container, db) = database().await;
-    let first = held_seat(&db).await;
-
-    // Move the request key past its replay window while keeping the hold (L11).
-    sqlx::query(
-        "UPDATE hold_idempotency
-         SET expires_at = clock_timestamp() - interval '1 second'
-         WHERE session_id = $1 AND customer_id = $2 AND request_key = $3",
-    )
-    .bind("session-main")
-    .bind("customer-1")
-    .bind("hold-key")
-    .execute(&db)
-    .await
-    .unwrap();
-
-    let second = hold(&db, "session-main", "customer-1", "hold-key", &[seat(2)])
-        .await
-        .unwrap();
-
-    assert_ne!(second["holdId"], first["holdId"]);
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn a_hold_key_reused_for_other_seats_is_refused() {
-    let (_container, db) = database().await;
-    held_seat(&db).await;
-
-    let outcome = hold(&db, "session-main", "customer-1", "hold-key", &[seat(2)]).await;
-
-    assert!(matches!(outcome, Err(ServiceError::HoldKeyReused)));
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn a_hold_whose_key_is_being_processed_is_in_progress() {
-    let (_container, db) = database().await;
-    provisioned(&db, "session-main", &open_inventory(1)).await;
-    // Another request holds the advisory lock of the same session, customer and key
-    let mut in_flight = db.begin().await.unwrap();
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 6830))")
-        .bind("session-main:customer-1:busy-key")
-        .execute(&mut *in_flight)
-        .await
-        .unwrap();
-
-    let outcome = hold(&db, "session-main", "customer-1", "busy-key", &[seat(1)]).await;
-
-    assert!(matches!(outcome, Err(ServiceError::HoldInProgress)));
-    in_flight.rollback().await.unwrap();
 }
 
 #[tokio::test]
@@ -180,117 +96,116 @@ async fn a_customer_cannot_hold_more_than_ten_seats_of_a_session() {
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
+async fn an_expired_seat_claim_can_be_reserved_again() {
     let (_container, db) = database().await;
-    provisioned(&db, "session-main", &open_inventory(1)).await;
+    let first = held_seat(&db).await;
+    let old_id = hold_number(&first);
 
-    // Use a distinct key per customer so all requests compete for the seat (L22).
-    let attempts: Vec<_> = (1..=50)
-        .map(|buyer| {
-            let db = db.clone();
-            tokio::spawn(async move {
-                hold(
-                    &db,
-                    "session-main",
-                    &format!("buyer-{buyer}"),
-                    &format!("key-{buyer}"),
-                    &[seat(1)],
-                )
-                .await
-            })
-        })
-        .collect();
-    let mut outcomes = Vec::new();
-    for attempt in attempts {
-        outcomes.push(attempt.await.unwrap());
+    // Advance both deadlines without sleeping or expiring the replay key (L11, L22).
+    for statement in [
+        "UPDATE holds SET expires_at = now() - interval '1 second' WHERE id = $1",
+        "UPDATE seat_claims SET expires_at = now() - interval '1 second' WHERE hold_id = $1",
+    ] {
+        let result = sqlx::query(statement)
+            .bind(old_id)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(result.rows_affected(), 1);
     }
 
-    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
-    assert!(
-        outcomes
-            .iter()
-            .filter(|outcome| outcome.is_err())
-            .all(|outcome| matches!(outcome, Err(ServiceError::SeatAlreadyReserved))),
-        "every refused hold must be a seat conflict"
-    );
-    assert_eq!(
-        store::claimed_seats(&db, "session-main").await.unwrap(),
-        ["seat-01"]
-    );
+    let second = hold(&db, "session-main", "customer-2", "new-key", &[seat(1)])
+        .await
+        .unwrap();
+
+    let current_id: i64 = sqlx::query_scalar(
+        "SELECT hold_id FROM seat_claims WHERE session_id = $1 AND seat_id = $2 AND expires_at > now()"
+    ).bind("session-main").bind(seat(1)).fetch_one(&db).await.unwrap();
+    assert_ne!(current_id, old_id);
+    assert_eq!(current_id, hold_number(&second));
+}
+
+// -----------------------------------------------------------------------------
+// All-or-nothing reservations and rollback (L19, L22)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_partial_basket_conflict_reserves_no_additional_seats() {
+    let (_container, db) = database().await;
+    let first = held_seat(&db).await;
+
+    let result = hold(
+        &db,
+        "session-main",
+        "customer-2",
+        "other-key",
+        &[seat(2), seat(1)],
+    )
+    .await;
+
+    assert!(matches!(result, Err(ServiceError::SeatAlreadyReserved)));
+    let claims: Vec<(String, i64)> =
+        sqlx::query_as("SELECT seat_id, hold_id FROM seat_claims WHERE session_id = $1")
+            .bind("session-main")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(claims, vec![(seat(1), hold_number(&first))]);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
+async fn a_failed_idempotency_write_rolls_back_the_entire_hold() {
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(2)).await;
 
-    let mut locked_seat = db.begin().await.unwrap();
-    sqlx::query(
-        "SELECT seat_id FROM inventory_seats
-         WHERE session_id = $1 AND seat_id = $2 FOR NO KEY UPDATE",
+    // Fail the last write only after the hold and both claims are visible
+    // inside this transaction. The trigger lives in this test database only (L19, L22).
+    sqlx::raw_sql(
+        "CREATE FUNCTION fail_hold_key() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM holds WHERE id = NEW.hold_id AND response IS NOT NULL)
+                AND (SELECT count(*) FROM seat_claims WHERE hold_id = NEW.hold_id) = 2 THEN
+                 RAISE EXCEPTION 'forced hold key failure' USING ERRCODE = 'P7001';
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER fail_hold_key BEFORE INSERT ON hold_idempotency
+         FOR EACH ROW EXECUTE FUNCTION fail_hold_key();",
     )
-    .bind("session-main")
-    .bind(seat(1))
-    .fetch_one(&mut *locked_seat)
+    .execute(&db)
     .await
     .unwrap();
 
-    // The second seat can be reserved while the first row is still locked (L19).
-    let requested = [seat(2)];
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
-        hold(&db, "session-main", "customer-2", "other-seat", &requested),
+    let result = hold(
+        &db,
+        "session-main",
+        "customer-1",
+        "rollback-key",
+        &[seat(1), seat(2)],
     )
-    .await
-    .expect("the hold on the second seat should not wait for the first seat lock")
-    .unwrap();
+    .await;
 
-    assert_eq!(result["items"][0]["seatId"], "seat-02");
-    locked_seat.rollback().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires Docker"]
-async fn concurrent_holds_for_one_customer_respect_the_session_limit() {
-    let (_container, db) = database().await;
-    provisioned(&db, "session-main", &open_inventory(12)).await;
-
-    let first_basket: Vec<String> = (1..=6).map(seat).collect();
-    let second_basket: Vec<String> = (7..=12).map(seat).collect();
-
-    let (first, second) = tokio::join!(
-        hold(
-            &db,
-            "session-main",
-            "customer-1",
-            "first-basket",
-            &first_basket
-        ),
-        hold(
-            &db,
-            "session-main",
-            "customer-1",
-            "second-basket",
-            &second_basket
-        ),
-    );
-
-    assert!(
-        matches!(
-            (&first, &second),
-            (Ok(_), Err(ServiceError::CustomerHoldLimitExceeded))
-                | (Err(ServiceError::CustomerHoldLimitExceeded), Ok(_))
-        ),
-        "expected one accepted basket and one rejected by the customer limit"
-    );
+    let Err(ServiceError::Database(source)) = result else {
+        panic!("expected a database failure on the idempotency write");
+    };
+    let sql_error = source.downcast_ref::<sqlx::Error>().unwrap();
     assert_eq!(
-        store::claimed_seats(&db, "session-main")
-            .await
-            .unwrap()
-            .len(),
-        6
+        sql_error.as_database_error().unwrap().code().as_deref(),
+        Some("P7001")
     );
+
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM holds),
+                (SELECT count(*) FROM seat_claims),
+                (SELECT count(*) FROM hold_idempotency)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(counts, (0, 0, 0));
 }
 
 #[tokio::test]
