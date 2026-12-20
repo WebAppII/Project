@@ -62,6 +62,8 @@ async fn overloaded_requests_return_503_with_retry_after() {
 
 #[tokio::test]
 async fn a_handler_panic_is_logged_with_its_request_id() {
+    let _guard = crate::test_support::isolate_tracing();
+
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -95,8 +97,8 @@ async fn a_handler_panic_is_logged_with_its_request_id() {
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(
             super::error::panic_to_problem,
         ))
-        .layer(axum::middleware::from_fn(super::error::render_problems))
-        .layer(axum::middleware::from_fn(super::request_id::correlate));
+        .layer(axum::middleware::from_fn(super::error::render_problems));
+    let app = super::request_id::with_correlation(app);
 
     let request = Request::builder()
         .uri("/")

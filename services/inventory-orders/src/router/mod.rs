@@ -77,7 +77,7 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
             require_inventory_provisioner,
         ));
 
-    Router::new()
+    let app = Router::new()
         .route("/health", get(health))
         .route("/sessions/{id}/seats", get(inventory::http::seats))
         .merge(customer_routes)
@@ -94,8 +94,9 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .layer(middleware::from_fn(error::render_problems))
         // Handle CORS preflights before authentication.
         .layer(cors::layer(cors).unwrap_or_default())
-        .layer(middleware::from_fn(request_id::correlate))
-        .with_state(Arc::new(app))
+        .with_state(Arc::new(app));
+
+    request_id::with_correlation(app)
 }
 
 #[cfg(test)]

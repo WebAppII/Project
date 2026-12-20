@@ -26,7 +26,9 @@ fn capture(format: LogFormat, spec: &str, action: impl FnOnce()) -> String {
 
 #[tokio::test]
 async fn json_keeps_context_and_typed_fields_without_credentials() {
-    use axum::{Router, body::Body, http::Request, middleware, routing::get};
+    let _guard = crate::test_support::isolate_tracing();
+
+    use axum::{Router, body::Body, http::Request, routing::get};
     use tower::ServiceExt;
     use tracing::instrument::WithSubscriber;
 
@@ -37,9 +39,8 @@ async fn json_keeps_context_and_typed_fields_without_credentials() {
         writer.clone()
     });
 
-    let app = Router::new()
-        .route("/", get(async || "ok"))
-        .layer(middleware::from_fn(crate::request_id::correlate));
+    let app = Router::new().route("/", get(async || "ok"));
+    let app = crate::request_id::with_correlation(app);
 
     let req = Request::builder()
         .uri("/?private=secret-query")
@@ -75,6 +76,7 @@ fn nested_spans_preserve_the_request_id() {
             request_id = "req-3"
         );
         let _request = request.enter();
+
         let hold = tracing::info_span!("create_hold", hold_id = 5);
         let _hold = hold.enter();
 
@@ -82,9 +84,12 @@ fn nested_spans_preserve_the_request_id() {
     });
 
     let event: serde_json::Value = serde_json::from_str(&out).unwrap();
+
     assert_eq!(event["span"]["name"], "create_hold");
     assert_eq!(event["span"]["hold_id"], 5);
+
     let spans = event["spans"].as_array().unwrap();
+
     assert!(
         spans
             .iter()

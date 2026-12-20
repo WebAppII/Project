@@ -3,13 +3,18 @@
 //! The middleware shares one request ID with handlers and the tracing
 //! span, then returns it in the `X-Request-Id` response header (L12, L25).
 
+use axum::Router;
 use axum::{
     extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue},
     middleware::Next,
     response::Response,
 };
-use tracing::Instrument;
+use std::time::Duration;
+use tower_http::{
+    request_id::{MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer},
+    trace::TraceLayer,
+};
 
 // -----------------------------------------------------------------------------
 // Request header and context
@@ -49,21 +54,6 @@ impl CorrelationId {
         }
     }
 
-    /// Reuses a single valid header value and generates a new ID otherwise.
-    fn from_request(headers: &HeaderMap) -> Self {
-        let mut values = headers.get_all(&HEADER).iter();
-
-        if let Some(value) = values.next()
-            && values.next().is_none()
-            && let Ok(raw) = value.to_str()
-            && let Some(id) = Self::parse(raw.trim())
-        {
-            return id;
-        }
-
-        Self(HeaderValue::from(rand::random::<u64>()))
-    }
-
     /// Replaces all previous `X-Request-Id` values with this ID.
     pub(crate) fn apply(&self, headers: &mut HeaderMap) {
         headers.insert(&HEADER, self.0.clone());
@@ -74,49 +64,87 @@ impl CorrelationId {
 // HTTP middleware
 // -----------------------------------------------------------------------------
 
-/// Establishes the request ID before tracing, authentication and timeouts (L02).
-pub(crate) async fn correlate(mut request: Request, next: Next) -> Response {
-    let id = CorrelationId::from_request(request.headers());
-    let request_id = String::from_utf8_lossy(id.0.as_bytes()).into_owned();
+/// Preserve the existing decimal ID format for generated IDs.
+#[derive(Clone)]
+struct GenerateId;
 
-    id.apply(request.headers_mut());
-
-    // The logging filter keeps this target enabled even at WARN or ERROR.
-    let span = tracing::info_span!(
-        target: "inventory_orders::context",
-        "http_request",
-        request_id = %request_id,
-        method = %request.method()
-    );
-
-    request
-        .extensions_mut()
-        .insert(RequestContext { request_id });
-
-    // Run the remaining middleware and handler inside the request span (L25).
-    async move {
-        let started = std::time::Instant::now();
-
-        let mut response = next.run(request).await;
-
-        id.apply(response.headers_mut());
-
-        tracing::info!(
-            event = "request_completed",
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            status = response.status().as_u16(),
-            "Request completed"
-        );
-
-        response
+impl MakeRequestId for GenerateId {
+    fn make_request_id<B>(&mut self, _: &axum::http::Request<B>) -> Option<RequestId> {
+        Some(RequestId::new(HeaderValue::from(rand::random::<u64>())))
     }
-    .instrument(span)
-    .await
 }
 
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
+/// Tower generates an ID only when the header is absent.
+/// Remove invalid or ambiguous values before SetRequestIdLayer runs.
+async fn normalize(mut req: Request, next: Next) -> Response {
+    let mut values = req.headers().get_all(&HEADER).iter();
+
+    let valid = match (values.next(), values.next()) {
+        (Some(value), None) => value
+            .to_str()
+            .ok()
+            .and_then(|raw| CorrelationId::parse(raw.trim())),
+        _ => None,
+    };
+
+    req.extensions_mut().remove::<RequestId>();
+
+    if let Some(id) = valid {
+        id.apply(req.headers_mut());
+    } else {
+        req.headers_mut().remove(&HEADER);
+    }
+
+    next.run(req).await
+}
+
+/// Share the validated ID with handlers and problem rendering (L12).
+async fn context(mut req: Request, next: Next) -> Response {
+    let request_id = String::from_utf8_lossy(req.headers()[&HEADER].as_bytes()).into_owned();
+
+    req.extensions_mut().insert(RequestContext { request_id });
+
+    // PropagateRequestIdLayer preserves existing response headers.
+    // Remove any conflicting ID so the original request ID always wins.
+    let mut response = next.run(req).await;
+
+    response.headers_mut().remove(&HEADER);
+
+    response
+}
+
+/// Axum runs the last layer first. Establish correlation before tracing,
+/// authentication and timeouts (L02, L25).
+pub(crate) fn with_correlation(router: Router) -> Router {
+    let trace = TraceLayer::new_for_http()
+        .make_span_with(|req: &Request| {
+            let id = String::from_utf8_lossy(req.headers()[&HEADER].as_bytes());
+
+            tracing::info_span!(
+                target: "inventory_orders::context",
+                "http_request",
+                request_id = %id,
+                method = %req.method()
+            )
+        })
+        .on_request(())
+        .on_failure(())
+        .on_response(|res: &Response, elapsed: Duration, _: &tracing::Span| {
+            tracing::info!(
+                event = "request_completed",
+                elapsed_ms = elapsed.as_millis() as u64,
+                status = res.status().as_u16(),
+                "Request completed"
+            );
+        });
+
+    router
+        .layer(axum::middleware::from_fn(context))
+        .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(trace)
+        .layer(SetRequestIdLayer::x_request_id(GenerateId))
+        .layer(axum::middleware::from_fn(normalize))
+}
 
 #[cfg(test)]
 mod tests;

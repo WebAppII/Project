@@ -276,3 +276,9 @@ impl LogBuffer {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }
 }
+
+/// Keep a second dispatcher alive so tracing checks the active subscriber
+/// when parallel tests share HTTP callsites (L21).
+pub(crate) fn isolate_tracing() -> tracing::Dispatch {
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+}

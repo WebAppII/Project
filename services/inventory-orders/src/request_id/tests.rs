@@ -1,73 +1,178 @@
-//! Exercise the middleware without a network listener (L21, L22).
-use super::{HEADER, RequestContext, correlate};
+//! Exercise the HTTP contract in memory with Tower's oneshot (L21).
+//! The request header, handler context and response must share one ID (L25).
+
+use super::{HEADER, RequestContext, with_correlation};
 use axum::{
-    Extension, Router, body::Body, extract::Request, http::StatusCode, middleware, routing::get,
+    Extension, Router,
+    body::{Body, to_bytes},
+    extract::Request,
+    http::StatusCode,
+    middleware,
+    routing::get,
 };
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::Barrier, time::timeout};
 use tower::ServiceExt;
 
+// -----------------------------------------------------------------------------
+// HTTP fixtures
+// -----------------------------------------------------------------------------
+
 async fn echo(Extension(ctx): Extension<RequestContext>, req: Request) -> String {
+    assert_eq!(req.headers().get_all(&HEADER).iter().count(), 1);
     assert_eq!(req.headers()[&HEADER], ctx.request_id.as_str());
     ctx.request_id
 }
 
 fn app() -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/", get(echo))
         .fallback(crate::error::route_not_found)
-        .layer(middleware::from_fn(crate::error::render_problems))
-        .layer(middleware::from_fn(correlate))
+        .layer(middleware::from_fn(crate::error::render_problems));
+
+    with_correlation(router)
 }
 
-async fn check(router: Router, ids: &[&str]) -> String {
-    let mut builder = Request::builder().uri("/");
-    for id in ids {
-        builder = builder.header(&HEADER, *id);
-    }
-    let response = router
-        .oneshot(builder.body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let id = response.headers()[&HEADER].to_str().unwrap().to_owned();
-    let body = axum::body::to_bytes(response.into_body(), 128)
-        .await
-        .unwrap();
+fn request(id: &str) -> Request {
+    Request::builder()
+        .header(&HEADER, id)
+        .body(Body::empty())
+        .unwrap()
+}
+
+async fn response_id(router: Router, req: Request) -> String {
+    let res = router.oneshot(req).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get_all(&HEADER).iter().count(), 1);
+
+    let id = res.headers()[&HEADER].to_str().unwrap().to_owned();
+    let body = to_bytes(res.into_body(), 128).await.unwrap();
+
     assert_eq!(body.as_ref(), id.as_bytes());
+
     id
 }
 
+fn assert_generated(id: &str) {
+    assert!((1..=128).contains(&id.len()));
+    assert!(
+        id.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    );
+}
+
+// -----------------------------------------------------------------------------
+// Valid IDs
+// -----------------------------------------------------------------------------
+
 #[tokio::test]
-async fn valid_ids_reach_the_handler_and_response() {
-    let limit = "a".repeat(128);
-    for id in ["client-1_A.2", limit.as_str()] {
-        assert_eq!(check(app(), &[id]).await, id);
-    }
+async fn valid_request_id_is_preserved() {
+    let req = request("client-1_A.2");
+
+    let id = response_id(app(), req).await;
+
+    assert_eq!(id, "client-1_A.2");
 }
 
 #[tokio::test]
-async fn missing_invalid_or_ambiguous_ids_are_replaced() {
-    let long = "a".repeat(129);
-    for ids in [
-        vec![],
-        vec![" "],
-        vec!["bad id"],
-        vec![long.as_str()],
-        vec!["a", "b"],
-    ] {
-        let id = check(app(), &ids).await;
-        assert!(!id.is_empty() && id.len() <= 128);
-        assert!(!ids.contains(&id.as_str()));
-    }
+async fn maximum_length_request_id_is_accepted() {
+    let limit = "a".repeat(128);
+
+    let id = response_id(app(), request(&limit)).await;
+
+    assert_eq!(id, limit);
 }
+
+// -----------------------------------------------------------------------------
+// Missing, invalid and duplicate IDs
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn missing_request_id_is_generated() {
+    let req = Request::new(Body::empty());
+
+    let id = response_id(app(), req).await;
+
+    assert_generated(&id);
+}
+
+#[tokio::test]
+async fn blank_request_id_is_replaced() {
+    let id = response_id(app(), request(" ")).await;
+
+    assert_generated(&id);
+}
+
+#[tokio::test]
+async fn invalid_request_id_is_replaced() {
+    let id = response_id(app(), request("bad id")).await;
+
+    assert_generated(&id);
+}
+
+#[tokio::test]
+async fn oversized_request_id_is_replaced() {
+    let long = "a".repeat(129);
+
+    let id = response_id(app(), request(&long)).await;
+
+    assert_generated(&id);
+    assert_ne!(id, "a".repeat(128));
+}
+
+#[tokio::test]
+async fn duplicate_request_ids_are_replaced() {
+    let req = Request::builder()
+        .header(&HEADER, "first")
+        .header(&HEADER, "second")
+        .body(Body::empty())
+        .unwrap();
+
+    let id = response_id(app(), req).await;
+
+    assert_generated(&id);
+    assert_ne!(id, "first");
+    assert_ne!(id, "second");
+}
+
+// -----------------------------------------------------------------------------
+// Concurrent request isolation
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 async fn concurrent_requests_keep_their_own_ids() {
-    let router = app();
-    let a = tokio::spawn(check(router.clone(), &["first"]));
-    let b = tokio::spawn(check(router, &["second"]));
-    assert_eq!(a.await.unwrap(), "first");
-    assert_eq!(b.await.unwrap(), "second");
+    // Both handlers must enter before either can return (L22).
+    let barrier = Arc::new(Barrier::new(2));
+
+    let router = with_correlation(Router::new().route(
+        "/",
+        get(move |ctx: Extension<RequestContext>, req: Request| {
+            let barrier = barrier.clone();
+
+            async move {
+                barrier.wait().await;
+                echo(ctx, req).await
+            }
+        }),
+    ));
+
+    let (a, b) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            response_id(router.clone(), request("first")),
+            response_id(router, request("second"))
+        )
+    })
+    .await
+    .expect("both handlers should reach the barrier");
+
+    assert_eq!(a, "first");
+    assert_eq!(b, "second");
 }
+
+// -----------------------------------------------------------------------------
+// Error responses and header propagation
+// -----------------------------------------------------------------------------
 
 #[tokio::test]
 async fn problem_and_response_header_share_the_same_id() {
@@ -75,10 +180,32 @@ async fn problem_and_response_header_share_the_same_id() {
         .uri("/missing")
         .body(Body::empty())
         .unwrap();
-    let response = app().oneshot(req).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let id = response.headers()[&HEADER].to_str().unwrap().to_owned();
-    let body = crate::test_support::json_of(response).await;
+
+    let res = app().oneshot(req).await.unwrap();
+
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.headers().get_all(&HEADER).iter().count(), 1);
+
+    let id = res.headers()[&HEADER].to_str().unwrap().to_owned();
+
+    assert_generated(&id);
+
+    let body = crate::test_support::json_of(res).await;
+
     assert_eq!(body["requestId"], id);
     assert_eq!(body["instance"], "/missing");
+}
+
+#[tokio::test]
+async fn response_cannot_override_the_request_id() {
+    let router = Router::new().route("/", get(async || ([("x-request-id", "wrong")], "ok")));
+
+    let res = with_correlation(router)
+        .oneshot(request("original"))
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers().get_all(&HEADER).iter().count(), 1);
+    assert_eq!(res.headers()[&HEADER], "original");
 }
