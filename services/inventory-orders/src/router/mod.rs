@@ -76,15 +76,15 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
             "/orders",
             post(orders::http::create).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
         )
-        .route("/orders/{id}", get(orders::http::get))
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
 
-    // Reading a hold has a separate role policy from creating one (L24).
-    let hold_read_routes = Router::new()
+    // Only these read routes accept the administrator role (L24).
+    let read_routes = Router::new()
         .route("/holds/{id}", get(holds::http::get_hold))
+        .route("/orders/{id}", get(orders::http::get))
         .route_layer(from_fn_with_state(
             verifier.clone(),
-            auth::require_hold_reader,
+            auth::require_customer_or_admin,
         ));
 
     // Apply the provisioner role check only to the internal inventory route.
@@ -103,7 +103,7 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .route("/health", get(health))
         .route("/sessions/{id}/seats", get(inventory::http::seats))
         .merge(customer_routes)
-        .merge(hold_read_routes)
+        .merge(read_routes)
         .merge(internal_routes)
         .fallback(error::route_not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

@@ -1,6 +1,6 @@
 //! PostgreSQL adapter for hold lookup and transactional reservations (L15, L17, L19).
 
-use crate::domain::{CustomerId, Hold, HoldId, HoldReadScope, RequestKey, SeatId, SessionId};
+use crate::domain::{CustomerId, Hold, HoldId, ReadScope, RequestKey, SeatId, SessionId};
 use crate::holds::ports::{HoldReader, HoldTransaction, HoldTransactions};
 use crate::inventory::SessionInventory;
 use crate::service::{ServiceError, corrupt};
@@ -58,14 +58,14 @@ impl HoldReader for PgPool {
     async fn find_hold(
         &self,
         hold: HoldId,
-        scope: &HoldReadScope,
+        scope: &ReadScope,
     ) -> Result<Option<Hold>, ServiceError> {
         // Keep the ownership predicate in SQL for every customer lookup (L24).
         let row = match scope {
-            HoldReadScope::Own(customer) => {
+            ReadScope::Own(customer) => {
                 owned_hold(self, hold.number(), customer.as_str()).await?
             }
-            HoldReadScope::All => sqlx::query_as!(HoldRow, r#"SELECT response, expires_at, now() AS "checked_at!", converted FROM holds WHERE id = $1"#, hold.number())
+            ReadScope::All => sqlx::query_as!(HoldRow, r#"SELECT response, expires_at, now() AS "checked_at!", converted FROM holds WHERE id = $1"#, hold.number())
         .fetch_optional(self)
         .await?,
         };

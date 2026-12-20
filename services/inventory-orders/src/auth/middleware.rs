@@ -2,7 +2,7 @@
 
 use super::jwt::bearer_token;
 use super::{AuthError, JwtVerifier, jwt::AccessTokenClaims};
-use crate::domain::{CustomerId, HoldReadScope};
+use crate::domain::{CustomerId, ReadScope};
 use axum::{
     extract::State,
     middleware::Next,
@@ -38,8 +38,8 @@ pub(crate) async fn require_customer(
     }
 }
 
-/// Grant administrators read access to holds and restrict customers to their own (L24).
-pub(crate) async fn require_hold_reader(
+/// Allow administrators to read any hold or order. Customers can read only their own (L24).
+pub(crate) async fn require_customer_or_admin(
     State(verifier): State<JwtVerifier>,
     mut request: axum::extract::Request,
     next: Next,
@@ -59,12 +59,12 @@ pub(crate) async fn require_hold_reader(
     };
     let roles = claims.realm_access.roles;
     let scope = if roles.iter().any(|role| role == "ADMIN") {
-        HoldReadScope::All
+        ReadScope::All
     } else if roles.iter().any(|role| role == "CUSTOMER") {
         let Some(customer) = CustomerId::new(subject) else {
             return AuthError::InvalidToken.into_response();
         };
-        HoldReadScope::Own(customer)
+        ReadScope::Own(customer)
     } else {
         return AuthError::Forbidden("Missing customer or administrator role").into_response();
     };

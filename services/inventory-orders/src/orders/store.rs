@@ -1,5 +1,7 @@
 //! PostgreSQL adapter for orders (L17, L19).
-use crate::domain::{CustomerId, Hold, HoldId, Order, OrderId, RequestKey, SeatId, SessionId};
+use crate::domain::{
+    CustomerId, Hold, HoldId, Order, OrderId, ReadScope, RequestKey, SeatId, SessionId,
+};
 use crate::orders::ports::{OrderReader, OrderTransaction, OrderTransactions};
 use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode, hold_in_state, lock_basket};
@@ -170,12 +172,19 @@ impl OrderReader for PgPool {
     async fn find_order(
         &self,
         order: OrderId,
-        customer: &CustomerId,
+        scope: &ReadScope,
     ) -> Result<Option<Order>, ServiceError> {
-        find_order(self, order.number(), customer.as_str())
-            .await?
-            .map(|stored| decode(stored, "order"))
-            .transpose()
+        // Filter by owner in SQL unless the verified scope grants access to all orders (L24).
+        let row = match scope {
+            ReadScope::Own(customer) => find_order(self, order.number(), customer.as_str()).await?,
+            ReadScope::All => {
+                sqlx::query_scalar::<_, Value>("SELECT response FROM orders WHERE id = $1")
+                    .bind(order.number())
+                    .fetch_optional(self)
+                    .await?
+            }
+        };
+        row.map(|stored| decode(stored, "order")).transpose()
     }
 }
 

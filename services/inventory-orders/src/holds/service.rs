@@ -4,8 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 
 use super::ports::{HoldReader, HoldTransaction, HoldTransactions};
 use crate::domain::{
-    CustomerId, Hold, HoldId, HoldItem, HoldReadScope, HoldState, Money, RequestKey, SeatId,
-    SessionId,
+    CustomerId, Hold, HoldId, HoldItem, HoldState, Money, ReadScope, RequestKey, SeatId, SessionId,
 };
 use crate::inventory::SessionInventory;
 use crate::service::{ServiceError, corrupt};
@@ -26,7 +25,7 @@ const HOLD_TTL_SECONDS: i64 = 600;
 pub(crate) async fn get_visible_hold(
     holds: &impl HoldReader,
     hold: HoldId,
-    scope: &HoldReadScope,
+    scope: &ReadScope,
 ) -> Result<Option<Hold>, ServiceError> {
     holds.find_hold(hold, scope).await
 }

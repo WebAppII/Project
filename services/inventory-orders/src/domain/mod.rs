@@ -16,5 +16,12 @@ pub(crate) use money::Money;
 pub(crate) use order::*;
 pub(crate) use transition::IllegalTransition;
 
+/// Scope of a verified caller's access to hold and order details (L24).
+#[derive(Clone)]
+pub(crate) enum ReadScope {
+    Own(CustomerId),
+    All,
+}
+
 #[cfg(test)]
 mod tests;

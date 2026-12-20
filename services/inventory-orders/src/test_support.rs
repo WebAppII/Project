@@ -7,7 +7,7 @@
 
 use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
 use crate::holds::place_hold;
-use crate::orders::service::create_order;
+use crate::orders::create_order;
 use crate::router::router;
 use crate::state::App;
 use crate::{service::ServiceError, store};

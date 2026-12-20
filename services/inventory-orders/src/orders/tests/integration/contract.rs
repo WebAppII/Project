@@ -1,5 +1,7 @@
 //! Orders HTTP contracts via oneshot (L21, Lab03 contract_tests).
-use crate::test_support::{ORDER_KEY, client, database, json_of, open_inventory, seat};
+use crate::test_support::{
+    ORDER_KEY, client, database, json_of, open_inventory, seat, unreachable_database,
+};
 use axum::http::StatusCode;
 use serde_json::json;
 
@@ -34,7 +36,7 @@ async fn an_order_answers_201_and_converts_its_hold() {
 
 #[tokio::test]
 #[ignore = "requires Docker"]
-async fn an_order_is_visible_only_to_its_customer() {
+async fn customers_can_only_read_their_own_orders() {
     let (_container, db) = database().await;
     let client = client(db).await;
     client.provision("s1", open_inventory(2)).await;
@@ -59,6 +61,7 @@ async fn an_order_is_visible_only_to_its_customer() {
     assert_eq!(own.status(), StatusCode::OK);
     assert_eq!(own.headers()["etag"], "\"1\"");
     assert_eq!(foreign.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(foreign).await["code"], "order_not_found");
 }
 
 #[tokio::test]
@@ -96,4 +99,84 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
     assert_eq!(tasks.len(), 1);
     assert_eq!(orders[0]["orderId"], format!("ord_{}", tasks[0].0));
     assert_eq!(tasks[0].1, "first-request");
+}
+
+// -----------------------------------------------------------------------------
+// Administrator access (L21, L22, L24)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn administrator_role_alone_cannot_create_orders() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::admin_token();
+
+    let response = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&token),
+            Some(ORDER_KEY),
+            Some(json!({"holdId": "hold_1"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_of(response).await["code"], "forbidden");
+}
+
+#[tokio::test]
+async fn administrator_passes_the_role_check_before_order_id_parsing() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::admin_token();
+
+    let response = client.get("/orders/invalid", Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await["code"], "order_not_found");
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn administrator_can_read_another_customers_order() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let provisioned = client.provision("s1", open_inventory(2)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+    let held = client.hold("s1", &seat(1)).await;
+    assert_eq!(held.status(), StatusCode::CREATED);
+    let hold = json_of(held).await;
+    let created = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&client.customer),
+            Some(ORDER_KEY),
+            Some(json!({"holdId": hold["holdId"]})),
+        )
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let uri = created.headers()["location"].to_str().unwrap();
+    let owner = client.get(uri, Some(&client.customer)).await;
+    assert_eq!(owner.status(), StatusCode::OK);
+    let token = crate::auth::tests::admin_token();
+
+    let response = client.get(uri, Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["etag"], owner.headers()["etag"]);
+    assert_eq!(json_of(response).await, json_of(owner).await);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn administrator_gets_404_for_a_missing_order() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+    let token = crate::auth::tests::admin_token();
+
+    let response = client.get("/orders/ord_1", Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await["code"], "order_not_found");
 }

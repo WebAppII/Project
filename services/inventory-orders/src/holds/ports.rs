@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::domain::{CustomerId, Hold, HoldId, HoldReadScope, RequestKey, SeatId, SessionId};
+use crate::domain::{CustomerId, Hold, HoldId, ReadScope, RequestKey, SeatId, SessionId};
 use crate::inventory::SessionInventory;
 use crate::service::ServiceError;
 
@@ -114,6 +114,6 @@ pub(crate) trait HoldReader {
     async fn find_hold(
         &self,
         hold: HoldId,
-        scope: &HoldReadScope,
+        scope: &ReadScope,
     ) -> Result<Option<Hold>, ServiceError>;
 }

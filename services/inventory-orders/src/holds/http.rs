@@ -3,7 +3,7 @@
 use super::service::{get_visible_hold, place_hold};
 use super::validation::HoldRequest;
 use crate::auth::AuthenticatedCustomer;
-use crate::domain::{Hold, HoldId, HoldReadScope, SessionId};
+use crate::domain::{Hold, HoldId, ReadScope, SessionId};
 use crate::error::{self, Problem, Result};
 use crate::http::{
     extract::ValidatedJson,
@@ -59,7 +59,7 @@ pub(crate) async fn hold(
 pub(crate) async fn get_hold(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
-    Extension(scope): Extension<HoldReadScope>,
+    Extension(scope): Extension<ReadScope>,
 ) -> Result<Response> {
     let missing = || Problem::new(&error::HOLD_NOT_FOUND, "Hold not found");
     let id = HoldId::parse(&id).ok_or_else(missing)?;

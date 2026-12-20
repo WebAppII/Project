@@ -1,7 +1,7 @@
 //! Use cases for creating and reading orders (L06, L15).
 
 use super::ports::{OrderReader, OrderTransaction, OrderTransactions};
-use crate::domain::{CustomerId, HoldId, Order, OrderId, RequestKey};
+use crate::domain::{CustomerId, HoldId, Order, OrderId, ReadScope, RequestKey};
 use crate::service::ServiceError;
 
 /// Converts an active hold into a pending-payment order.
@@ -52,11 +52,11 @@ pub(crate) async fn create_order(
     Ok(order_id)
 }
 
-/// Loads an order visible to the authenticated customer.
-pub(crate) async fn get_customer_order(
+/// Loads an order within the caller's read scope (L24).
+pub(crate) async fn get_visible_order(
     orders: &impl OrderReader,
     order: OrderId,
-    customer: &CustomerId,
+    scope: &ReadScope,
 ) -> Result<Option<Order>, ServiceError> {
-    orders.find_order(order, customer).await
+    orders.find_order(order, scope).await
 }
