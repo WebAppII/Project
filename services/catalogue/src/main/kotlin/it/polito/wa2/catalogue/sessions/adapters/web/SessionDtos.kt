@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
+import it.polito.wa2.catalogue.common.adapters.web.Pagination
 import it.polito.wa2.catalogue.common.adapters.web.parseField
 import it.polito.wa2.catalogue.common.adapters.web.parseInstant
 import it.polito.wa2.catalogue.common.adapters.web.parseOffsetDateTime
@@ -10,6 +11,8 @@ import it.polito.wa2.catalogue.sessions.domain.PriceTier
 import it.polito.wa2.catalogue.sessions.domain.SeatPrice
 import it.polito.wa2.catalogue.sessions.domain.Session
 import it.polito.wa2.catalogue.sessions.domain.SessionConfiguration
+import it.polito.wa2.catalogue.sessions.domain.SessionId
+import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
@@ -111,6 +114,25 @@ fun Session.toDto(): SessionResponseDto =
         seatPrices = seatPrices.map { it.toDto() },
         version = version
     )
+
+/**
+ * A page of the public sessions of an event (`SessionPage`): [nextCursor] is `null` on the last page,
+ * and [limit] is the page size actually applied, after the default and the clamp.
+ */
+data class SessionPageResponseDto(
+    val items: List<SessionResponseDto>,
+    val nextCursor: String?,
+    val limit: Int
+)
+
+/** Opaque cursor of a [SessionPageKey]: the start instant and the session id that breaks ties. */
+fun SessionPageKey.toCursor(): String = Pagination.encodeCursor(startsAt.toString(), sessionId.value)
+
+/** Inverse of [toCursor]; `null` for the first page, a 422 for a cursor this service did not issue. */
+fun sessionPageKeyOf(cursor: String?): SessionPageKey? =
+    Pagination.decodeCursor(cursor, size = 2) { (startsAt, sessionId) ->
+        SessionPageKey(Instant.parse(startsAt), SessionId(sessionId))
+    }
 
 /** Money in a request body (`Money`). */
 data class MoneyRequestDto(

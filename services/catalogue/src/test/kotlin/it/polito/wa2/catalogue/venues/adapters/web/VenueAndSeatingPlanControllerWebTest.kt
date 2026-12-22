@@ -8,10 +8,13 @@ import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.everyItem
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.kotlin.whenever
+import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
+import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 
-/** `POST /venues` and `POST /venues/{venueId}/seating-plans` through Spring MVC. */
+/** `POST /venues`, `PUT /venues/{venueId}` and `POST /venues/{venueId}/seating-plans` through Spring MVC. */
 class VenueAndSeatingPlanControllerWebTest : WebSliceTest() {
 
     @Test
@@ -77,5 +80,82 @@ class VenueAndSeatingPlanControllerWebTest : WebSliceTest() {
             jsonPath("$.errors[0].code") { value("required") }
         }
         verifyNoInteractions(seatingPlanCommands)
+    }
+
+    // ---------------------------------------------------------------- replacement
+
+    private val renamedBody = """{"name": "New Hall", "address": "Turin", "timeZone": "Europe/Rome"}"""
+    private val renamed = VenueDetails("New Hall", "Turin", "Europe/Rome")
+
+    @Test
+    fun `replacing a venue passes the version of If-Match and answers 200 with the new etag`() {
+        whenever(venueCommands.replaceVenue(ORGANISER, VENUE.venueId, 1L, renamed))
+            .thenReturn(VENUE.copy(details = renamed, version = 2))
+
+        mvc.put("/venues/{venueId}", "venue-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(renamedBody)
+        }.andExpect {
+            status { isOk() }
+            header {
+                string(HttpHeaders.ETAG, "\"2\"")
+                string(HttpHeaders.CACHE_CONTROL, "no-store")
+            }
+            jsonPath("$.name") { value("New Hall") }
+            jsonPath("$.version") { value(2) }
+        }
+    }
+
+    @Test
+    fun `replacing a venue without If-Match answers 428`() {
+        mvc.put("/venues/{venueId}", "venue-1") {
+            asOrganiser()
+            jsonBody(renamedBody)
+        }.andExpect {
+            status { isPreconditionRequired() }
+            jsonPath("$.code") { value("precondition_required") }
+        }
+        verifyNoInteractions(venueCommands)
+    }
+
+    @Test
+    fun `replacing a venue from a stale version answers 412`() {
+        whenever(venueCommands.replaceVenue(ORGANISER, VENUE.venueId, 1L, renamed))
+            .thenThrow(ConcurrentModificationException("stale"))
+
+        mvc.put("/venues/{venueId}", "venue-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(renamedBody)
+        }.andExpect {
+            status { isPreconditionFailed() }
+            jsonPath("$.code") { value("precondition_failed") }
+        }
+    }
+
+    @Test
+    fun `replacing a venue with invalid fields reports them all before any lookup`() {
+        mvc.put("/venues/{venueId}", "venue-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody("""{"name": "", "address": "", "timeZone": ""}""")
+        }.andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.errors[*].field") { value(containsInAnyOrder("name", "address", "timeZone")) }
+        }
+        verifyNoInteractions(venueCommands)
+    }
+
+    @Test
+    fun `an unknown field in the replacement is refused`() {
+        mvc.put("/venues/{venueId}", "venue-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(renamedBody.replace("}", ""","organiserId": "someone-else"}"""))
+        }.andExpect {
+            status { isBadRequest() }
+        }
+        verifyNoInteractions(venueCommands)
     }
 }

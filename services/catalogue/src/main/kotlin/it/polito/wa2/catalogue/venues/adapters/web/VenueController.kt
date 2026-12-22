@@ -13,10 +13,8 @@ import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -61,7 +59,7 @@ fun Venue.toDto() =
     )
 
 /**
- * REST controller for creating venues.
+ * REST controller for creating and replacing venues.
  */
 @RestController
 class VenueController(
@@ -82,6 +80,37 @@ class VenueController(
         val venue = venueCommandService.createVenue(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/venues/${venue.venueId.value}"))
+            .eTag(etagOf(venue.version))
+            .cacheControl(CacheControl.noStore())
+            .body(venue.toDto())
+    }
+
+    /**
+     * Replaces the editable details of a venue (optimistic locking through `If-Match`, L19). Sessions keep
+     * the time zone they were created with. PUT is idempotent, so no `Idempotency-Key` is needed.
+     */
+    @PutMapping(
+        "/venues/{venueId}",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    fun replaceVenue(
+        @PathVariable venueId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+        @Valid @RequestBody body: VenueWriteRequestDto,
+        principal: Principal?,
+    ): ResponseEntity<VenueResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val venue =
+            venueCommandService.replaceVenue(
+                caller = callerOf(principal),
+                venueId = parseParameter("venueId") { VenueId(venueId) },
+                expectedVersion = HttpPreconditions.expectedVersion(ifMatch),
+                details = body.toDomain(),
+            )
+        return ResponseEntity
+            .ok()
             .eTag(etagOf(venue.version))
             .cacheControl(CacheControl.noStore())
             .body(venue.toDto())

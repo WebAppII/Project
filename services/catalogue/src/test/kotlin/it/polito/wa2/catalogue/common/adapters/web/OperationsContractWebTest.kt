@@ -55,14 +55,10 @@ class OperationsContractWebTest : WebSliceTest() {
         val NOT_YET_IMPLEMENTED = setOf(
             "GET /venues",
             "GET /venues/{venueId}",
-            "PUT /venues/{venueId}",
             "GET /venues/{venueId}/seating-plans",
             "GET /seating-plans/{planId}",
             "GET /events",
-            "GET /events/{eventId}",
-            "PUT /events/{eventId}",
-            "GET /events/{eventId}/sessions",
-            "PUT /sessions/{sessionId}"
+            "GET /events/{eventId}"
         )
     }
 }

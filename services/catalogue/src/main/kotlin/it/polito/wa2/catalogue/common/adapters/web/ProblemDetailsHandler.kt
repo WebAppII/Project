@@ -81,6 +81,20 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         request: HttpServletRequest,
     ) = problem(ProblemTypes.VALIDATION_FAILED, ex, request)
 
+    /** A query parameter outside its contract: a 422 naming the parameter in `errors[]` (L16). */
+    @ExceptionHandler(InvalidQueryParameterException::class)
+    fun invalidQueryParameter(
+        ex: InvalidQueryParameterException,
+        request: HttpServletRequest,
+    ): ResponseEntity<ProblemDetail> {
+        val response = problem(ProblemTypes.VALIDATION_FAILED, ex, request)
+        checkNotNull(response.body).setProperty(
+            ProblemTypes.ERRORS,
+            listOf(mapOf("field" to ex.parameter, "code" to "invalid_value", "detail" to ex.reason)),
+        )
+        return response
+    }
+
     @ExceptionHandler(IdempotencyKeyReusedException::class)
     fun idempotencyKeyReused(
         ex: IdempotencyKeyReusedException,

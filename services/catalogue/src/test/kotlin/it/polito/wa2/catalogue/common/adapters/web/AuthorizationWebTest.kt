@@ -37,7 +37,10 @@ class AuthorizationWebTest : WebSliceTest() {
                 "POST /venues",
                 "POST /venues/{venueId}/seating-plans",
                 "POST /events/{eventId}/sessions",
-                "POST /sessions/{sessionId}/publication"
+                "POST /sessions/{sessionId}/publication",
+                "PUT /venues/{venueId}",
+                "PUT /events/{eventId}",
+                "PUT /sessions/{sessionId}"
             ),
             writeRoutes().map { (method, pattern) -> "$method $pattern" }.toSet()
         )

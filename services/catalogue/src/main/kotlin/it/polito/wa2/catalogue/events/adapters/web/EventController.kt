@@ -4,7 +4,6 @@ import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
-import it.polito.wa2.catalogue.common.adapters.web.optionalCallerOf
 import it.polito.wa2.catalogue.common.adapters.web.parseEnum
 import it.polito.wa2.catalogue.common.adapters.web.parseParameter
 import it.polito.wa2.catalogue.common.domain.EventId
@@ -17,16 +16,13 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
-import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
-import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
@@ -70,7 +66,7 @@ fun Event.toDto() =
     )
 
 /**
- * REST controller for creating events.
+ * REST controller for creating and replacing events.
  */
 @RestController
 class EventController(
@@ -91,6 +87,38 @@ class EventController(
         val event = eventCommandService.createEvent(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/events/${event.eventId.value}"))
+            .eTag(etagOf(event.version))
+            .cacheControl(CacheControl.noStore())
+            .body(event.toDto())
+    }
+
+    /**
+     * Replaces the details and publication state of an event (optimistic locking through `If-Match`, L19).
+     * The publication state machine is enforced by the domain: a move it does not allow is a 409.
+     * PUT is idempotent, so no `Idempotency-Key` is needed.
+     */
+    @PutMapping(
+        "/events/{eventId}",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    fun replaceEvent(
+        @PathVariable eventId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+        @Valid @RequestBody body: EventWriteRequestDto,
+        principal: Principal?,
+    ): ResponseEntity<EventResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val event =
+            eventCommandService.replaceEvent(
+                caller = callerOf(principal),
+                eventId = parseParameter("eventId") { EventId(eventId) },
+                expectedVersion = HttpPreconditions.expectedVersion(ifMatch),
+                details = body.toDomain(),
+            )
+        return ResponseEntity
+            .ok()
             .eTag(etagOf(event.version))
             .cacheControl(CacheControl.noStore())
             .body(event.toDto())

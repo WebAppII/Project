@@ -36,6 +36,16 @@ class InvalidRequestFieldException(
 ) : RuntimeException("Invalid value for '$field': $reason")
 
 /**
+ * Thrown when a well-formed query parameter has a value outside its contract (HTTP 422), e.g. `limit=0`
+ * or a cursor this service did not issue. Reported in `errors[]` like an invalid body field (L16), with
+ * the parameter name as `field`, as Inventory & Orders does.
+ */
+class InvalidQueryParameterException(
+    val parameter: String,
+    val reason: String,
+) : RuntimeException("Invalid value for query parameter '$parameter': $reason")
+
+/**
  * Parses a raw request value into a domain value object, turning its validation failure
  * (an [IllegalArgumentException] from `require`) into a client error instead of a 500.
  */
