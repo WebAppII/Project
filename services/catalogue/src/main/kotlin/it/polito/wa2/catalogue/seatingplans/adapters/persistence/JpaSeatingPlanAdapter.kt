@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.seatingplans.adapters.persistence
 
+import it.polito.wa2.catalogue.common.adapters.persistence.isUniqueViolationOf
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.ResourceConflictException
 import it.polito.wa2.catalogue.common.domain.VenueId
@@ -81,12 +82,19 @@ class JpaSeatingPlanAdapter(
                 )
             }
             entityManager.flush()
-        } catch (_: PersistenceException) {
-            // Concurrent creations for the same venue can collide on the (venue_id, version) unique constraint (L19).
+        } catch (ex: PersistenceException) {
+            // Concurrent creations for the same venue can collide on the (venue_id, version) unique constraint (L19);
+            // any other failure (a timeout, a lost connection) is not a conflict and stays a server error.
+            if (!ex.isUniqueViolationOf(VENUE_VERSION_CONSTRAINT)) throw ex
             throw ResourceConflictException(
                 "Another seating plan was created concurrently for venue '${plan.venueId.value}'; retry the request",
             )
         }
         return findById(plan.planId) ?: error("Seating plan '${plan.planId.value}' not found after insert")
+    }
+
+    private companion object {
+        /** Unique constraint on `seating_plans (venue_id, version)`, declared in `V1__init.sql`. */
+        const val VENUE_VERSION_CONSTRAINT = "uq_seating_plans_venue_version"
     }
 }

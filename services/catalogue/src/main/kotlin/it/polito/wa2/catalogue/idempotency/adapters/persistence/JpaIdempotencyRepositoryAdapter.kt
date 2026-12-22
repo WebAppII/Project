@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.idempotency.adapters.persistence
 
+import it.polito.wa2.catalogue.common.adapters.persistence.isUniqueViolationOf
 import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyInProgressException
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedException
@@ -61,7 +62,10 @@ class JpaIdempotencyRepositoryAdapter(
                 )
             )
             entityManager.flush()
-        } catch (_: PersistenceException) {
+        } catch (ex: PersistenceException) {
+            // Only a concurrent request that stored the same key first is "in progress"; any other failure
+            // (a timeout, a lost connection) is not the client's to retry and stays a server error.
+            if (!ex.isUniqueViolationOf(PRIMARY_KEY_CONSTRAINT)) throw ex
             throw IdempotencyKeyInProgressException(scope.idempotencyKey)
         }
     }
@@ -81,4 +85,9 @@ class JpaIdempotencyRepositoryAdapter(
 
     private fun IdempotencyScope.toRecordId() =
         IdempotencyRecordId(callerId = callerId, endpoint = operation, idempotencyKey = idempotencyKey)
+
+    private companion object {
+        /** Primary key of `idempotency_records (caller_id, endpoint, idempotency_key)`, named by PostgreSQL. */
+        const val PRIMARY_KEY_CONSTRAINT = "idempotency_records_pkey"
+    }
 }
