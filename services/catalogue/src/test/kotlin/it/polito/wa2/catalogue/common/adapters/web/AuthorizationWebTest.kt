@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -25,8 +26,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * endpoint is covered as soon as it exists.
  *
  * Every route, reads included, is also checked against the `security` the contract declares: only the
- * operations it marks public may be reached without a token (L24 deny by default). The security chain lets
- * any GET through, so a protected read added later fails here until the chain is changed for it.
+ * operations it marks public may be reached without a token (L24 deny by default). The security chain opens
+ * only the public reads it lists, so a read added later is protected until both the contract and the chain
+ * declare it public.
  */
 class AuthorizationWebTest : WebSliceTest() {
 
@@ -127,6 +129,16 @@ class AuthorizationWebTest : WebSliceTest() {
                         .andExpect(jsonPath("$.code").value("unauthorized"))
                 }
             }
+    }
+
+    @Test
+    fun `a GET outside the public reads needs a token`() {
+        // Deny by default: neither the operational endpoints nor an unknown path are open to anonymous callers
+        for (path in listOf("/actuator/metrics", "/actuator/env", "/no-such-resource", "/events/x/y")) {
+            mvc.perform(get(path))
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("unauthorized"))
+        }
     }
 
     @Test

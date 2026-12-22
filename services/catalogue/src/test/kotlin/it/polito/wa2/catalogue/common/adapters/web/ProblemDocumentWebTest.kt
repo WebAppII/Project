@@ -204,7 +204,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an unknown route answers 404`() {
-        mvc.get("/no-such-resource").andExpect {
+        mvc.get("/no-such-resource") { asOrganiser() }.andExpect {
             status { isNotFound() }
             jsonPath("$.code") { value("not_found") }
         }
@@ -235,7 +235,10 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a safe request id is echoed back on the response`() {
-        mvc.get("/no-such-resource") { requestId("req-42") }.andExpect {
+        mvc.get("/no-such-resource") {
+            asOrganiser()
+            requestId("req-42")
+        }.andExpect {
             header { string("X-Request-Id", "req-42") }
         }
     }
@@ -254,7 +257,10 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 status { isBadRequest() }
                 jsonPath("$.requestId") { value("req-malformed") }
             }
-        mvc.get("/no-such-resource") { requestId("req-unknown-route") }.andExpect {
+        mvc.get("/no-such-resource") {
+            asOrganiser()
+            requestId("req-unknown-route")
+        }.andExpect {
             status { isNotFound() }
             jsonPath("$.requestId") { value("req-unknown-route") }
         }
@@ -320,7 +326,10 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an unsafe request id is replaced in the problem as in the header`() {
-        val response = mvc.get("/no-such-resource") { requestId("bad id;") }.andReturn().response
+        val response = mvc.get("/no-such-resource") {
+            asOrganiser()
+            requestId("bad id;")
+        }.andReturn().response
         val generated = assertNotNull(response.getHeader("X-Request-Id"))
 
         assertNotEquals("bad id;", generated)
