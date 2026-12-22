@@ -29,6 +29,7 @@ import org.springframework.web.context.request.ServletWebRequest
 import org.springframework.web.context.request.WebRequest
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler
 import java.net.URI
+import java.sql.SQLException
 import java.sql.SQLTransientConnectionException
 
 /**
@@ -41,6 +42,11 @@ import java.sql.SQLTransientConnectionException
 @RestControllerAdvice
 class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
     private val log = LoggerFactory.getLogger(ProblemDetailsHandler::class.java)
+
+    private companion object {
+        /** SQLSTATE of a statement PostgreSQL cancelled, here because it exceeded `statement_timeout`. */
+        const val QUERY_CANCELED = "57014"
+    }
 
     // ---- client-owned failures -------------------------------------------------------------
 
@@ -225,6 +231,19 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
             generateSequence<Throwable>(ex) { it.cause }
                 .any { it is SQLTransientConnectionException }
 
+        // PostgreSQL cancelled a statement past its statement_timeout (SQLSTATE 57014, query_canceled)
+        val statementTimedOut =
+            generateSequence<Throwable>(ex) { it.cause }
+                .any { it is SQLException && it.sqlState == QUERY_CANCELED }
+
+        if (statementTimedOut) {
+            log.error("Database statement timed out on {} {}", request.method, request.requestURI, ex)
+            return problem(
+                ProblemTypes.DATABASE_TIMEOUT,
+                request = request,
+                detail = "A database statement took longer than its budget",
+            )
+        }
         if (connectionUnavailable) {
             log.error("Database connection unavailable on {} {}", request.method, request.requestURI, ex)
             return problem(

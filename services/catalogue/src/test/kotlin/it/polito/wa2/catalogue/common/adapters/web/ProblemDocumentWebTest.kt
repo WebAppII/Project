@@ -32,6 +32,8 @@ import org.springframework.test.web.servlet.put
 import com.jayway.jsonpath.JsonPath
 import org.springframework.test.web.servlet.MockHttpServletRequestDsl
 import java.sql.SQLTransientConnectionException
+import org.springframework.dao.QueryTimeoutException
+import java.sql.SQLException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -110,6 +112,28 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_unavailable") }
                 jsonPath("$.detail") { value("A database connection is temporarily unavailable") }
+            }
+    }
+
+    @Test
+    fun `a statement cancelled by the database timeout answers 503`() {
+        whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
+            .thenThrow(
+                QueryTimeoutException(
+                    "could not execute statement",
+                    SQLException("ERROR: canceling statement due to statement timeout", "57014"),
+                ),
+            )
+
+        mvc
+            .post("/events") {
+                asOrganiser()
+                idempotencyKey()
+                jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
+            }.andExpect {
+                status { isServiceUnavailable() }
+                jsonPath("$.code") { value("database_timeout") }
+                jsonPath("$.detail") { value("A database statement took longer than its budget") }
             }
     }
 

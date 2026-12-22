@@ -137,6 +137,14 @@ object ProblemTypes {
 
     val INTERNAL_ERROR =
         ProblemClass(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal server error", "internal_error", Level.ERROR)
+    val DATABASE_TIMEOUT =
+        ProblemClass(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "database-timeout",
+            "Database statement timed out",
+            "database_timeout",
+            Level.ERROR,
+        )
     val DATABASE_UNAVAILABLE =
         ProblemClass(
             HttpStatus.SERVICE_UNAVAILABLE,

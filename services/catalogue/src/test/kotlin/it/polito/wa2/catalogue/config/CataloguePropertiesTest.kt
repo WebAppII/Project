@@ -25,6 +25,17 @@ class CataloguePropertiesTest {
         assertTrue(error.message.orEmpty().contains("catalogue.provisioning-worker.lease"))
     }
     @Test
+    fun `a purge statement timeout that would disable the timeout is rejected`() {
+        listOf(Duration.ZERO, Duration.ofSeconds(-1)).forEach { timeout ->
+            val error = assertFailsWith<IllegalArgumentException> {
+                CatalogueProperties.Idempotency(purgeStatementTimeout = timeout)
+            }
+
+            assertTrue(error.message.orEmpty().contains("catalogue.idempotency.purge-statement-timeout"))
+        }
+    }
+
+    @Test
     fun `configuration defaults are available and CORS is disabled for an empty origin list`() {
         val properties = CatalogueProperties(CatalogueProperties.InventoryOrders("http://inventory"))
         assertEquals("http://inventory", properties.inventoryOrders.baseUrl)
@@ -36,6 +47,7 @@ class CataloguePropertiesTest {
         assertEquals(Duration.ofSeconds(60), properties.provisioningWorker.maxBackoff)
         assertEquals(Duration.ofHours(24), properties.idempotency.retention)
         assertEquals(3_600_000L, properties.idempotency.purgeFixedDelayMs)
+        assertEquals(Duration.ofSeconds(30), properties.idempotency.purgeStatementTimeout)
         assertTrue(properties.cors.allowedOriginPatterns.isEmpty())
         assertEquals(Duration.ofHours(1), properties.cors.maxAge)
         assertEquals(DataSize.ofMegabytes(1), properties.http.maxRequestBody)

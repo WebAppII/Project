@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.idempotency.adapters.persistence
 
+import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyInProgressException
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedException
 import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyPort
@@ -21,7 +22,8 @@ class JpaIdempotencyRepositoryAdapter(
     private val idempotencyRepository: SpringDataIdempotencyRepository,
     private val entityManager: EntityManager,
     private val objectMapper: ObjectMapper,
-    private val clock: Clock
+    private val clock: Clock,
+    private val properties: CatalogueProperties
 ) : IdempotencyPort {
 
     override fun <T : Any> findResult(
@@ -64,8 +66,18 @@ class JpaIdempotencyRepositoryAdapter(
         }
     }
 
-    override fun purgeExpired(notBefore: Instant): Int =
-        idempotencyRepository.deleteCreatedBefore(notBefore)
+    /**
+     * Deletes the expired records under the purge's own statement budget. `set_config(..., true)` is
+     * `SET LOCAL`: it lasts until the end of the calling transaction, so the pooled connection returns with the
+     * default budget of request work.
+     */
+    override fun purgeExpired(notBefore: Instant): Int {
+        entityManager
+            .createNativeQuery("select set_config('statement_timeout', :timeout, true)")
+            .setParameter("timeout", "${properties.idempotency.purgeStatementTimeout.toMillis()}ms")
+            .singleResult
+        return idempotencyRepository.deleteCreatedBefore(notBefore)
+    }
 
     private fun IdempotencyScope.toRecordId() =
         IdempotencyRecordId(callerId = callerId, endpoint = operation, idempotencyKey = idempotencyKey)

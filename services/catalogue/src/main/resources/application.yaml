@@ -35,6 +35,12 @@ spring:
       connection-timeout: ${CATALOGUE_DB_CONN_TIMEOUT_MS:5000}
       # Log connections held for more than 30 seconds (L17).
       leak-detection-threshold: 30000
+      data-source-properties:
+        # Every statement on every pooled connection, lock waits included, is cancelled by PostgreSQL past
+        # this budget (L13: a timeout on every outbound call, SQL included). An invalid value fails the start-up.
+        # Longer work raises it for its own transaction only, with SET LOCAL or set_config(..., true): the idempotency
+        # purge does, and so must a migration that needs more time.
+        options: -c statement_timeout=${CATALOGUE_DB_STATEMENT_TIMEOUT_MS:1000}
 
   jpa:
     # The persistence context must not outlive the service transaction (L17)
@@ -104,6 +110,7 @@ catalogue:
   idempotency:
     retention: ${CATALOGUE_IDEMPOTENCY_RETENTION:PT24H}
     purge-fixed-delay-ms: ${CATALOGUE_IDEMPOTENCY_PURGE_MS:3600000}
+    purge-statement-timeout: ${CATALOGUE_IDEMPOTENCY_PURGE_TIMEOUT:PT30S}
 
 keycloak:
   issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/ticketing}
