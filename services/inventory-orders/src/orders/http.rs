@@ -60,6 +60,9 @@ pub(crate) async fn create(
     let hold = HoldId::parse(&request.hold_id)
         .ok_or(Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
     let order = create_order(&app.db, &customer, &key, hold, &context.request_id).await?;
+    if let Some(redis) = &app.leases {
+        redis.flush(&app.db, hold.number()).await;
+    }
     Ok(created(order))
 }
 

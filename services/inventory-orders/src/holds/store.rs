@@ -99,6 +99,21 @@ fn seat_texts(seats: &[SeatId]) -> Vec<String> {
     seats.iter().map(|seat| seat.as_str().to_owned()).collect()
 }
 
+impl HoldTransactions for crate::state::App {
+    type Transaction = sqlx::Transaction<'static, sqlx::Postgres>;
+
+    async fn contention_hint(&self, session: &SessionId, seats: &[SeatId]) -> bool {
+        match &self.leases {
+            Some(redis) => redis.busy(session, seats).await,
+            None => false,
+        }
+    }
+
+    async fn begin_hold(&self) -> Result<Self::Transaction, ServiceError> {
+        Ok(self.db.begin().await?)
+    }
+}
+
 impl HoldTransactions for PgPool {
     type Transaction = sqlx::Transaction<'static, sqlx::Postgres>;
 

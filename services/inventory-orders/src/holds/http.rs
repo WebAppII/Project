@@ -43,7 +43,7 @@ pub(crate) async fn hold(
     let key = idempotency_key(&headers)?;
     let ValidatedJson(request) = payload?;
     let hold = place_hold(
-        &app.db,
+        app.as_ref(),
         &SessionId::new(session).ok_or_else(|| {
             Problem::new(&error::INVALID_PARAMETER, "Session ID must not be empty")
         })?,
@@ -52,6 +52,9 @@ pub(crate) async fn hold(
         request.seat_ids,
     )
     .await?;
+    if let Some(redis) = &app.leases {
+        redis.flush(&app.db, hold.hold_id.number()).await;
+    }
     Ok(hold_response(hold))
 }
 
@@ -89,5 +92,8 @@ pub(crate) async fn release(
     })
     .await?;
 
+    if let Some(redis) = &app.leases {
+        redis.flush(&app.db, hold.number()).await;
+    }
     Ok((StatusCode::NO_CONTENT, [("cache-control", "no-store")]).into_response())
 }

@@ -14,6 +14,11 @@ use crate::service::ServiceError;
 pub(crate) trait HoldTransactions {
     type Transaction: HoldTransaction;
 
+    /// A positive hint must be verified against durable claims (L29).
+    async fn contention_hint(&self, _session: &SessionId, _seats: &[SeatId]) -> bool {
+        false
+    }
+
     async fn begin_hold(&self) -> Result<Self::Transaction, ServiceError>;
 }
 

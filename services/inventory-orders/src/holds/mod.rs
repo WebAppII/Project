@@ -2,6 +2,7 @@
 
 mod dto;
 pub(crate) mod http;
+pub(crate) mod leases;
 mod ports;
 mod service;
 mod store;

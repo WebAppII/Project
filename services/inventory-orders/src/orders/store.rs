@@ -240,13 +240,18 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
             .await?;
 
         // The original hold deadline must no longer release the ordered seats.
-        sqlx::query!(
+        let promoted = sqlx::query!(
             "UPDATE seat_claims SET expires_at=NULL WHERE session_id=$1 AND hold_id=$2",
             order.session_id.as_str(),
             hold_id
         )
         .execute(&mut **self)
         .await?;
+
+        // A stale or incomplete basket must roll back the entire checkout (L29).
+        if promoted.rows_affected() != order.items.len() as u64 {
+            return Err(ServiceError::HoldInactive);
+        }
 
         // Persist the original request ID with the payment task in this transaction (L19, L25).
         sqlx::query!(

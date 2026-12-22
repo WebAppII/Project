@@ -46,6 +46,8 @@ pub(crate) async fn place_hold(
     validate_seat_selection(&mut requested)?;
 
     // Serialize attempts with the same key before checking for a replay (L11, L19).
+    // Never wait on Redis while holding a database lock (L19, L29).
+    let contended = holds.contention_hint(session, &requested).await;
     let mut tx = holds.begin_hold().await?;
     if !tx.try_lock_request(session, customer, key).await? {
         return Err(ServiceError::HoldInProgress);
@@ -65,6 +67,16 @@ pub(crate) async fn place_hold(
         return Ok(previous);
     }
 
+    // Preserve replay and sales-window precedence. A miss still takes the locks.
+    if contended {
+        let now = tx.current_time().await?;
+        if now >= config.sales_open_at
+            && now < config.sales_close_at
+            && tx.any_seat_claimed(session, &requested, now).await?
+        {
+            return Err(ServiceError::SeatAlreadyReserved);
+        }
+    }
     tx.lock_basket(session, customer, &requested).await?;
 
     // Read database time after waiting for locks so expiry checks use a fresh timestamp.

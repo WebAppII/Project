@@ -24,12 +24,23 @@ pub(crate) struct Client {
 }
 
 pub(crate) async fn client(db: PgPool) -> Client {
+    client_with_leases(db, None).await
+}
+
+pub(crate) async fn client_with_leases(
+    db: PgPool,
+    leases: Option<crate::holds::leases::Leases>,
+) -> Client {
     let (verifier, customer, other_customer, provisioner) =
         crate::auth::tests::router_test_credentials().await;
     Client {
         // Allow for slow containers. Dedicated middleware tests cover request timeouts.
         app: router(
-            App { db, verifier },
+            App {
+                db,
+                verifier,
+                leases,
+            },
             StdDuration::from_secs(30),
             &crate::config::CorsConfig::default(),
         ),
