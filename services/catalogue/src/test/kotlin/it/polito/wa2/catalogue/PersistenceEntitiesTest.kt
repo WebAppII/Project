@@ -57,7 +57,7 @@ class PersistenceEntitiesTest {
         assertEquals(plan.hashCode(), SeatingPlanEntity("plan", "", 0, "").hashCode())
 
         val seat = PlanSeatEntity("plan", "seat", "Main", "A", "1")
-        assertEquals("seat", seat.toDomain().seatId)
+        assertEquals("seat", seat.toDomain().seatId.value)
         assertEquals(seat, seat)
         assertEquals(seat, PlanSeatEntity("plan", "seat", "Other", "B", "2"))
         assertFalse(seat.equals("seat"))
@@ -123,7 +123,7 @@ class PersistenceEntitiesTest {
 
         val seatPrice = SessionSeatPriceEntity("session", "seat", "plan", "tier", session)
         assertEquals("plan", seatPrice.planId)
-        assertEquals("tier", seatPrice.toDomain().priceTierId)
+        assertEquals("tier", seatPrice.toDomain().priceTierId.value)
         assertEquals(seatPrice, seatPrice)
         assertEquals(seatPrice, SessionSeatPriceEntity("session", "seat", "", "", null))
         assertFalse(seatPrice.equals("seat"))

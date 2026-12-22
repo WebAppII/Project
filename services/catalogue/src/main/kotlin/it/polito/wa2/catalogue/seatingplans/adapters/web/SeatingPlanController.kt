@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.seatingplans.adapters.web
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
@@ -65,7 +66,7 @@ fun SeatingPlan.toDto() =
         venueId = venueId.value,
         version = version,
         name = name,
-        seats = seats.map { SeatDto(it.seatId, it.sector, it.row, it.number) },
+        seats = seats.map { SeatDto(it.seatId.value, it.sector, it.row, it.number) },
     )
 
 /**
@@ -177,7 +178,7 @@ class SeatingPlanController(
                     venueId = parseParameter("venueId") { VenueId(venueId) },
                     rawIdempotencyKey = idempotencyKey,
                     name = body.name,
-                    seats = body.seats.map { PlanSeat(it.seatId, it.sector, it.row, it.number) },
+                    seats = body.seats.map { PlanSeat(SeatId(it.seatId), it.sector, it.row, it.number) },
                 ).value
         return ResponseEntity
             .created(URI.create("/seating-plans/${plan.planId.value}"))

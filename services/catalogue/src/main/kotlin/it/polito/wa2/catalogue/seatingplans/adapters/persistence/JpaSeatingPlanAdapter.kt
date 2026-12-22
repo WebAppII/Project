@@ -74,7 +74,7 @@ class JpaSeatingPlanAdapter(
                 entityManager.persist(
                     PlanSeatEntity(
                         planId = plan.planId.value,
-                        seatId = seat.seatId,
+                        seatId = seat.seatId.value,
                         sector = seat.sector,
                         row = seat.row,
                         number = seat.number,

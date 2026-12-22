@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue.idempotency.adapters.persistence
 
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.sessions.domain.Currency
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -61,8 +64,11 @@ data class SessionSnapshot(
             startsLocal = startsLocal,
             salesOpenAt = salesOpenAt,
             salesCloseAt = salesCloseAt,
-            priceTiers = priceTiers.map { PriceTier(it.priceTierId, it.name, Money.parseEur(it.amount, it.currency)) },
-            seatPrices = seatPrices.map { SeatPrice(it.seatId, it.priceTierId) },
+            priceTiers =
+                priceTiers.map {
+                    PriceTier(PriceTierId(it.priceTierId), it.name, Money.parseEur(it.amount, Currency(it.currency)))
+                },
+            seatPrices = seatPrices.map { SeatPrice(SeatId(it.seatId), PriceTierId(it.priceTierId)) },
             configurationVersion = configurationVersion,
             version = version,
         )
@@ -84,9 +90,9 @@ data class SessionSnapshot(
                 salesCloseAt = session.salesCloseAt,
                 priceTiers =
                     session.priceTiers.map {
-                        PriceTierSnapshot(it.priceTierId, it.name, it.price.formattedAmount(), it.price.currency)
+                        PriceTierSnapshot(it.priceTierId.value, it.name, it.price.formattedAmount(), it.price.currency.code)
                     },
-                seatPrices = session.seatPrices.map { SeatPriceSnapshot(it.seatId, it.priceTierId) },
+                seatPrices = session.seatPrices.map { SeatPriceSnapshot(it.seatId.value, it.priceTierId.value) },
                 configurationVersion = session.configurationVersion,
                 version = session.version,
             )

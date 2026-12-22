@@ -55,17 +55,17 @@ class InventoryOrdersHttpAdapter(
             seatPrices.map { seatPrice ->
                 val seat =
                     seatsById[seatPrice.seatId]
-                        ?: error("Seat '${seatPrice.seatId}' does not belong to plan '${planId.value}'")
+                        ?: error("Seat '${seatPrice.seatId.value}' does not belong to plan '${planId.value}'")
                 val tier =
                     tiersById[seatPrice.priceTierId]
-                        ?: error("Price tier '${seatPrice.priceTierId}' not found for session '${sessionId.value}'")
+                        ?: error("Price tier '${seatPrice.priceTierId.value}' not found for session '${sessionId.value}'")
                 InventorySeat(
-                    seat.seatId,
+                    seat.seatId.value,
                     seat.sector,
                     seat.row,
                     seat.number,
-                    tier.priceTierId,
-                    Money(tier.price.formattedAmount(), Money.CurrencyEnum.fromValue(tier.price.currency)),
+                    tier.priceTierId.value,
+                    Money(tier.price.formattedAmount(), Money.CurrencyEnum.fromValue(tier.price.currency.code)),
                 )
             },
         )

@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.domain
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.DomainValidationException
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.VenueId
@@ -40,7 +41,7 @@ class SessionTest {
 
         assertEquals("Unknown session status 'UNKNOWN'", error.message)
     }
-    private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat("seat-2", "Main", "A", "2")))
+    private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat(SeatId("seat-2"), "Main", "A", "2")))
     private val draft = draftSession()
 
     // ---------------------------------------------------------------- configuration
@@ -105,14 +106,14 @@ class SessionTest {
     fun `pricing is stored in identifier order whatever the order of the request`() {
         val unordered =
             configuration(
-                tiers = listOf(PriceTier("z", "Z", Money.parseEur("2.00")), PriceTier("a", "A", Money.parseEur("1.00"))),
-                prices = listOf(SeatPrice("seat-2", "z"), SeatPrice("seat-1", "a")),
+                tiers = listOf(PriceTier(PriceTierId("z"), "Z", Money.parseEur("2.00")), PriceTier(PriceTierId("a"), "A", Money.parseEur("1.00"))),
+                prices = listOf(SeatPrice(SeatId("seat-2"), PriceTierId("z")), SeatPrice(SeatId("seat-1"), PriceTierId("a"))),
             )
 
         val session = Session.createDraft(SessionId("session-2"), eventId, organiserId, unordered, venue, twoSeatPlan)
 
-        assertEquals(listOf("a", "z"), session.priceTiers.map { it.priceTierId })
-        assertEquals(listOf("seat-1", "seat-2"), session.seatPrices.map { it.seatId })
+        assertEquals(listOf("a", "z"), session.priceTiers.map { it.priceTierId.value })
+        assertEquals(listOf("seat-1", "seat-2"), session.seatPrices.map { it.seatId.value })
     }
 
     @Test
@@ -192,8 +193,8 @@ class SessionTest {
                 "a duplicated price tier" to { copy(priceTiers = priceTiers + priceTiers) },
                 "no seat prices" to { copy(seatPrices = emptyList()) },
                 "a seat priced twice" to { copy(seatPrices = seatPrices + seatPrices) },
-                "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice("seat-1", "unknown"))) },
-                "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice("other", "tier-1"))) },
+                "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice(SeatId("seat-1"), PriceTierId("unknown")))) },
+                "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice(SeatId("other"), PriceTierId("tier-1")))) },
             ).map { (case, change) -> arguments(named(case, change)) }
 
         @JvmStatic

@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.sessions.adapters.persistence
 
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.sessions.domain.Currency
 import it.polito.wa2.catalogue.sessions.domain.Money
 import it.polito.wa2.catalogue.sessions.domain.PriceTier
 import jakarta.persistence.Column
@@ -47,9 +49,9 @@ class SessionPriceTierEntity(
     /** Converts this JPA entity into a [PriceTier] domain value object. */
     fun toDomain(): PriceTier =
         PriceTier(
-            priceTierId = priceTierId,
+            priceTierId = PriceTierId(priceTierId),
             name = name,
-            price = Money.parseEur(amount, currency)
+            price = Money.parseEur(amount, Currency(currency))
         )
 
     override fun equals(other: Any?): Boolean {

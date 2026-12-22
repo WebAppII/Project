@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.sessions.adapters.persistence
 
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.sessions.domain.SeatPrice
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -43,8 +45,8 @@ class SessionSeatPriceEntity(
     /** Converts this JPA entity into a [SeatPrice] domain value object. */
     fun toDomain(): SeatPrice =
         SeatPrice(
-            seatId = seatId,
-            priceTierId = priceTierId
+            seatId = SeatId(seatId),
+            priceTierId = PriceTierId(priceTierId)
         )
 
     override fun equals(other: Any?): Boolean {

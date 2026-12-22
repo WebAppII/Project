@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.sessions.domain.Currency
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.adapters.web.Pagination
 import it.polito.wa2.catalogue.common.adapters.web.parseField
 import it.polito.wa2.catalogue.common.adapters.web.parseInstant
@@ -71,7 +74,7 @@ data class SessionResponseDto(
 fun Money.toDto(): MoneyResponseDto =
     MoneyResponseDto(
         amount = formattedAmount(),
-        currency = currency
+        currency = currency.code
     )
 
 /**
@@ -79,7 +82,7 @@ fun Money.toDto(): MoneyResponseDto =
  */
 fun PriceTier.toDto(): PriceTierResponseDto =
     PriceTierResponseDto(
-        priceTierId = priceTierId,
+        priceTierId = priceTierId.value,
         name = name,
         price = price.toDto()
     )
@@ -89,8 +92,8 @@ fun PriceTier.toDto(): PriceTierResponseDto =
  */
 fun SeatPrice.toDto(): SeatPriceResponseDto =
     SeatPriceResponseDto(
-        seatId = seatId,
-        priceTierId = priceTierId
+        seatId = seatId.value,
+        priceTierId = priceTierId.value
     )
 
 /**
@@ -195,8 +198,8 @@ data class SessionWriteRequestDto(
             salesOpenAt = parseInstant("salesOpenAt", salesOpenAt),
             salesCloseAt = parseInstant("salesCloseAt", salesCloseAt),
             priceTiers = priceTiers.map {
-                PriceTier(it.priceTierId, it.name, Money.parseEur(it.price.amount, it.price.currency))
+                PriceTier(PriceTierId(it.priceTierId), it.name, Money.parseEur(it.price.amount, Currency(it.price.currency)))
             },
-            seatPrices = seatPrices.map { SeatPrice(it.seatId, it.priceTierId) }
+            seatPrices = seatPrices.map { SeatPrice(SeatId(it.seatId), PriceTierId(it.priceTierId)) }
         )
 }

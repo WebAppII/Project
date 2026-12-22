@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.application
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.application.ForbiddenOperationException
@@ -326,7 +327,7 @@ class SessionServicesTest {
 
         @Test
         fun `a session whose plan has seats without a price cannot be published`() {
-            whenever(plans.findSeats(planId)).thenReturn(listOf(seat, seat.copy(seatId = "seat-2")))
+            whenever(plans.findSeats(planId)).thenReturn(listOf(seat, seat.copy(seatId = SeatId("seat-2"))))
 
             assertFailsWith<SessionValidationException> { publish() }
         }

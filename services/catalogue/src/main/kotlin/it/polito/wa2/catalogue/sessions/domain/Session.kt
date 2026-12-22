@@ -3,6 +3,7 @@ package it.polito.wa2.catalogue.sessions.domain
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.common.domain.validate
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
@@ -61,16 +62,41 @@ sealed class SessionStatus(
     }
 }
 
+/** ISO 4217 code of the currency of a price: the catalogue sells in EUR only. */
+@JvmInline
+value class Currency(
+    val code: String,
+) {
+    init {
+        validate(code in SUPPORTED) { "Unsupported currency: $code" }
+    }
+
+    companion object {
+        private val SUPPORTED = setOf("EUR")
+
+        val EUR = Currency("EUR")
+    }
+}
+
+/** Strongly-typed identifier for a price tier, unique within its session. */
+@JvmInline
+value class PriceTierId(
+    val value: String,
+) {
+    init {
+        require(value.isNotBlank()) { "priceTierId must not be blank" }
+    }
+}
+
 /**
  * Non-negative monetary value in EUR. [parseEur] requires exactly two fractional digits.
  */
 data class Money(
     val amount: BigDecimal,
-    val currency: String = "EUR",
+    val currency: Currency = Currency.EUR,
 ) {
     init {
         validate(amount >= BigDecimal.ZERO) { "Money amount must be non-negative" }
-        validate(currency == "EUR") { "Unsupported currency: $currency" }
     }
 
     /** Returns the amount formatted as a plain decimal string with two fractional digits. */
@@ -80,7 +106,7 @@ data class Money(
         /** Parses a decimal string matching `^(0|[1-9][0-9]*)\.[0-9]{2}$` into a [Money] instance. */
         fun parseEur(
             rawAmount: String,
-            currency: String = "EUR",
+            currency: Currency = Currency.EUR,
         ): Money {
             val regex = Regex("^(0|[1-9][0-9]*)\\.[0-9]{2}$")
             validate(regex.matches(rawAmount)) { "Invalid monetary amount format: $rawAmount" }
@@ -91,26 +117,20 @@ data class Money(
 
 /** Named price tier within a session. */
 data class PriceTier(
-    val priceTierId: String,
+    val priceTierId: PriceTierId,
     val name: String,
     val price: Money,
 ) {
     init {
-        validate(priceTierId.isNotBlank()) { "priceTierId must not be blank" }
         validate(name.isNotBlank()) { "Price tier name must not be blank" }
     }
 }
 
 /** Assignment of a physical seat to a price tier for a session. */
 data class SeatPrice(
-    val seatId: String,
-    val priceTierId: String,
-) {
-    init {
-        validate(seatId.isNotBlank()) { "seatId must not be blank" }
-        validate(priceTierId.isNotBlank()) { "priceTierId must not be blank" }
-    }
-}
+    val seatId: SeatId,
+    val priceTierId: PriceTierId,
+)
 
 /**
  * Editable configuration of a draft session, as supplied by the organiser.
@@ -153,28 +173,28 @@ data class SessionConfiguration(
         validate(!salesCloseAt.isAfter(startsAt.toInstant())) { "salesCloseAt must not be later than startsAt" }
 
         validate(priceTiers.isNotEmpty()) { "At least one price tier is required" }
-        firstDuplicate(priceTiers.map { it.priceTierId })?.let { duplicate ->
+        firstDuplicate(priceTiers.map { it.priceTierId.value })?.let { duplicate ->
             validate(false) { "Price tier id '$duplicate' appears more than once" }
         }
         validate(seatPrices.isNotEmpty()) { "At least one seat price assignment is required" }
-        firstDuplicate(seatPrices.map { it.seatId })?.let { duplicate ->
+        firstDuplicate(seatPrices.map { it.seatId.value })?.let { duplicate ->
             validate(false) { "Seat '$duplicate' is assigned more than once" }
         }
 
         val tierIds = priceTiers.map { it.priceTierId }.toSet()
         seatPrices.firstOrNull { it.priceTierId !in tierIds }?.let { assignment ->
             validate(false) {
-                "Seat '${assignment.seatId}' references unknown price tier '${assignment.priceTierId}'"
+                "Seat '${assignment.seatId.value}' references unknown price tier '${assignment.priceTierId.value}'"
             }
         }
 
         val planSeatIds = plan.seats.map { it.seatId }.toSet()
         val assignedSeatIds = seatPrices.map { it.seatId }.toSet()
         (assignedSeatIds - planSeatIds).firstOrNull()?.let { unknown ->
-            validate(false) { "Seat '$unknown' does not belong to seating plan '${planId.value}'" }
+            validate(false) { "Seat '${unknown.value}' does not belong to seating plan '${planId.value}'" }
         }
         (planSeatIds - assignedSeatIds).firstOrNull()?.let { missing ->
-            validate(false) { "Seat '$missing' of seating plan '${planId.value}' has no price tier" }
+            validate(false) { "Seat '${missing.value}' of seating plan '${planId.value}' has no price tier" }
         }
     }
 
@@ -261,8 +281,8 @@ data class Session private constructor(
             startsLocal = localStart(configuration, venue),
             salesOpenAt = configuration.salesOpenAt,
             salesCloseAt = configuration.salesCloseAt,
-            priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
-            seatPrices = configuration.seatPrices.sortedBy { it.seatId },
+            priceTiers = configuration.priceTiers.sortedBy { it.priceTierId.value },
+            seatPrices = configuration.seatPrices.sortedBy { it.seatId.value },
         ).let { updated ->
             if (updated == this) updated else updated.copy(configurationVersion = configurationVersion + 1)
         }
@@ -380,8 +400,8 @@ data class Session private constructor(
                 startsLocal = localStart(configuration, venue),
                 salesOpenAt = configuration.salesOpenAt,
                 salesCloseAt = configuration.salesCloseAt,
-                priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
-                seatPrices = configuration.seatPrices.sortedBy { it.seatId },
+                priceTiers = configuration.priceTiers.sortedBy { it.priceTierId.value },
+                seatPrices = configuration.seatPrices.sortedBy { it.seatId.value },
                 configurationVersion = 1,
                 version = 1,
             )

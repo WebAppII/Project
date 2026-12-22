@@ -61,7 +61,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
         val plan = aPlan(venue, seats("b1", "a1"))
 
         assertEquals(plan, inTx { seatingPlanPort.findById(plan.planId) })
-        assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId })
+        assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId.value })
         assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) })
     }
 

@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.common.adapters.web
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.Keycloak
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.domain.EventId
@@ -190,7 +192,7 @@ abstract class WebSliceTest {
         // ------------------------------------------------------------ domain objects returned by the stubs
 
         private val organiserId = OrganiserId("organiser-1")
-        val SEAT = PlanSeat("seat-1", "Main", "A", "1")
+        val SEAT = PlanSeat(SeatId("seat-1"), "Main", "A", "1")
         val VENUE = Venue.create(VenueId("venue-1"), organiserId, VenueDetails("Hall", "Turin", "Europe/Rome"))
         val PLAN = SeatingPlan.create(PlanId("plan-1"), VENUE.venueId, 1, "Main", listOf(SEAT))
         val EVENT = Event(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED), version = 1)
@@ -202,8 +204,8 @@ abstract class WebSliceTest {
                 endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
                 salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
                 salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-                priceTiers = listOf(PriceTier("tier-1", "Standard", Money.parseEur("12.00"))),
-                seatPrices = listOf(SeatPrice(SEAT.seatId, "tier-1")),
+                priceTiers = listOf(PriceTier(PriceTierId("tier-1"), "Standard", Money.parseEur("12.00"))),
+                seatPrices = listOf(SeatPrice(SEAT.seatId, PriceTierId("tier-1"))),
             )
         val SESSION: Session = Session.createDraft(SessionId("ses-1"), EVENT.eventId, organiserId, CONFIGURATION, VENUE, PLAN)
 
