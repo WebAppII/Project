@@ -136,6 +136,30 @@ class OpenApiContract(
         validate("$requestPointer/content/${escape(mediaType)}/schema", body, label)
     }
 
+    /** A documented response body: where it is, the pointer of its schema and its `example` (`null` if none). */
+    data class ResponseExample(val label: String, val schemaPointer: String, val example: JsonNode?)
+
+    /**
+     * Every response body of every operation, shared responses (`$ref`) resolved: one entry per operation,
+     * status and media type, so a shared response without an example is reported for each operation using it.
+     */
+    val responseExamples: List<ResponseExample> =
+        operations.flatMap { entry ->
+            val method = entry.substringBefore(' ').lowercase()
+            val path = entry.substringAfter(' ')
+            val operationPointer = "/paths/${escape(path)}/$method"
+            document.at(operationPointer).path("responses").properties().flatMap { (status, declared) ->
+                val (response, responsePointer) = resolve(declared, "$operationPointer/responses/${escape(status)}")
+                response.path("content").properties().map { (mediaType, content) ->
+                    ResponseExample(
+                        label = "$entry -> $status $mediaType",
+                        schemaPointer = "$responsePointer/content/${escape(mediaType)}/schema",
+                        example = content.get("example"),
+                    )
+                }
+            }
+        }
+
     /** Validates [body] against the schema at [pointer] in this document. */
     fun validate(
         pointer: String,

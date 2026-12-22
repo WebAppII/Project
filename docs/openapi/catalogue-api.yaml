@@ -1358,6 +1358,14 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            detail: The request body is not valid JSON
+            instance: /events
+            code: malformed_request
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Unauthorized:
       description: >-
@@ -1366,6 +1374,14 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            detail: A valid bearer token is required
+            instance: /events
+            code: unauthorized
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Forbidden:
       description: >-
@@ -1374,6 +1390,14 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: Only the owner or an administrator can manage event 'evt_1'
+            instance: /events/evt_1
+            code: forbidden
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     NotFound:
       description: >-
@@ -1382,39 +1406,99 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/session-not-found
+            title: Session not found
+            status: 404
+            detail: Session with id 'ses_1' was not found
+            instance: /sessions/ses_1
+            code: session_not_found
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/invalid-state-transition
+            title: Invalid state transition
+            status: 409
+            detail: Cannot move event 'evt_1' from PUBLISHED to DRAFT
+            instance: /events/evt_1
+            code: invalid_state_transition
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     PreconditionFailed:
       description: If-Match does not match the current resource version.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-failed
+            title: Precondition failed
+            status: 412
+            detail: Session 'ses_1' is at version 3, but If-Match expected 2
+            instance: /sessions/ses_1
+            code: precondition_failed
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported Media Type
+            status: 415
+            detail: Content-Type 'text/plain' is not supported.
+            instance: /events
+            code: unsupported_media_type
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            detail: The request body has 1 invalid field(s)
+            instance: /events
+            code: validation_failed
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
+            errors:
+              - field: title
+                code: required
+                detail: must not be blank
 
     PreconditionRequired:
       description: The required If-Match header is absent.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-required
+            title: Precondition required
+            status: 428
+            detail: Required precondition header 'If-Match' is missing
+            instance: /sessions/ses_1
+            code: precondition_required
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     UnexpectedError:
       description: Other errors use the same Problem format.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /events
+            code: internal_error
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
