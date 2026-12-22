@@ -55,10 +55,11 @@ class SessionController(
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val session = sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
+        val (session, isPublic) =
+            sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
         val etagValue = etagOf(session.version)
         val cacheControl =
-            if (sessionQueryService.isPublic(session)) {
+            if (isPublic) {
                 CacheControl.maxAge(SESSION_MAX_AGE).cachePublic()
             } else {
                 CacheControl.noStore()

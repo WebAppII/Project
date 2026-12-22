@@ -9,6 +9,7 @@ import it.polito.wa2.catalogue.events.application.ports.EventPort
 import it.polito.wa2.catalogue.events.domain.Event
 import it.polito.wa2.catalogue.events.domain.EventDetails
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.idempotency.application.IdempotentCommandRunner
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
 import org.springframework.stereotype.Service
@@ -45,11 +46,18 @@ class EventCommandService(
      * Replaces the details and publication state of [eventId] if [caller] owns it (or is an administrator)
      * and it is still at [expectedVersion] (from `If-Match`); otherwise throws `ForbiddenOperationException`
      * or [ConcurrentModificationException]. Illegal publication transitions are rejected by the domain.
+     * A stranger gets [EventNotFoundException] for an event that is not `PUBLISHED`, as `GET /events/{id}`
+     * would answer, and 403 only for a published one, whose existence is public anyway (L24).
+     * Ownership is checked before the version, so a 412 never reveals a private event either.
      */
     @Transactional
     fun replaceEvent(caller: Caller, eventId: EventId, expectedVersion: Long, details: EventDetails): Event {
         val current = eventPort.findById(eventId) ?: throw EventNotFoundException(eventId)
-        caller.ensureCanManage(current.organiserId) { "event '${eventId.value}'" }
+        caller.ensureCanManage(
+            ownerId = current.organiserId,
+            publiclyVisible = { current.details.publicationState == EventPublicationState.PUBLISHED },
+            notFound = { EventNotFoundException(eventId) }
+        ) { "event '${eventId.value}'" }
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
                 "Event '${eventId.value}' is at version ${current.version}, but If-Match expected $expectedVersion"

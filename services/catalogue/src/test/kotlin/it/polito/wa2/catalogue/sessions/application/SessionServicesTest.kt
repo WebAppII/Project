@@ -69,6 +69,7 @@ import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.slf4j.LoggerFactory
@@ -119,8 +120,16 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot create a session of an event`() {
+        fun `another organiser cannot create a session of a published event`() {
             assertFailsWith<ForbiddenOperationException> { create(stranger) }
+        }
+
+        @Test
+        fun `to another organiser an event that is not published does not exist`() {
+            val draftEvent = event.copy(details = event.details.copy(publicationState = EventPublicationState.DRAFT))
+            whenever(events.findById(eventId)).thenReturn(draftEvent)
+
+            assertFailsWith<EventNotFoundException> { create(stranger) }
         }
 
         @Test
@@ -162,8 +171,30 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot replace a session`() {
+        fun `to another organiser a draft session does not exist`() {
+            // Checked before the version: a 412 would reveal the private session as well
+            assertFailsWith<SessionNotFoundException> { service.replaceSession(stranger, sessionId, 99, configuration) }
+            verify(sessions, never()).save(any())
+        }
+
+        @Test
+        fun `another organiser cannot replace a public session`() {
+            whenever(sessions.findById(sessionId)).thenReturn(draftSession.copy(state = SessionStatus.READY))
+            whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
+
             assertFailsWith<ForbiddenOperationException> { service.replaceSession(stranger, sessionId, 1, configuration) }
+        }
+
+        @Test
+        fun `the owner replaces a session without the event being looked up`() {
+            service.replaceSession(owner, sessionId, 1, configuration)
+
+            verify(events, never()).findPublicationState(any())
+        }
+
+        @Test
+        fun `an administrator can replace the draft session of anyone`() {
+            assertEquals(draftSession, service.replaceSession(administrator, sessionId, 1, configuration))
         }
 
         @Test
@@ -247,7 +278,15 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot publish a session`() {
+        fun `to another organiser a draft session does not exist`() {
+            assertFailsWith<SessionNotFoundException> { publish(caller = stranger) }
+            verify(outbox, never()).enqueuePending(any(), anyOrNull())
+        }
+
+        @Test
+        fun `another organiser cannot publish a public session`() {
+            storedSession(draftSession.copy(state = SessionStatus.READY))
+
             assertFailsWith<ForbiddenOperationException> { publish(caller = stranger) }
         }
 
@@ -513,16 +552,32 @@ class SessionServicesTest {
 
         @Test
         fun `a draft session is visible to its owner but not public`() {
-            assertSame(draftSession, service.getVisibleSession(sessionId, owner))
-            assertFalse(service.isPublic(draftSession))
+            assertEquals(VisibleSession(draftSession, isPublic = false), service.getVisibleSession(sessionId, owner))
         }
 
         @Test
-        fun `a ready session of a published event is public`() {
+        fun `a ready session of a published event is public and visible to anyone`() {
             whenever(sessions.findById(sessionId)).thenReturn(readySession)
 
-            assertTrue(service.isPublic(readySession))
-            assertSame(readySession, service.getVisibleSession(sessionId, null))
+            assertEquals(VisibleSession(readySession, isPublic = true), service.getVisibleSession(sessionId, null))
+        }
+
+        @Test
+        fun `a ready session of an event that is not published is visible to its owner but not public`() {
+            whenever(sessions.findById(sessionId)).thenReturn(readySession)
+            whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.ARCHIVED)
+
+            assertFailsWith<SessionNotFoundException> { service.getVisibleSession(sessionId, null) }
+            assertEquals(VisibleSession(readySession, isPublic = false), service.getVisibleSession(sessionId, owner))
+        }
+
+        @Test
+        fun `the publication state of the event is read once per read`() {
+            whenever(sessions.findById(sessionId)).thenReturn(readySession)
+
+            service.getVisibleSession(sessionId, null)
+
+            verify(events, times(1)).findPublicationState(eventId)
         }
 
         @Test

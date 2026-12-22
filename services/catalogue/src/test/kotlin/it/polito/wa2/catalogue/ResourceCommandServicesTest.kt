@@ -25,6 +25,7 @@ import it.polito.wa2.catalogue.events.application.EventCommandService
 import it.polito.wa2.catalogue.events.application.ports.EventPort
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.events.domain.InvalidEventStateTransitionException
 import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanCommandService
 import it.polito.wa2.catalogue.seatingplans.application.ports.SeatingPlanPort
 import it.polito.wa2.catalogue.venues.application.VenueCommandService
@@ -63,6 +64,18 @@ class ResourceCommandServicesTest {
     fun `another organiser is refused`() {
         assertFalse(stranger.canManage(organiser))
         assertFailsWith<ForbiddenOperationException> { stranger.ensureCanManage(organiser) { "event" } }
+    }
+
+    @Test
+    fun `the visibility of a resource is evaluated only for a caller who cannot manage it`() {
+        owner.ensureCanManage(organiser, publiclyVisible = { error("must not be evaluated") }, notFound = { error("unused") }) { "event" }
+
+        assertFailsWith<EventNotFoundException> {
+            stranger.ensureCanManage(organiser, publiclyVisible = { false }, notFound = { EventNotFoundException(eventId) }) { "event" }
+        }
+        assertFailsWith<ForbiddenOperationException> {
+            stranger.ensureCanManage(organiser, publiclyVisible = { true }, notFound = { EventNotFoundException(eventId) }) { "event" }
+        }
     }
 
     @Test
@@ -111,8 +124,33 @@ class ResourceCommandServicesTest {
         }
 
         @Test
-        fun `another organiser cannot replace an event`() {
+        fun `another organiser cannot replace a published event`() {
             assertFailsWith<ForbiddenOperationException> { service.replaceEvent(stranger, eventId, 1, eventDetails) }
+        }
+
+        @Test
+        fun `to another organiser an event that is not published does not exist`() {
+            val draft = event.copy(details = eventDetails.copy(publicationState = EventPublicationState.DRAFT))
+            whenever(events.findById(eventId)).thenReturn(draft)
+
+            // Checked before the version: a 412 would reveal the private event as well
+            assertFailsWith<EventNotFoundException> { service.replaceEvent(stranger, eventId, 99, eventDetails) }
+            verify(events, never()).save(any())
+        }
+
+        @Test
+        fun `an administrator can replace the draft event of anyone`() {
+            val draft = event.copy(details = eventDetails.copy(publicationState = EventPublicationState.DRAFT))
+            whenever(events.findById(eventId)).thenReturn(draft)
+
+            assertEquals(EventPublicationState.PUBLISHED, service.replaceEvent(administrator, eventId, 1, eventDetails).details.publicationState)
+        }
+
+        @Test
+        fun `a publication state move the domain forbids is refused`() {
+            val backToDraft = eventDetails.copy(publicationState = EventPublicationState.DRAFT)
+
+            assertFailsWith<InvalidEventStateTransitionException> { service.replaceEvent(owner, eventId, 1, backToDraft) }
         }
 
         @Test

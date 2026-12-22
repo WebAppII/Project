@@ -16,6 +16,15 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 /**
+ * A session as seen by a caller, with whether it is public ([Session.isPublic]): only a public session may be
+ * stored by shared caches. Both facts come from one read, so they never disagree.
+ */
+data class VisibleSession(
+    val session: Session,
+    val isPublic: Boolean
+)
+
+/**
  * Application service handling read-only queries for sessions.
  */
 @Service
@@ -24,28 +33,20 @@ class SessionQueryService(
     private val eventPort: EventPort
 ) {
     /**
-     * Retrieves the [Session] [sessionId] as seen by [caller] (`null` for an anonymous request).
-     * A public session is visible to everyone; any other session only to its owner or an administrator.
-     * A missing session and one the caller cannot see both throw [SessionNotFoundException] (HTTP 404),
-     * so the response does not reveal that a non-public session exists.
+     * Retrieves the [Session] [sessionId] as seen by [caller] (`null` for an anonymous request), with whether
+     * it is public. A public session is visible to everyone; any other session only to its owner or an
+     * administrator. A missing session and one the caller cannot see both throw [SessionNotFoundException]
+     * (HTTP 404), so the response does not reveal that a non-public session exists.
      */
     @Transactional(readOnly = true)
-    fun getVisibleSession(sessionId: SessionId, caller: Caller?): Session {
+    fun getVisibleSession(sessionId: SessionId, caller: Caller?): VisibleSession {
         val session = sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
-        if (!isPublic(session) && caller?.canManage(session.organiserId) != true) {
+        val public = session.isPublic(eventPort.findPublicationState(session.eventId))
+        if (!public && caller?.canManage(session.organiserId) != true) {
             throw SessionNotFoundException(sessionId)
         }
-        return session
+        return VisibleSession(session, public)
     }
-
-    /**
-     * Whether [session] is public: `READY` and belonging to a `PUBLISHED` event. Only a public session
-     * may be stored by shared caches.
-     */
-    @Transactional(readOnly = true)
-    fun isPublic(session: Session): Boolean =
-        session.state == SessionStatus.READY &&
-            eventPort.findPublicationState(session.eventId) == EventPublicationState.PUBLISHED
 
     /**
      * Returns the page of `READY` sessions of [eventId] that follows [after], with at most [limit] items.

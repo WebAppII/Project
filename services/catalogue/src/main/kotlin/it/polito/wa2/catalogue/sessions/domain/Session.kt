@@ -5,6 +5,7 @@ import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.common.domain.validate
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.venues.domain.Venue
 import java.math.BigDecimal
@@ -205,6 +206,15 @@ data class Session(
         require(configurationVersion >= 1) { "configurationVersion must be >= 1" }
         require(version >= 1) { "version must be >= 1" }
     }
+
+    /**
+     * Whether this session is public, given the publication state of its event ([eventState], `null` if the
+     * event is missing): `READY` and belonging to a `PUBLISHED` event. The single definition used by the reads
+     * (who may see a session, which responses may be cached) and by the writes (whether a caller who does not
+     * own it gets 403 or 404, L24).
+     */
+    fun isPublic(eventState: EventPublicationState?): Boolean =
+        state == SessionStatus.READY && eventState == EventPublicationState.PUBLISHED
 
     /**
      * Replaces the configuration of a `DRAFT` session after validating it against [venue] and [plan].

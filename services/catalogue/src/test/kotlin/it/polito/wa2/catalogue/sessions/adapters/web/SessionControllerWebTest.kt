@@ -2,6 +2,7 @@ package it.polito.wa2.catalogue.sessions.adapters.web
 
 import it.polito.wa2.catalogue.common.adapters.web.WebSliceTest
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
+import it.polito.wa2.catalogue.sessions.application.VisibleSession
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.sessions.domain.SessionNotFoundException
 import kotlin.test.Test
@@ -19,8 +20,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `an anonymous caller reads a public session with a cacheable representation`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(true)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(VisibleSession(SESSION, isPublic = true))
 
         mvc.get("/sessions/{sessionId}", "ses-1").andExpect {
             status { isOk() }
@@ -39,8 +39,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `a session that is not public is never cached`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, ORGANISER)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(false)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, ORGANISER)).thenReturn(VisibleSession(SESSION, isPublic = false))
 
         mvc.get("/sessions/{sessionId}", "ses-1") { asOrganiser() }.andExpect {
             status { isOk() }
@@ -50,8 +49,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `a conditional read with the current etag answers 304 without a body`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(true)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(VisibleSession(SESSION, isPublic = true))
 
         mvc.get("/sessions/{sessionId}", "ses-1") {
             header(HttpHeaders.IF_NONE_MATCH, "\"1\"")

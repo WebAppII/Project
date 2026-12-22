@@ -9,6 +9,7 @@ import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.events.application.ports.EventPort
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.idempotency.application.IdempotentCommandRunner
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
 import it.polito.wa2.catalogue.seatingplans.application.ports.SeatingPlanPort
@@ -55,7 +56,12 @@ class SessionCommandService(
         val requestHash = idempotentCommands.fingerprint(eventId.value, configuration)
         return idempotentCommands.run(scope, requestHash, Session::class) {
             val event = eventPort.findById(eventId) ?: throw EventNotFoundException(eventId)
-            caller.ensureCanManage(event.organiserId) { "event '${eventId.value}'" }
+            // A stranger learns nothing about an event that is not public (L24)
+            caller.ensureCanManage(
+                ownerId = event.organiserId,
+                publiclyVisible = { event.details.publicationState == EventPublicationState.PUBLISHED },
+                notFound = { EventNotFoundException(eventId) }
+            ) { "event '${eventId.value}'" }
             val (venue, plan) = loadReferences(configuration)
             ensureVenueUsable(caller, event.organiserId, venue)
             sessionPort.create(
@@ -76,6 +82,8 @@ class SessionCommandService(
      * administrator) and it is still at [expectedVersion] (from `If-Match`). Throws
      * `ForbiddenOperationException`, [ConcurrentModificationException] on a version mismatch and
      * `SessionNotEditableException` if the session is no longer a draft.
+     * A stranger gets [SessionNotFoundException] for a session that is not public, as `GET /sessions/{id}`
+     * would answer, and 403 only for a public one (L24); ownership is checked before the version.
      */
     @Transactional
     fun replaceSession(
@@ -85,7 +93,7 @@ class SessionCommandService(
         configuration: SessionConfiguration,
     ): Session {
         val current = sessionPort.findById(sessionId) ?: throw SessionNotFoundException(sessionId)
-        caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
+        ensureCanManageSession(caller, current, eventPort)
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
                 "Session '${sessionId.value}' is at version ${current.version}, but If-Match expected $expectedVersion",

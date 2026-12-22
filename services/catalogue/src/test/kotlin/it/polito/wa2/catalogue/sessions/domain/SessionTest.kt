@@ -12,6 +12,7 @@ import it.polito.wa2.catalogue.common.domain.planId
 import it.polito.wa2.catalogue.common.domain.seat
 import it.polito.wa2.catalogue.common.domain.venue
 import it.polito.wa2.catalogue.common.domain.venueId
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.venues.domain.Venue
@@ -201,5 +202,24 @@ class SessionTest {
                 "configuration version 0" to { copy(configurationVersion = 0) },
                 "version 0" to { copy(version = 0) },
             ).map { (case, change) -> arguments(named(case, change)) }
+
+        /** Every session state with every event state, a missing event included. */
+        @JvmStatic
+        fun visibilityCases(): List<Arguments> =
+            listOf("DRAFT", "PROVISIONING", "READY", "FAILED", "CANCELLED").flatMap { sessionState ->
+                (EventPublicationState.entries + listOf(null)).map { eventState -> arguments(sessionState, eventState) }
+            }
+    }
+
+    @ParameterizedTest(name = "session {0}, event {1}")
+    @MethodSource("visibilityCases")
+    fun `a session is public only when ready and its event is published`(
+        sessionState: String,
+        eventState: EventPublicationState?,
+    ) {
+        // Only one of the 20 combinations is public
+        val expected = sessionState == "READY" && eventState == EventPublicationState.PUBLISHED
+
+        assertEquals(expected, draft.copy(state = SessionStatus.fromName(sessionState)).isPublic(eventState))
     }
 }
