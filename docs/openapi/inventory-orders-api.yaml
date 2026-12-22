@@ -298,17 +298,19 @@ paths:
     delete:
       tags: [Holds]
       operationId: releaseHold
-      x-status: planned
       summary: Release a seat hold
       description: >-
         Only the customer who created the hold can release it.
         Releasing an ACTIVE hold sets its state to RELEASED and frees its seats.
-        Releasing a RELEASED or EXPIRED hold returns 204 without further changes.
+        Releasing a RELEASED or EXPIRED hold returns 204 without further
+        changes when the optional precondition is satisfied.
         Releasing a CONVERTED hold returns 409.
         Returns 404 if the hold does not exist or belongs to another customer.
+        Returns 412 if the supplied If-Match precondition fails.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/HoldId" }
+        - { $ref: "#/components/parameters/OptionalIfMatch" }
       responses:
         "204":
           description: The hold has been released or has already ended.
@@ -321,8 +323,10 @@ paths:
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /orders:
@@ -802,6 +806,18 @@ components:
         For operations using an idempotency key, a matching completed request
         returns its stored response before the ETag check.
       schema: { type: string }
+
+    OptionalIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: >-
+        Optional strong ETag obtained from a previous GET response.
+        At least one supplied strong ETag must match the current
+        representation. The wildcard * matches any existing representation.
+        A failed precondition returns 412.
+      schema: { type: string }
+      example: '"1"'
 
     HoldId:
       name: holdId

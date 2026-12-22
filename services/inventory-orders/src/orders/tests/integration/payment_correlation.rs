@@ -3,7 +3,7 @@
 
 use crate::request_id::CorrelationId;
 use crate::test_support::{
-    ORDER_KEY, client, database, held_seat, hold_number, json_of, open_inventory, order_of, seat,
+    ORDER_KEY, client, database, held_seat, json_of, open_inventory, order_of, provisioned, seat,
 };
 use axum::{
     Json, Router,
@@ -159,29 +159,56 @@ async fn an_order_creates_exactly_one_payment_task() {
 async fn upgrading_preserves_tasks_without_an_original_request_id() {
     let (_container, db) = crate::test_support::empty_database().await;
     let migrations = sqlx::migrate!();
+
+    // Restore the schema before payment correlation was introduced (L20).
     migrations.run_to(6, &db).await.unwrap();
-    let held = held_seat(&db).await;
-    // Use the previous schema's write shape before applying the expansion (L20).
-    let order_id: i64 = sqlx::query_scalar(
-        "INSERT INTO orders (hold_id, customer_id, request_key)
-         VALUES ($1, 'customer-1', 'legacy-key') RETURNING id",
+
+    provisioned(&db, "legacy-session", &open_inventory(1)).await;
+
+    // Insert the hold using only columns available in version 6.
+    // Current reservation queries depend on later migrations (L20).
+    let hold_id: i64 = sqlx::query_scalar(
+        "INSERT INTO holds (
+            session_id, customer_id, request_key, expires_at, seat_ids, converted
+         )
+         VALUES (
+            'legacy-session', 'customer-1', 'legacy-hold-key',
+            now() + interval '10 minutes', ARRAY['seat-01'], true
+         )
+         RETURNING id",
     )
-    .bind(hold_number(&held))
     .fetch_one(&db)
     .await
     .unwrap();
+
+    let order_id: i64 = sqlx::query_scalar(
+        "INSERT INTO orders (hold_id, customer_id, request_key)
+         VALUES ($1, 'customer-1', 'legacy-key')
+         RETURNING id",
+    )
+    .bind(hold_id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+
     sqlx::query("INSERT INTO start_payment_tasks (order_id) VALUES ($1)")
         .bind(order_id)
         .execute(&db)
         .await
         .unwrap();
 
+    // Apply subsequent migrations and verify backward compatibility.
     migrations.run(&db).await.unwrap();
-    let original: Option<String> =
-        sqlx::query_scalar("SELECT correlation_id FROM start_payment_tasks WHERE order_id = $1")
-            .bind(order_id)
-            .fetch_one(&db)
-            .await
-            .unwrap();
+
+    let original: Option<String> = sqlx::query_scalar(
+        "SELECT correlation_id
+         FROM start_payment_tasks
+         WHERE order_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+
     assert_eq!(original, None);
 }

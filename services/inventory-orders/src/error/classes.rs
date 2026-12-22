@@ -43,6 +43,8 @@ problem_classes! {
     HOLD_INACTIVE = (CONFLICT, "Hold no longer active", "hold_inactive");
     IDEMPOTENCY_KEY_IN_PROGRESS = (CONFLICT, "Request in progress", "idempotency_key_in_progress");
     INVENTORY_CONFIGURATION_CONFLICT = (CONFLICT, "Inventory configuration conflict", "inventory_configuration_conflict");
+    // 412: the supplied ETag does not match the current version (L11, L19).
+    PRECONDITION_FAILED = (PRECONDITION_FAILED, "Precondition failed", "precondition_failed");
     // 410: the sales window of the session is not open
     SALES_CLOSED = (GONE, "Sales closed", "sales_closed");
     // 413 / 415: body limits and media type

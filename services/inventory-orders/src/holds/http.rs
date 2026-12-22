@@ -1,13 +1,13 @@
-//! Create holds for customers and read holds within the caller's scope (L10, L24).
+//! HTTP handlers for creating, reading and releasing seat holds (L10, L12, L24).
 
-use super::service::{get_visible_hold, place_hold};
+use super::service::{get_visible_hold, place_hold, release_hold};
 use super::validation::HoldRequest;
 use crate::auth::AuthenticatedCustomer;
 use crate::domain::{Hold, HoldId, ReadScope, SessionId};
 use crate::error::{self, Problem, Result};
 use crate::http::{
     extract::ValidatedJson,
-    headers::{conditional_json, idempotency_key},
+    headers::{conditional_json, idempotency_key, if_match},
 };
 use crate::state::App;
 use axum::{
@@ -69,4 +69,25 @@ pub(crate) async fn get_hold(
         .ok_or_else(missing)?;
 
     Ok(conditional_json(&headers, hold.version, hold))
+}
+
+/// Handles DELETE /holds/{id} for the authenticated owner (L11, L24).
+/// An optional If-Match header protects against stale writes (L19).
+/// Expired and previously released holds return 204 when the
+/// precondition is satisfied.
+pub(crate) async fn release(
+    State(app): State<Arc<App>>,
+    Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let hold =
+        HoldId::parse(&id).ok_or_else(|| Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
+
+    release_hold(&app.db, hold, &customer, |version| {
+        if_match(&headers, version)
+    })
+    .await?;
+
+    Ok((StatusCode::NO_CONTENT, [("cache-control", "no-store")]).into_response())
 }

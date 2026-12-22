@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT response, expires_at, now() AS \"checked_at!\", converted FROM holds WHERE id = $1",
+  "query": "SELECT response, expires_at, now() AS \"checked_at!\", converted, released\n           FROM holds WHERE id=$1 AND customer_id=$2",
   "describe": {
     "columns": [
       {
@@ -41,19 +41,32 @@
             "name": "converted"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "released",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "released"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
       false,
       false,
       null,
+      false,
       false
     ]
   },
-  "hash": "bd525a6e9eefc1a2e14298a233eeab488ba635b1f56c7b735ca5416ba7f24760"
+  "hash": "544d5c603f6ca5f5520fb7d8f13efc60d719e7de8310bb2e66c251c5aafb0b05"
 }

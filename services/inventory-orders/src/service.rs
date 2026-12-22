@@ -31,6 +31,8 @@ pub(crate) enum ServiceError {
     HoldNotFound,
     #[error("hold is no longer active")]
     HoldInactive,
+    #[error("the resource version does not match the supplied precondition")]
+    PreconditionFailed,
     #[error("timed out waiting for a database connection")]
     DatabasePoolTimedOut,
     // Keep the cause for diagnostics and omit its details from Display (L25).

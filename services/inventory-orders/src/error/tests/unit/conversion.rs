@@ -42,6 +42,7 @@ fn every_service_error_maps_to_its_problem_class() {
         (ServiceError::OrderKeyReused, "idempotency_key_reused"),
         (ServiceError::HoldNotFound, "hold_not_found"),
         (ServiceError::HoldInactive, "hold_inactive"),
+        (ServiceError::PreconditionFailed, "precondition_failed"),
         (
             ServiceError::from(sqlx::Error::RowNotFound),
             "internal_error",

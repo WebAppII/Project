@@ -4,20 +4,23 @@ use super::{CustomerId, HoldId, IllegalTransition, Money, SeatId, SessionId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+// -----------------------------------------------------------------------------
+// Hold lifecycle (L16)
+// -----------------------------------------------------------------------------
+
 /// Exhaustive matches make each transition explicit (L08, L16).
-///
-/// `RELEASED`, in the contract, is not a state yet: no operation of this service releases a hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum HoldState {
     Active,
     Expired,
+    Released,
     Converted,
 }
 
 impl HoldState {
-    /// The state of a stored hold. Conversion is permanent; otherwise the deadline decides, since a
-    /// hold expires without any request (L01): an active hold past its expiry is already expired.
+    /// Derives the state of a hold that has not been explicitly released.
+    /// Conversion is permanent and expiry is determined by the deadline.
     pub(crate) fn at(
         converted: bool,
         expires_at: DateTime<Utc>,
@@ -30,27 +33,31 @@ impl HoldState {
         }
     }
 
-    /// Only an active hold can become an order.
+    /// Only an active hold can become an order (L16).
     pub(crate) const fn convert(self) -> Result<Self, IllegalTransition<Self>> {
         match self {
             Self::Active => Ok(Self::Converted),
-            Self::Expired | Self::Converted => Err(IllegalTransition {
+            Self::Expired | Self::Released | Self::Converted => Err(IllegalTransition {
                 from: self,
                 to: Self::Converted,
             }),
         }
     }
 
-    /// The version of the representation, which changes at every transition (used as the ETag, L11).
+    /// The representation version changes at every transition (L11).
     pub(crate) const fn version(self) -> u32 {
         match self {
             Self::Active => 1,
-            Self::Expired | Self::Converted => 2,
+            Self::Expired | Self::Released | Self::Converted => 2,
         }
     }
 }
 
-/// A seat of a hold, with the price agreed when the hold was placed.
+// -----------------------------------------------------------------------------
+// Hold items
+// -----------------------------------------------------------------------------
+
+/// A reserved seat with the price agreed when the hold was placed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct HoldItem {
@@ -59,7 +66,11 @@ pub(crate) struct HoldItem {
     pub unit_price: Money,
 }
 
-/// A temporary reservation of seats, as published and as stored when it was placed.
+// -----------------------------------------------------------------------------
+// Hold
+// -----------------------------------------------------------------------------
+
+/// A temporary reservation of seats, as published and stored at creation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Hold {
@@ -75,7 +86,7 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
-    /// The same hold in `state`, with the version of that state.
+    /// Updates the hold state and its representation version together.
     pub(crate) fn in_state(mut self, state: HoldState) -> Self {
         self.state = state;
         self.version = state.version();

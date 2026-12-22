@@ -435,3 +435,418 @@ async fn conditional_hold_reads_respect_visibility_and_version() {
     assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
     assert!(!hidden.headers().contains_key("etag"));
 }
+
+// -----------------------------------------------------------------------------
+// Hold release (L11, L21, L22, L24)
+// -----------------------------------------------------------------------------
+
+/// Releasing an active hold frees its seats and updates its representation.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn releasing_an_active_hold_frees_its_seats() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::ETAG], "\"2\"");
+
+    let hold = json_of(response).await;
+    assert_eq!(hold["state"], "RELEASED");
+
+    let response = client.get("/sessions/s1/seats", None).await;
+    let seats = json_of(response).await;
+
+    assert_eq!(seats["items"][0]["status"], "FREE");
+}
+
+/// Repeated releases must not remove a subsequent customer's reservation.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn repeated_release_preserves_new_seat_claims() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Another customer reserves the same seat.
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.other_customer),
+            Some("33333333-3333-4333-8333-333333333333"),
+            Some(json!({"seatIds": [seat(1)]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    // Retrying the original release must preserve the new claim.
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = client.get("/sessions/s1/seats", None).await;
+    let seats = json_of(response).await;
+
+    assert_eq!(seats["items"][0]["status"], "HELD");
+}
+
+/// A customer cannot release another customer's hold (L24).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn releasing_another_customers_hold_answers_404() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = client
+        .send("DELETE", &path, Some(&client.other_customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    let hold = json_of(response).await;
+
+    assert_eq!(hold["state"], "ACTIVE");
+}
+
+/// A converted hold cannot release seats assigned to an order (L16, L19).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn releasing_a_converted_hold_answers_409() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let hold = json_of(response).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&client.customer),
+            Some(crate::test_support::ORDER_KEY),
+            Some(json!({"holdId": hold["holdId"]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+/// Releasing an expired hold is idempotent (L11).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn releasing_an_expired_hold_answers_204() {
+    let (_container, db) = database().await;
+    let client = client(db.clone()).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // Simulate expiry without waiting for the hold TTL (L22).
+    sqlx::query(
+        "UPDATE holds
+         SET expires_at = now() - interval '1 minute'
+         WHERE session_id = $1",
+    )
+    .bind("s1")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "UPDATE seat_claims
+         SET expires_at = now() - interval '1 minute'
+         WHERE session_id = $1",
+    )
+    .bind("s1")
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    let hold = json_of(response).await;
+
+    assert_eq!(hold["state"], "EXPIRED");
+}
+
+/// A released hold cannot be converted into an order (L16, L19).
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn creating_an_order_from_a_released_hold_answers_409() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let hold = json_of(response).await;
+
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = client
+        .send(
+            "POST",
+            "/orders",
+            Some(&client.customer),
+            Some(crate::test_support::ORDER_KEY),
+            Some(json!({"holdId": hold["holdId"]})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+// -----------------------------------------------------------------------------
+// Conditional hold release (L11, L19, L22)
+// -----------------------------------------------------------------------------
+
+/// Send a conditional release through the complete Axum middleware stack.
+async fn conditional_release(
+    client: &crate::test_support::Client,
+    path: &str,
+    etag: &str,
+) -> axum::response::Response {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {}", client.customer))
+        .header(header::IF_MATCH, etag)
+        .body(Body::empty())
+        .unwrap();
+
+    client.app.clone().oneshot(request).await.unwrap()
+}
+
+/// A stale version must leave the hold and its seat claims unchanged.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_stale_if_match_preserves_the_active_hold() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = conditional_release(&client, &path, "\"99\"").await;
+
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(json_of(response).await["code"], "precondition_failed");
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::ETAG], "\"1\"");
+    assert_eq!(json_of(response).await["state"], "ACTIVE");
+
+    let response = client.get("/sessions/s1/seats", None).await;
+    let seats = json_of(response).await;
+
+    assert_eq!(seats["items"][0]["status"], "HELD");
+}
+
+/// A matching ETag permits release and becomes stale after the transition.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn a_matching_if_match_releases_the_hold_and_updates_its_version() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    let etag = response.headers()[header::ETAG]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let response = conditional_release(&client, &path, &etag).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    assert_eq!(response.headers()[header::ETAG], "\"2\"");
+    assert_eq!(json_of(response).await["state"], "RELEASED");
+
+    // The original version no longer matches the current representation.
+    let response = conditional_release(&client, &path, &etag).await;
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+
+    // Releasing without a precondition remains idempotent.
+    let response = client
+        .send("DELETE", &path, Some(&client.customer), None, None)
+        .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+// -----------------------------------------------------------------------------
+// Concurrent release and checkout (L19, L22)
+// -----------------------------------------------------------------------------
+
+/// Concurrent release and checkout must produce exactly one successful
+/// transition and preserve the consistency of the seat claims.
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn concurrent_release_and_checkout_have_only_one_winner() {
+    let (_container, db) = database().await;
+    let client = client(db.clone()).await;
+
+    let provisioned = client.provision("s1", open_inventory(1)).await;
+    assert_eq!(provisioned.status(), StatusCode::CREATED);
+
+    let response = client.hold("s1", &seat(1)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let path = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let hold = json_of(response).await;
+
+    // Attempt both transitions concurrently.
+    let release = client.send("DELETE", &path, Some(&client.customer), None, None);
+
+    let checkout = client.send(
+        "POST",
+        "/orders",
+        Some(&client.customer),
+        Some(crate::test_support::ORDER_KEY),
+        Some(json!({"holdId": hold["holdId"]})),
+    );
+
+    let (release, checkout) = tokio::join!(release, checkout);
+
+    let response = client.get(&path, Some(&client.customer)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let current = json_of(response).await;
+
+    let claims = crate::store::claimed_seats(&db, "s1").await.unwrap();
+
+    match (release.status(), checkout.status()) {
+        (StatusCode::NO_CONTENT, StatusCode::CONFLICT) => {
+            assert_eq!(current["state"], "RELEASED");
+            assert!(claims.is_empty());
+        }
+        (StatusCode::CONFLICT, StatusCode::CREATED) => {
+            assert_eq!(current["state"], "CONVERTED");
+            assert_eq!(claims, vec![seat(1)]);
+        }
+        (release_status, checkout_status) => {
+            panic!(
+                "Unexpected concurrent outcomes: \
+                 release={release_status}, checkout={checkout_status}"
+            );
+        }
+    }
+}

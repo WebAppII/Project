@@ -29,6 +29,7 @@ struct HoldRow {
     expires_at: DateTime<Utc>,
     checked_at: DateTime<Utc>,
     converted: bool,
+    released: bool,
 }
 
 struct InsertedOrderRow {
@@ -173,9 +174,26 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
     }
 
     async fn read_locked_hold(&mut self, hold: HoldId) -> Result<Hold, ServiceError> {
-        // Check expiry using database time after the basket locks are acquired (L19).
-        let row = sqlx::query_as!(HoldRow, r#"SELECT response, expires_at, clock_timestamp() AS "checked_at!", converted FROM holds WHERE id=$1"#, hold.number()).fetch_one(&mut **self).await?;
-        hold_in_state(row.response, row.expires_at, row.checked_at, row.converted)
+        // Check the hold state using database time after acquiring
+        // the basket locks (L16, L19).
+        let row = sqlx::query_as!(
+            HoldRow,
+            r#"SELECT response, expires_at, clock_timestamp() AS "checked_at!",
+                  converted, released
+           FROM holds
+           WHERE id=$1"#,
+            hold.number()
+        )
+        .fetch_one(&mut **self)
+        .await?;
+
+        hold_in_state(
+            row.response,
+            row.expires_at,
+            row.checked_at,
+            row.converted,
+            row.released,
+        )
     }
 
     async fn insert_order(

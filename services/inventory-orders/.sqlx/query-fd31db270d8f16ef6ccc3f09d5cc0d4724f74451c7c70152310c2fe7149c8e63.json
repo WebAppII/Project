@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM seat_claims\n                 WHERE session_id=$1 AND hold_id=$2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd31db270d8f16ef6ccc3f09d5cc0d4724f74451c7c70152310c2fe7149c8e63"
+}

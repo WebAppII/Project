@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT COALESCE(sum(cardinality(seat_ids)),0) AS \"count!\" FROM holds\n         WHERE session_id=$1 AND customer_id=$2 AND NOT converted AND expires_at > $3",
+  "query": "SELECT COALESCE(sum(cardinality(seat_ids)),0) AS \"count!\"\n           FROM holds\n           WHERE session_id=$1\n             AND customer_id=$2\n             AND NOT converted\n             AND NOT released\n             AND expires_at > $3",
   "describe": {
     "columns": [
       {
@@ -21,5 +21,5 @@
       null
     ]
   },
-  "hash": "051ba0cb3cd45f8325e951aa32626a4e80cb6a0e3015cd048a6a3e86f9af4206"
+  "hash": "7b97f36680465e4129c8c3424da5d81f1ffce08bab7ff9f295f66c669509d778"
 }

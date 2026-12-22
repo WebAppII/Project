@@ -63,6 +63,10 @@ impl From<ServiceError> for Problem {
             }
             HoldNotFound => Self::new(&HOLD_NOT_FOUND, "Hold not found"),
             HoldInactive => Self::new(&HOLD_INACTIVE, "Hold is no longer active"),
+            PreconditionFailed => Self::new(
+                &PRECONDITION_FAILED,
+                "The supplied ETag does not match the current resource version",
+            ),
             DatabasePoolTimedOut => Self::new(
                 &SERVICE_OVERLOADED,
                 "Timed out waiting for a database connection",

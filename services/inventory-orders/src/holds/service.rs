@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 
-use super::ports::{HoldReader, HoldTransaction, HoldTransactions};
+use super::ports::{HoldReader, HoldReleaser, HoldTransaction, HoldTransactions};
 use crate::domain::{
     CustomerId, Hold, HoldId, HoldItem, HoldState, Money, ReadScope, RequestKey, SeatId, SessionId,
 };
@@ -166,4 +166,20 @@ pub(super) fn build_hold_items(
         });
     }
     Ok((items, total))
+}
+
+// -----------------------------------------------------------------------------
+// Hold release (L11, L15, L19)
+// -----------------------------------------------------------------------------
+
+/// Releases a customer's hold subject to the supplied version check.
+/// Expired and previously released holds remain idempotent when
+/// the precondition is satisfied.
+pub(crate) async fn release_hold(
+    holds: &impl HoldReleaser,
+    hold: HoldId,
+    customer: &CustomerId,
+    matches_version: impl FnOnce(u32) -> bool + Send,
+) -> Result<(), ServiceError> {
+    holds.release_owned(hold, customer, matches_version).await
 }

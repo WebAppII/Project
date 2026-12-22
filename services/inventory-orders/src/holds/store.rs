@@ -1,7 +1,9 @@
 //! PostgreSQL adapter for hold lookup and transactional reservations (L15, L17, L19).
 
-use crate::domain::{CustomerId, Hold, HoldId, ReadScope, RequestKey, SeatId, SessionId};
-use crate::holds::ports::{HoldReader, HoldTransaction, HoldTransactions};
+use crate::domain::{
+    CustomerId, Hold, HoldId, HoldState, ReadScope, RequestKey, SeatId, SessionId,
+};
+use crate::holds::ports::{HoldReader, HoldReleaser, HoldTransaction, HoldTransactions};
 use crate::inventory::SessionInventory;
 use crate::service::{ServiceError, corrupt};
 use crate::store::{decode, encode, hold_in_state, lock_basket};
@@ -18,6 +20,7 @@ struct HoldRow {
     expires_at: DateTime<Utc>,
     checked_at: DateTime<Utc>,
     converted: bool,
+    released: bool,
 }
 
 struct ReplayRow {
@@ -25,12 +28,12 @@ struct ReplayRow {
     response: Value,
 }
 
-/// Loads the owner's hold response together with its expiry and conversion flags.
+/// Loads the owner's hold together with its lifecycle flags (L17, L24).
 async fn owned_hold(db: &PgPool, id: i64, owner: &str) -> Result<Option<HoldRow>, sqlx::Error> {
     sqlx::query_as!(
         HoldRow,
-        r#"SELECT response, expires_at, now() AS "checked_at!", converted
-         FROM holds WHERE id=$1 AND customer_id=$2"#,
+        r#"SELECT response, expires_at, now() AS "checked_at!", converted, released
+           FROM holds WHERE id=$1 AND customer_id=$2"#,
         id,
         owner
     )
@@ -60,17 +63,31 @@ impl HoldReader for PgPool {
         hold: HoldId,
         scope: &ReadScope,
     ) -> Result<Option<Hold>, ServiceError> {
-        // Keep the ownership predicate in SQL for every customer lookup (L24).
+        // Keep ownership checks in SQL for customer lookups (L24).
         let row = match scope {
-            ReadScope::Own(customer) => {
-                owned_hold(self, hold.number(), customer.as_str()).await?
+            ReadScope::Own(customer) => owned_hold(self, hold.number(), customer.as_str()).await?,
+            ReadScope::All => {
+                sqlx::query_as!(
+                    HoldRow,
+                    r#"SELECT response, expires_at, now() AS "checked_at!", converted, released
+                       FROM holds WHERE id=$1"#,
+                    hold.number()
+                )
+                .fetch_optional(self)
+                .await?
             }
-            ReadScope::All => sqlx::query_as!(HoldRow, r#"SELECT response, expires_at, now() AS "checked_at!", converted FROM holds WHERE id = $1"#, hold.number())
-        .fetch_optional(self)
-        .await?,
         };
-        row.map(|row| hold_in_state(row.response, row.expires_at, row.checked_at, row.converted))
-            .transpose()
+
+        row.map(|row| {
+            hold_in_state(
+                row.response,
+                row.expires_at,
+                row.checked_at,
+                row.converted,
+                row.released,
+            )
+        })
+        .transpose()
     }
 }
 
@@ -201,8 +218,13 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         now: DateTime<Utc>,
     ) -> Result<i64, ServiceError> {
         Ok(sqlx::query_scalar!(
-            r#"SELECT COALESCE(sum(cardinality(seat_ids)),0) AS "count!" FROM holds
-         WHERE session_id=$1 AND customer_id=$2 AND NOT converted AND expires_at > $3"#,
+            r#"SELECT COALESCE(sum(cardinality(seat_ids)),0) AS "count!"
+           FROM holds
+           WHERE session_id=$1
+             AND customer_id=$2
+             AND NOT converted
+             AND NOT released
+             AND expires_at > $3"#,
             session.as_str(),
             customer.as_str(),
             now
@@ -314,5 +336,98 @@ impl HoldTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
 
     async fn commit(self) -> Result<(), ServiceError> {
         Ok(sqlx::Transaction::commit(self).await?)
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Hold release (L11, L17, L19, L24)
+// -----------------------------------------------------------------------------
+
+impl HoldReleaser for PgPool {
+    async fn release_owned(
+        &self,
+        hold: HoldId,
+        customer: &CustomerId,
+        matches_version: impl FnOnce(u32) -> bool + Send,
+    ) -> Result<(), ServiceError> {
+        let mut tx = self.begin().await?;
+
+        let id = hold.number();
+        let owner = customer.as_str();
+
+        // Restrict the lookup to the authenticated customer (L24).
+        let basket = sqlx::query!(
+            "SELECT session_id, seat_ids
+             FROM holds
+             WHERE id=$1 AND customer_id=$2",
+            id,
+            owner
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ServiceError::HoldNotFound)?;
+
+        // Acquire locks in the same order as checkout (L19).
+        let seats: Vec<_> = basket.seat_ids.iter().map(String::as_str).collect();
+
+        lock_basket(&mut tx, &basket.session_id, owner, &seats).await?;
+
+        // Read the current lifecycle state under the row lock (L19).
+        let row = sqlx::query!(
+            r#"SELECT converted, released, expires_at,
+                      clock_timestamp() AS "checked_at!"
+               FROM holds
+               WHERE id=$1 AND customer_id=$2
+               FOR UPDATE"#,
+            id,
+            owner
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ServiceError::HoldNotFound)?;
+
+        let state = if row.released {
+            HoldState::Released
+        } else {
+            HoldState::at(row.converted, row.expires_at, row.checked_at)
+        };
+
+        // A converted hold cannot release seats assigned to an order.
+        if state == HoldState::Converted {
+            return Err(ServiceError::HoldInactive);
+        }
+
+        // Check the version inside the transaction before changing state
+        // to prevent lost updates (L11, L19).
+        if !matches_version(state.version()) {
+            return Err(ServiceError::PreconditionFailed);
+        }
+
+        // Expired and previously released holds require no changes (L11).
+        if state == HoldState::Active {
+            sqlx::query!(
+                "UPDATE holds
+                 SET released=true
+                 WHERE id=$1 AND customer_id=$2",
+                id,
+                owner
+            )
+            .execute(&mut *tx)
+            .await?;
+
+            // Delete only claims belonging to this hold.
+            sqlx::query!(
+                "DELETE FROM seat_claims
+                 WHERE session_id=$1 AND hold_id=$2",
+                basket.session_id,
+                id
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+
+        Ok(())
     }
 }

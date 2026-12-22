@@ -95,15 +95,23 @@ pub(crate) fn encode<T: serde::Serialize>(value: &T) -> Result<Value, ServiceErr
 }
 
 /// Restores a hold from its snapshot and determines its current state
-/// from the conversion flag and expiry time.
+/// from the release flag, conversion flag and expiry time (L16, L17).
 pub(crate) fn hold_in_state(
     snapshot: Value,
     expires_at: DateTime<Utc>,
     checked_at: DateTime<Utc>,
     converted: bool,
+    released: bool,
 ) -> Result<Hold, ServiceError> {
     let hold: Hold = decode(snapshot, "hold")?;
-    Ok(hold.in_state(HoldState::at(converted, expires_at, checked_at)))
+
+    let state = if released {
+        HoldState::Released
+    } else {
+        HoldState::at(converted, expires_at, checked_at)
+    };
+
+    Ok(hold.in_state(state))
 }
 
 // -----------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-//! API versioning, idempotency and conditional reads (L11).
+//! API versioning, idempotency and conditional requests (L11).
 
 use crate::domain::RequestKey;
 use crate::error::{self, Problem, Result};
@@ -83,6 +83,37 @@ pub(crate) fn conditional_json<T: serde::Serialize>(
     } else {
         (metadata, Json(value)).into_response()
     }
+}
+
+// -----------------------------------------------------------------------------
+// Conditional writes (L11, L19)
+// -----------------------------------------------------------------------------
+
+/// If-Match requires strong comparison against the current ETag.
+/// An omitted header allows an unconditional operation.
+pub(crate) fn if_match(headers: &HeaderMap, version: u32) -> bool {
+    if !headers.contains_key(header::IF_MATCH) {
+        return true;
+    }
+
+    let current = etag(version);
+
+    headers.get_all(header::IF_MATCH).iter().any(|value| {
+        let mut quoted = false;
+
+        value
+            .as_bytes()
+            .split(|byte| {
+                if *byte == b'"' {
+                    quoted = !quoted;
+                }
+                !quoted && *byte == b','
+            })
+            .any(|part| {
+                let tag = part.trim_ascii();
+                tag == b"*" || tag == current.as_bytes()
+            })
+    })
 }
 
 #[cfg(test)]

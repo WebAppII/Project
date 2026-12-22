@@ -117,3 +117,18 @@ pub(crate) trait HoldReader {
         scope: &ReadScope,
     ) -> Result<Option<Hold>, ServiceError>;
 }
+
+// -----------------------------------------------------------------------------
+// Hold release (L11, L15, L19)
+// -----------------------------------------------------------------------------
+
+/// Releases an owner's hold after checking the current version
+/// under the same locks used by checkout (L11, L19).
+pub(crate) trait HoldReleaser {
+    async fn release_owned(
+        &self,
+        hold: HoldId,
+        customer: &CustomerId,
+        matches_version: impl FnOnce(u32) -> bool + Send,
+    ) -> Result<(), ServiceError>;
+}

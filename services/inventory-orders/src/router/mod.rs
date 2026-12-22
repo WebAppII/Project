@@ -13,7 +13,7 @@ use axum::{
     extract::{DefaultBodyLimit, Request, State},
     middleware::{self, Next, from_fn_with_state},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
@@ -72,6 +72,7 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
             "/sessions/{id}/holds",
             post(holds::http::hold).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
         )
+        .route("/holds/{id}", delete(holds::http::release))
         .route(
             "/orders",
             post(orders::http::create).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),

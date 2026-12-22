@@ -1,4 +1,4 @@
-//! Conditional reads without a database or network listener (L11, L21).
+//! Conditional reads and writes without a database or network listener (L11, L21).
 use super::{conditional_json, matches_version};
 use axum::http::{HeaderMap, StatusCode, header};
 
@@ -27,4 +27,45 @@ fn missing_or_stale_tags_return_the_current_representation() {
     let response = conditional_json(&headers, 2, "data");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::ETAG], "\"2\"");
+}
+
+// -----------------------------------------------------------------------------
+// Conditional writes (L11, L19)
+// -----------------------------------------------------------------------------
+
+#[test]
+fn if_match_accepts_an_omitted_header() {
+    let headers = HeaderMap::new();
+
+    assert!(super::if_match(&headers, 1));
+}
+
+#[test]
+fn if_match_accepts_matching_strong_tags_and_wildcards() {
+    for value in ["*", "\"1\"", "\"2\", \"1\"", "\"a,b\", \"1\""] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_MATCH, value.parse().unwrap());
+
+        assert!(super::if_match(&headers, 1));
+    }
+}
+
+#[test]
+fn if_match_rejects_stale_and_weak_tags() {
+    for value in ["\"2\"", "W/\"1\"", "\"3\", \"4\""] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::IF_MATCH, value.parse().unwrap());
+
+        assert!(!super::if_match(&headers, 1));
+    }
+}
+
+#[test]
+fn if_match_accepts_repeated_headers_with_a_matching_tag() {
+    let mut headers = HeaderMap::new();
+
+    headers.append(header::IF_MATCH, "\"3\"".parse().unwrap());
+    headers.append(header::IF_MATCH, "\"1\"".parse().unwrap());
+
+    assert!(super::if_match(&headers, 1));
 }
