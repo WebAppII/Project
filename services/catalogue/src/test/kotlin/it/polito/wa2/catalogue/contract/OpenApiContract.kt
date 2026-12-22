@@ -48,6 +48,19 @@ class OpenApiContract(
             }.toSet()
 
     /**
+     * Documented operations that a caller may reach without a token: their effective `security` (their own, or
+     * the global one when absent) is empty or contains the empty requirement `{}` (L14 slide 164).
+     */
+    val anonymousOperations: Set<String> =
+        operations.filterTo(mutableSetOf()) { entry ->
+            val method = entry.substringBefore(' ').lowercase()
+            val path = entry.substringAfter(' ')
+            val own = document.path("paths").path(path).path(method).path("security")
+            val effective = if (own.isMissingNode) document.path("security") else own
+            effective.isEmpty || effective.any { requirement -> requirement.isEmpty }
+        }
+
+    /**
      * Documented operations that are not marked `x-status: planned` (L14).
      */
     val activeOperations: Set<String> =

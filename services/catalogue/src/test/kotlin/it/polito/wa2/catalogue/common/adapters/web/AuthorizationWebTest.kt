@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.common.adapters.web
 
+import it.polito.wa2.catalogue.contract.Contracts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.hamcrest.Matchers.startsWith
@@ -22,6 +23,10 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * Authorization of every write route (L22 slide 63): an anonymous, an invalid-token and a wrong-role case
  * for each one. The routes are read from the handler mapping of Spring MVC, not listed by hand, so a new
  * endpoint is covered as soon as it exists.
+ *
+ * Every route, reads included, is also checked against the `security` the contract declares: only the
+ * operations it marks public may be reached without a token (L24 deny by default). The security chain lets
+ * any GET through, so a protected read added later fails here until the chain is changed for it.
  */
 class AuthorizationWebTest : WebSliceTest() {
 
@@ -87,6 +92,45 @@ class AuthorizationWebTest : WebSliceTest() {
                 verifyNoInteractions(eventCommands, venueCommands, seatingPlanCommands, sessionCommands, sessionPublications)
             }
         }
+
+    @TestFactory
+    fun `only the operations the contract declares public are reachable without a token`(): List<DynamicTest> {
+        val public = Contracts.catalogue.anonymousOperations.map(::normalised).toSet()
+        return allRoutes().map { (method, pattern) ->
+            val isPublic = normalised("$method $pattern") in public
+            dynamicTest("$method $pattern is ${if (isPublic) "public" else "protected"}") {
+                // Every handler checks X-API-Version before its use case: an unsupported version is a 400 once
+                // the security chain has let the anonymous request through, and the chain itself answers 401
+                mvc.perform(
+                    request(method.asHttpMethod(), concrete(pattern))
+                        .header("X-API-Version", "0.9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")
+                )
+                    .andExpect(status().`is`(if (isPublic) 400 else 401))
+            }
+        }
+    }
+
+    @Test
+    fun `the public operations of the contract are all reads`() {
+        val publicWrites = Contracts.catalogue.anonymousOperations.filterNot { it.startsWith("GET ") }
+
+        assertEquals(emptyList(), publicWrites)
+    }
+
+    /** Every route handled by our controllers, as (method, path pattern). */
+    private fun allRoutes(): List<Pair<RequestMethod, String>> =
+        handlerMapping.handlerMethods
+            .filterValues { it.beanType.packageName.startsWith("it.polito.wa2.catalogue") }
+            .keys
+            .flatMap { mapping ->
+                val patterns = mapping.pathPatternsCondition?.patternValues.orEmpty()
+                mapping.methodsCondition.methods.flatMap { method -> patterns.map { method to it } }
+            }
+
+    /** Path variables are compared by position, not by name. */
+    private fun normalised(operation: String) = operation.replace(Regex("\\{[^}]+}"), "{}")
 
     /** Every non-GET route handled by our controllers, as (method, path pattern). */
     private fun writeRoutes(): List<Pair<RequestMethod, String>> =
