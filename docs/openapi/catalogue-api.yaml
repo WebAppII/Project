@@ -127,6 +127,13 @@ paths:
       responses:
         "200":
           description: A page of published events
+          headers:
+            Cache-Control:
+              {
+                description: "The page holds only public data and may be cached for 60 seconds (max-age=60, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventPage" }
@@ -466,6 +473,12 @@ paths:
                 description: Strong ETag of the venue representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
@@ -484,6 +497,12 @@ paths:
             ETag:
               {
                 description: Strong ETag of the venue representation,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
                 schema: { type: string },
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
@@ -567,6 +586,12 @@ paths:
                 description: Strong ETag of the seating plan representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
@@ -588,6 +613,12 @@ paths:
             ETag:
               {
                 description: Strong ETag of the seating plan representation,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
                 schema: { type: string },
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
@@ -620,7 +651,8 @@ paths:
               }
             Cache-Control:
               {
-                description: Cache directives. Private event responses use no-store.,
+                description: "A PUBLISHED event may be cached for 60 seconds (max-age=60, public); any other event uses no-store",
+                required: true,
                 schema: { type: string },
               }
           content:
@@ -641,6 +673,12 @@ paths:
             ETag:
               {
                 description: Strong ETag of the event representation,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: "A PUBLISHED event may be cached for 60 seconds (max-age=60, public); any other event uses no-store",
+                required: true,
                 schema: { type: string },
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
