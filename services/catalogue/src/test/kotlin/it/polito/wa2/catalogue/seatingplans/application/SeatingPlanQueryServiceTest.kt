@@ -4,7 +4,9 @@ import it.polito.wa2.catalogue.common.application.plan
 import it.polito.wa2.catalogue.common.application.planId
 import it.polito.wa2.catalogue.common.application.venue
 import it.polito.wa2.catalogue.common.application.venueId
+import it.polito.wa2.catalogue.common.domain.Page
 import it.polito.wa2.catalogue.seatingplans.application.ports.SeatingPlanPort
+import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlanNotFoundException
 import it.polito.wa2.catalogue.venues.application.ports.VenuePort
 import it.polito.wa2.catalogue.venues.domain.VenueNotFoundException
@@ -22,27 +24,37 @@ class SeatingPlanQueryServiceTest {
     private val service = SeatingPlanQueryService(venuePort, seatingPlanPort)
 
     @Test
-    fun `the plans of an existing venue are listed in the order of the port`() {
+    fun `a page of plans keeps the order of the port and ends without a next key`() {
         val second = plan.copy(version = 2)
         whenever(venuePort.findById(venueId)).thenReturn(venue)
-        whenever(seatingPlanPort.findByVenue(venueId)).thenReturn(listOf(plan, second))
+        whenever(seatingPlanPort.findByVenue(venueId, null, 3)).thenReturn(listOf(plan, second))
 
-        assertEquals(listOf(plan, second), service.listSeatingPlans(venueId))
+        assertEquals(Page<SeatingPlan, Long>(listOf(plan, second), null), service.listSeatingPlans(venueId, afterVersion = null, limit = 2))
     }
 
     @Test
-    fun `an existing venue without plans has an empty list`() {
+    fun `the extra plan fetched past the limit makes the version of the last plan the next key`() {
+        val second = plan.copy(version = 2)
+        val third = plan.copy(version = 3)
         whenever(venuePort.findById(venueId)).thenReturn(venue)
-        whenever(seatingPlanPort.findByVenue(venueId)).thenReturn(emptyList())
+        whenever(seatingPlanPort.findByVenue(venueId, 0, 3)).thenReturn(listOf(plan, second, third))
 
-        assertTrue(service.listSeatingPlans(venueId).isEmpty())
+        assertEquals(Page(listOf(plan, second), 2L), service.listSeatingPlans(venueId, afterVersion = 0, limit = 2))
+    }
+
+    @Test
+    fun `an existing venue without plans has a page without items`() {
+        whenever(venuePort.findById(venueId)).thenReturn(venue)
+        whenever(seatingPlanPort.findByVenue(venueId, null, 51)).thenReturn(emptyList())
+
+        assertTrue(service.listSeatingPlans(venueId, afterVersion = null, limit = 50).items.isEmpty())
     }
 
     @Test
     fun `the plans of a missing venue are reported as a missing venue`() {
         whenever(venuePort.findById(venueId)).thenReturn(null)
 
-        assertFailsWith<VenueNotFoundException> { service.listSeatingPlans(venueId) }
+        assertFailsWith<VenueNotFoundException> { service.listSeatingPlans(venueId, afterVersion = null, limit = 50) }
     }
 
     @Test

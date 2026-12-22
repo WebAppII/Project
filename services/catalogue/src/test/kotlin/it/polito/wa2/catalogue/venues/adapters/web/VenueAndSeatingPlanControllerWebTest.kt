@@ -1,11 +1,16 @@
 package it.polito.wa2.catalogue.venues.adapters.web
 
+import com.jayway.jsonpath.JsonPath
 import it.polito.wa2.catalogue.common.adapters.web.WebSliceTest
+import it.polito.wa2.catalogue.common.domain.Page
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
+import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import org.hamcrest.Matchers.containsInAnyOrder
 import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.everyItem
+import org.hamcrest.Matchers.nullValue
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
@@ -29,29 +34,82 @@ class VenueAndSeatingPlanControllerWebTest : WebSliceTest() {
     // ---------------------------------------------------------------- reads
 
     @Test
-    fun `listing venues is public and keeps the order of the service`() {
+    fun `the first page of venues is public, keeps the order of the service and uses the default limit`() {
         val other = VENUE.copy(venueId = VenueId("venue-2"), details = VenueDetails("Arena", "Milan", "Europe/Rome"))
-        whenever(venueQueries.listVenues()).thenReturn(listOf(VENUE, other))
+        whenever(venueQueries.listVenues(null, 50)).thenReturn(Page(listOf(VENUE, other), null))
 
         mvc.get("/venues").andExpect {
             status { isOk() }
-            jsonPath("$.length()") { value(2) }
-            jsonPath("$[0].venueId") { value("venue-1") }
-            jsonPath("$[0].organiserId") { value("organiser-1") }
-            jsonPath("$[0].version") { value(1) }
-            jsonPath("$[1].venueId") { value("venue-2") }
-            jsonPath("$[1].name") { value("Arena") }
+            jsonPath("$.items.length()") { value(2) }
+            jsonPath("$.items[0].venueId") { value("venue-1") }
+            jsonPath("$.items[0].organiserId") { value("organiser-1") }
+            jsonPath("$.items[0].version") { value(1) }
+            jsonPath("$.items[1].venueId") { value("venue-2") }
+            jsonPath("$.items[1].name") { value("Arena") }
+            jsonPath("$.nextCursor") { value(nullValue()) }
+            jsonPath("$.limit") { value(50) }
         }
     }
 
     @Test
-    fun `listing venues when there are none answers an empty array`() {
-        whenever(venueQueries.listVenues()).thenReturn(emptyList())
+    fun `listing venues when there are none answers a page without items`() {
+        whenever(venueQueries.listVenues(null, 50)).thenReturn(Page(emptyList(), null))
 
         mvc.get("/venues").andExpect {
             status { isOk() }
-            content { json("[]", strict = true) }
+            content { json("""{"items": [], "nextCursor": null, "limit": 50}""", strict = true) }
         }
+    }
+
+    @Test
+    fun `a limit of venues above the maximum is reduced to 100`() {
+        whenever(venueQueries.listVenues(null, 100)).thenReturn(Page(emptyList(), null))
+
+        mvc.get("/venues?limit=5000000000").andExpect {
+            status { isOk() }
+            jsonPath("$.limit") { value(100) }
+        }
+    }
+
+    @Test
+    fun `the cursor of a page of venues leads to the key of the next one without revealing it`() {
+        whenever(venueQueries.listVenues(null, 1)).thenReturn(Page(listOf(VENUE), VENUE.venueId))
+        whenever(venueQueries.listVenues(VENUE.venueId, 1)).thenReturn(Page(emptyList(), null))
+
+        val cursor =
+            JsonPath.read<String>(
+                mvc.get("/venues?limit=1").andExpect { status { isOk() } }.andReturn().response.contentAsString,
+                "$.nextCursor",
+            )
+
+        assertFalse("venue-1" in cursor, "cursor leaks its key: $cursor")
+        mvc.get("/venues?limit=1&cursor={cursor}", cursor).andExpect {
+            status { isOk() }
+            jsonPath("$.nextCursor") { value(nullValue()) }
+        }
+    }
+
+    @Test
+    fun `a limit of venues below 1 is a validation failure naming the parameter`() {
+        mvc.get("/venues?limit=0").andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.code") { value("validation_failed") }
+            jsonPath("$.errors[0].field") { value("limit") }
+        }
+        verifyNoInteractions(venueQueries)
+    }
+
+    @Test
+    fun `a venues cursor this service did not issue is a validation failure`() {
+        val blankId = Base64.getUrlEncoder().withoutPadding().encodeToString("v1|".toByteArray())
+
+        listOf("not a cursor!", blankId, "").forEach { cursor ->
+            mvc.get("/venues?cursor={cursor}", cursor).andExpect {
+                status { isUnprocessableEntity() }
+                jsonPath("$.errors[0].field") { value("cursor") }
+            }
+        }
+        verifyNoInteractions(venueQueries)
     }
 
     @Test
@@ -121,34 +179,77 @@ class VenueAndSeatingPlanControllerWebTest : WebSliceTest() {
     @Test
     fun `listing the seating plans of a venue is public and returns them with their seats in service order`() {
         val second = PLAN.copy(planId = PlanId("plan-2"), version = 2, name = "Balcony")
-        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId)).thenReturn(listOf(PLAN, second))
+        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId, null, 50)).thenReturn(Page(listOf(PLAN, second), null))
 
         mvc.get("/venues/{venueId}/seating-plans", "venue-1").andExpect {
             status { isOk() }
-            jsonPath("$.length()") { value(2) }
-            jsonPath("$[0].planId") { value("plan-1") }
-            jsonPath("$[0].venueId") { value("venue-1") }
-            jsonPath("$[0].version") { value(1) }
-            jsonPath("$[0].seats[0].seatId") { value("seat-1") }
-            jsonPath("$[0].seats[0].row") { value("A") }
-            jsonPath("$[1].planId") { value("plan-2") }
-            jsonPath("$[1].version") { value(2) }
+            jsonPath("$.items.length()") { value(2) }
+            jsonPath("$.items[0].planId") { value("plan-1") }
+            jsonPath("$.items[0].venueId") { value("venue-1") }
+            jsonPath("$.items[0].version") { value(1) }
+            jsonPath("$.items[0].seats[0].seatId") { value("seat-1") }
+            jsonPath("$.items[0].seats[0].row") { value("A") }
+            jsonPath("$.items[1].planId") { value("plan-2") }
+            jsonPath("$.items[1].version") { value(2) }
+            jsonPath("$.nextCursor") { value(nullValue()) }
+            jsonPath("$.limit") { value(50) }
         }
     }
 
     @Test
-    fun `a venue without seating plans answers an empty array`() {
-        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId)).thenReturn(emptyList())
+    fun `a venue without seating plans answers a page without items`() {
+        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId, null, 50)).thenReturn(Page(emptyList(), null))
 
         mvc.get("/venues/{venueId}/seating-plans", "venue-1").andExpect {
             status { isOk() }
-            content { json("[]", strict = true) }
+            content { json("""{"items": [], "nextCursor": null, "limit": 50}""", strict = true) }
         }
+    }
+
+    @Test
+    fun `the cursor of a page of seating plans leads to the version after which the next one starts`() {
+        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId, null, 1)).thenReturn(Page(listOf(PLAN), 1L))
+        whenever(seatingPlanQueries.listSeatingPlans(VENUE.venueId, 1L, 1)).thenReturn(Page(emptyList(), null))
+
+        val cursor =
+            JsonPath.read<String>(
+                mvc.get("/venues/{venueId}/seating-plans?limit=1", "venue-1")
+                    .andExpect { status { isOk() } }
+                    .andReturn().response.contentAsString,
+                "$.nextCursor",
+            )
+
+        mvc.get("/venues/{venueId}/seating-plans?limit=1&cursor={cursor}", "venue-1", cursor).andExpect {
+            status { isOk() }
+            jsonPath("$.nextCursor") { value(nullValue()) }
+        }
+    }
+
+    @Test
+    fun `a seating plans cursor this service did not issue is a validation failure`() {
+        fun cursorOf(text: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(text.toByteArray())
+
+        listOf("not a cursor!", cursorOf("v1|"), cursorOf("v1|two"), cursorOf("v1|0"), "").forEach { cursor ->
+            mvc.get("/venues/{venueId}/seating-plans?cursor={cursor}", "venue-1", cursor).andExpect {
+                status { isUnprocessableEntity() }
+                jsonPath("$.errors[0].field") { value("cursor") }
+            }
+        }
+        verifyNoInteractions(seatingPlanQueries)
+    }
+
+    @Test
+    fun `a limit of seating plans below 1 is a validation failure naming the parameter`() {
+        mvc.get("/venues/{venueId}/seating-plans?limit=0", "venue-1").andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.errors[0].field") { value("limit") }
+        }
+        verifyNoInteractions(seatingPlanQueries)
     }
 
     @Test
     fun `the seating plans of a missing venue answer 404 as a problem document`() {
-        whenever(seatingPlanQueries.listSeatingPlans(VenueId("missing")))
+        whenever(seatingPlanQueries.listSeatingPlans(VenueId("missing"), null, 50))
             .thenThrow(VenueNotFoundException(VenueId("missing")))
 
         mvc.get("/venues/{venueId}/seating-plans", "missing").andExpect {

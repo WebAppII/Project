@@ -3,6 +3,7 @@ package it.polito.wa2.catalogue.venues.adapters.web
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
+import it.polito.wa2.catalogue.common.adapters.web.Pagination
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
 import it.polito.wa2.catalogue.common.adapters.web.parseParameter
 import it.polito.wa2.catalogue.common.domain.VenueId
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 import java.security.Principal
@@ -62,6 +64,23 @@ fun Venue.toDto() =
     )
 
 /**
+ * A page of venues (`VenuePage`): [nextCursor] is `null` on the last page, and [limit] is the page size
+ * actually applied after clamping.
+ */
+data class VenuePageResponseDto(
+    val items: List<VenueResponseDto>,
+    val nextCursor: String?,
+    val limit: Int,
+)
+
+/** Opaque cursor of the last venue of a page: its id, which is the sort key of `GET /venues`. */
+fun VenueId.toCursor(): String = Pagination.encodeCursor(value)
+
+/** Inverse of [toCursor]; `null` for the first page, a 422 for a cursor this service did not issue. */
+fun venuePageKeyOf(cursor: String?): VenueId? =
+    Pagination.decodeCursor(cursor, size = 1) { (venueId) -> VenueId(venueId) }
+
+/**
  * REST controller for browsing, creating and replacing venues.
  */
 @RestController
@@ -70,14 +89,23 @@ class VenueController(
     private val venueCommandService: VenueCommandService,
 ) {
     /**
-     * Lists every venue ordered by `venueId`; an empty catalogue is an empty array. Public: no token is needed.
+     * Lists the venues ordered by `venueId`, one keyset page at a time (L11, L18); an empty catalogue is a page
+     * without items. Public: no token is needed.
      */
     @GetMapping("/venues", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listVenues(
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
-    ): List<VenueResponseDto> {
+        @RequestParam(name = "cursor", required = false) cursor: String?,
+        @RequestParam(name = "limit", required = false) limit: Long?,
+    ): VenuePageResponseDto {
         ApiHeaders.validateVersion(apiVersion)
-        return venueQueryService.listVenues().map { it.toDto() }
+        val pageSize = Pagination.limit(limit)
+        val page = venueQueryService.listVenues(after = venuePageKeyOf(cursor), limit = pageSize)
+        return VenuePageResponseDto(
+            items = page.items.map { it.toDto() },
+            nextCursor = page.nextKey?.toCursor(),
+            limit = pageSize,
+        )
     }
 
     /**

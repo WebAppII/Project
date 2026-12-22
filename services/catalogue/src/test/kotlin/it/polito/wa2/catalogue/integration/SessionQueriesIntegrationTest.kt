@@ -106,7 +106,8 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
         val venue = aVenue()
         repeat(3) { aPlan(venue) }
 
-        val statements = statementsPreparedBy { inTx { seatingPlanPort.findByVenue(venue.venueId) } }
+        val statements =
+            statementsPreparedBy { inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) } }
 
         assertEquals(2, statements)
     }

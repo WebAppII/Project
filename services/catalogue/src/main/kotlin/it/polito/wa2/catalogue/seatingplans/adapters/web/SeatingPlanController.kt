@@ -3,6 +3,7 @@ package it.polito.wa2.catalogue.seatingplans.adapters.web
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
+import it.polito.wa2.catalogue.common.adapters.web.Pagination
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
 import it.polito.wa2.catalogue.common.adapters.web.parseParameter
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 /** A numbered seat (`Seat`), used both in requests and in responses. */
@@ -67,6 +69,25 @@ fun SeatingPlan.toDto() =
     )
 
 /**
+ * A page of the seating plans of a venue (`SeatingPlanPage`): [nextCursor] is `null` on the last page, and
+ * [limit] is the page size actually applied after clamping.
+ */
+data class SeatingPlanPageResponseDto(
+    val items: List<SeatingPlanResponseDto>,
+    val nextCursor: String?,
+    val limit: Int,
+)
+
+/** Opaque cursor of the last plan of a page: its version, the sort key of the plans of a venue. */
+fun seatingPlanCursorOf(version: Long): String = Pagination.encodeCursor(version.toString())
+
+/** Inverse of [seatingPlanCursorOf]; `null` for the first page, a 422 for a cursor this service did not issue. */
+fun seatingPlanPageKeyOf(cursor: String?): Long? =
+    Pagination.decodeCursor(cursor, size = 1) { (version) ->
+        version.toLong().also { require(it >= 1) { "a plan version is at least 1" } }
+    }
+
+/**
  * REST controller for browsing and creating seating plans.
  */
 @RestController
@@ -75,18 +96,30 @@ class SeatingPlanController(
     private val seatingPlanCommandService: SeatingPlanCommandService,
 ) {
     /**
-     * Lists the seating plans of an existing venue with their seats, ordered by `version` and then `planId`;
-     * a venue without plans is an empty array and a missing venue a 404. Public: no token is needed.
+     * Lists the seating plans of an existing venue with their seats, ordered by `version`, one keyset page at a
+     * time (L11, L18); a venue without plans is a page without items and a missing venue a 404. Public: no token
+     * is needed.
      */
     @GetMapping("/venues/{venueId}/seating-plans", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listSeatingPlans(
         @PathVariable venueId: String,
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
-    ): List<SeatingPlanResponseDto> {
+        @RequestParam(name = "cursor", required = false) cursor: String?,
+        @RequestParam(name = "limit", required = false) limit: Long?,
+    ): SeatingPlanPageResponseDto {
         ApiHeaders.validateVersion(apiVersion)
-        return seatingPlanQueryService
-            .listSeatingPlans(parseParameter("venueId") { VenueId(venueId) })
-            .map { it.toDto() }
+        val pageSize = Pagination.limit(limit)
+        val page =
+            seatingPlanQueryService.listSeatingPlans(
+                venueId = parseParameter("venueId") { VenueId(venueId) },
+                afterVersion = seatingPlanPageKeyOf(cursor),
+                limit = pageSize,
+            )
+        return SeatingPlanPageResponseDto(
+            items = page.items.map { it.toDto() },
+            nextCursor = page.nextKey?.let(::seatingPlanCursorOf),
+            limit = pageSize,
+        )
     }
 
     /**

@@ -8,6 +8,7 @@ import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import jakarta.persistence.EntityManager
 import jakarta.persistence.PersistenceException
+import org.springframework.data.domain.Limit
 import org.springframework.stereotype.Repository
 
 /**
@@ -28,8 +29,17 @@ class JpaSeatingPlanAdapter(
         return plan.toDomain(findSeats(planId))
     }
 
-    override fun findByVenue(venueId: VenueId): List<SeatingPlan> {
-        val plans = seatingPlanRepository.findByVenueIdOrderByVersionAscPlanIdAsc(venueId.value)
+    override fun findByVenue(venueId: VenueId, afterVersion: Long?, limit: Int): List<SeatingPlan> {
+        val plans =
+            if (afterVersion == null) {
+                seatingPlanRepository.findByVenueIdOrderByVersionAsc(venueId.value, Limit.of(limit))
+            } else {
+                seatingPlanRepository.findByVenueIdAndVersionGreaterThanOrderByVersionAsc(
+                    venueId.value,
+                    afterVersion,
+                    Limit.of(limit),
+                )
+            }
         if (plans.isEmpty()) return emptyList()
         val seatsByPlan =
             planSeatRepository

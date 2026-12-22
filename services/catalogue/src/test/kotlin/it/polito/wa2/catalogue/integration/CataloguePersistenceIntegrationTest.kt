@@ -47,11 +47,12 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
     }
 
     @Test
-    fun `a stored venue is read back unchanged and listed among all venues`() {
+    fun `a stored venue is read back unchanged and listed right after the key before it`() {
         val venue = aVenue()
 
         assertEquals(venue, inTx { venuePort.findById(venue.venueId) })
-        assertTrue(inTx { venuePort.findAll() }.contains(venue))
+        // The id with its last character dropped sorts right before it, and no other venue shares that prefix
+        assertEquals(listOf(venue), inTx { venuePort.findAfter(VenueId(venue.venueId.value.dropLast(1)), 1) })
     }
 
     @Test
@@ -61,7 +62,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
 
         assertEquals(plan, inTx { seatingPlanPort.findById(plan.planId) })
         assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId })
-        assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId) })
+        assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) })
     }
 
     @Test
@@ -92,7 +93,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
             assertNull(venuePort.findById(VenueId(uniqueId("ven"))))
             assertNull(seatingPlanPort.findById(PlanId(uniqueId("plan"))))
             assertTrue(seatingPlanPort.findSeats(PlanId(uniqueId("plan"))).isEmpty())
-            assertTrue(seatingPlanPort.findByVenue(VenueId(uniqueId("ven"))).isEmpty())
+            assertTrue(seatingPlanPort.findByVenue(VenueId(uniqueId("ven")), afterVersion = null, limit = 10).isEmpty())
             assertNull(sessionPort.findById(SessionId(uniqueId("ses"))))
         }
     }

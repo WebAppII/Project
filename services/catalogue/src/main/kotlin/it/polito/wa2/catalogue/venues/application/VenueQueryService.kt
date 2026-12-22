@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.venues.application
 
+import it.polito.wa2.catalogue.common.domain.Page
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.venues.application.ports.VenuePort
 import it.polito.wa2.catalogue.venues.domain.Venue
@@ -15,9 +16,15 @@ import org.springframework.transaction.annotation.Transactional
 class VenueQueryService(
     private val venuePort: VenuePort
 ) {
-    /** Returns every venue ordered by venue id, or an empty list if there are none. */
+    /**
+     * Returns the page of venues that follows [after] in venue id order, with at most [limit] items
+     * (an empty page if there are none).
+     */
     @Transactional(readOnly = true)
-    fun listVenues(): List<Venue> = venuePort.findAll()
+    fun listVenues(after: VenueId?, limit: Int): Page<Venue, VenueId> {
+        val rows = venuePort.findAfter(after, limit + 1)
+        return Page.fromLookahead(rows, limit) { it.venueId }
+    }
 
     /** Returns the venue [venueId], or throws [VenueNotFoundException] (HTTP 404) if it does not exist. */
     @Transactional(readOnly = true)

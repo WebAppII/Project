@@ -6,6 +6,7 @@ import it.polito.wa2.catalogue.venues.application.ports.VenuePort
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueNotFoundException
 import jakarta.persistence.EntityManager
+import org.springframework.data.domain.Limit
 import org.springframework.orm.ObjectOptimisticLockingFailureException
 import org.springframework.stereotype.Repository
 
@@ -22,8 +23,14 @@ class JpaVenueAdapter(
     override fun findById(venueId: VenueId): Venue? =
         venueRepository.findById(venueId.value).orElse(null)?.toDomain()
 
-    override fun findAll(): List<Venue> =
-        venueRepository.findAllByOrderByVenueIdAsc().map { it.toDomain() }
+    override fun findAfter(after: VenueId?, limit: Int): List<Venue> {
+        val rows = if (after == null) {
+            venueRepository.findFirstPage(Limit.of(limit))
+        } else {
+            venueRepository.findPageAfter(after.value, Limit.of(limit))
+        }
+        return rows.map { it.toDomain() }
+    }
 
     override fun create(venue: Venue): Venue {
         // persist() forces an INSERT; merge() would first look for an existing row with the assigned id

@@ -32,30 +32,35 @@ paths:
       operationId: listVenues
       summary: List venues
       description: >-
-        Returns all venues ordered by venueId.
-        Returns an empty array if there are no venues.
+        Returns a page of venues ordered by venueId.
+        Returns a page without items if there are no venues.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: List of venues
+          description: A page of venues
           content:
             application/json:
-              schema:
-                { type: array, items: { $ref: "#/components/schemas/Venue" } }
+              schema: { $ref: "#/components/schemas/VenuePage" }
               example:
-                [
-                  {
-                    venueId: ven_1,
-                    organiserId: usr_org_1,
-                    name: Central Cinema,
-                    address: "1 Via Roma, Turin",
-                    timeZone: Europe/Rome,
-                    version: 1,
-                  },
-                ]
+                items:
+                  [
+                    {
+                      venueId: ven_1,
+                      organiserId: usr_org_1,
+                      name: Central Cinema,
+                      address: "1 Via Roma, Turin",
+                      timeZone: Europe/Rome,
+                      version: 1,
+                    },
+                  ]
+                nextCursor: null
+                limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -361,38 +366,40 @@ paths:
       operationId: listSeatingPlans
       summary: List venue seating plans
       description: >-
-        Returns the seating plans of an existing venue,
-        ordered by version and then planId.
-        Returns an empty array if the venue has no seating plans.
+        Returns a page of the seating plans of an existing venue, with their seats,
+        ordered by version (unique within the venue).
+        Returns a page without items if the venue has no seating plans.
         Returns 404 if the venue does not exist.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/VenueId" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: List of seating plans
+          description: A page of seating plans
           content:
             application/json:
-              schema:
-                {
-                  type: array,
-                  items: { $ref: "#/components/schemas/SeatingPlan" },
-                }
+              schema: { $ref: "#/components/schemas/SeatingPlanPage" }
               example:
-                - {
-                    planId: plan_1,
-                    venueId: ven_1,
-                    version: 1,
-                    name: Screen 1,
-                    seats:
-                      [
-                        { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                        { seatId: seat_a2, sector: Main, row: A, number: "2" },
-                      ],
-                  }
+                items:
+                  - {
+                      planId: plan_1,
+                      venueId: ven_1,
+                      version: 1,
+                      name: Screen 1,
+                      seats:
+                        [
+                          { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                          { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                        ],
+                    }
+                nextCursor: null
+                limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -1325,6 +1332,32 @@ components:
           state,
           version,
         ]
+
+    VenuePage:
+      type: object
+      description: A page of venues.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Venue" } }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+      required: [items, nextCursor, limit]
+
+    SeatingPlanPage:
+      type: object
+      description: A page of the seating plans of a venue.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SeatingPlan" } }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+      required: [items, nextCursor, limit]
 
     EventPage:
       type: object

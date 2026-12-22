@@ -40,17 +40,29 @@ class CatalogueReadsHttpIntegrationTest : PostgresIntegrationTest() {
     // ---------------------------------------------------------------- venues
 
     @Test
-    fun `GET venues lists the stored venues in venue id order`() {
+    fun `GET venues pages through the stored venues in venue id order`() {
         val prefix = uniqueId("ven")
         // Inserted in reverse order: the response order must come from the query, not from the insertion
+        val third = aVenueWithId("$prefix-3")
         val second = aVenueWithId("$prefix-2")
         val first = aVenueWithId("$prefix-1")
 
-        val response = get("/venues")
+        // A small page size makes the walk cross page boundaries through real cursors
+        val ids = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val response = get("/venues?limit=2" + (cursor?.let { "&cursor=$it" } ?: ""))
+            assertEquals(200, response.status)
+            val page = JsonPath.read<List<String>>(response.contentAsString, "$.items[*].venueId")
+            assertTrue(page.size <= 2, "a page holds more items than its limit")
+            ids += page
+            cursor = JsonPath.read<String?>(response.contentAsString, "$.nextCursor")
+        } while (cursor != null)
 
-        assertEquals(200, response.status)
-        val ids = JsonPath.read<List<String>>(response.contentAsString, "$[*].venueId")
-        assertEquals(listOf(first.venueId.value, second.venueId.value), ids.filter { it.startsWith(prefix) })
+        assertEquals(
+            listOf(first, second, third).map { it.venueId.value },
+            ids.filter { it.startsWith(prefix) },
+        )
         assertEquals(ids.size, ids.toSet().size, "a venue is listed twice")
     }
 
@@ -97,20 +109,40 @@ class CatalogueReadsHttpIntegrationTest : PostgresIntegrationTest() {
 
         assertEquals(200, response.status)
         val body = response.contentAsString
-        assertEquals(listOf(v1.planId.value, v2.planId.value), JsonPath.read<List<String>>(body, "$[*].planId"))
-        assertEquals(listOf(1, 2), JsonPath.read<List<Int>>(body, "$[*].version"))
-        assertEquals(listOf("a1", "b1"), JsonPath.read<List<String>>(body, "$[0].seats[*].seatId"))
-        assertEquals(listOf("c1"), JsonPath.read<List<String>>(body, "$[1].seats[*].seatId"))
+        assertEquals(listOf(v1.planId.value, v2.planId.value), JsonPath.read<List<String>>(body, "$.items[*].planId"))
+        assertEquals(listOf(1, 2), JsonPath.read<List<Int>>(body, "$.items[*].version"))
+        assertEquals(listOf("a1", "b1"), JsonPath.read<List<String>>(body, "$.items[0].seats[*].seatId"))
+        assertEquals(listOf("c1"), JsonPath.read<List<String>>(body, "$.items[1].seats[*].seatId"))
+        assertEquals(null, JsonPath.read<String?>(body, "$.nextCursor"))
     }
 
     @Test
-    fun `GET the seating plans of a venue without plans answers an empty array`() {
+    fun `GET the seating plans of a venue pages through them by version, each with its own seats`() {
+        val venue = aVenue()
+        val plans = listOf(aPlan(venue, seats("a1")), aPlan(venue, seats("b1")), aPlan(venue, seats("c1", "c2")))
+        val path = "/venues/${venue.venueId.value}/seating-plans?limit=2"
+
+        val first = get(path)
+        assertEquals(200, first.status)
+        assertEquals(plans.take(2).map { it.planId.value }, JsonPath.read<List<String>>(first.contentAsString, "$.items[*].planId"))
+        val cursor = JsonPath.read<String>(first.contentAsString, "$.nextCursor")
+
+        val second = get("$path&cursor=$cursor")
+        assertEquals(200, second.status)
+        assertEquals(listOf(plans[2].planId.value), JsonPath.read<List<String>>(second.contentAsString, "$.items[*].planId"))
+        assertEquals(listOf("c1", "c2"), JsonPath.read<List<String>>(second.contentAsString, "$.items[0].seats[*].seatId"))
+        assertEquals(null, JsonPath.read<String?>(second.contentAsString, "$.nextCursor"))
+    }
+
+    @Test
+    fun `GET the seating plans of a venue without plans answers a page without items`() {
         val venue = aVenue()
 
         val response = get("/venues/${venue.venueId.value}/seating-plans")
 
         assertEquals(200, response.status)
-        assertEquals("[]", response.contentAsString)
+        assertEquals(0, JsonPath.read<List<Any>>(response.contentAsString, "$.items").size)
+        assertEquals(null, JsonPath.read<String?>(response.contentAsString, "$.nextCursor"))
     }
 
     @Test
@@ -278,9 +310,9 @@ class CatalogueReadsHttpIntegrationTest : PostgresIntegrationTest() {
     @Test
     fun `the list of venues costs one statement whatever the number of venues`() {
         aVenue()
-        val before = statementsPreparedBy { assertEquals(200, get("/venues").status) }
+        val before = statementsPreparedBy { assertEquals(200, get("/venues?limit=2").status) }
         repeat(3) { aVenue() }
-        val after = statementsPreparedBy { assertEquals(200, get("/venues").status) }
+        val after = statementsPreparedBy { assertEquals(200, get("/venues?limit=5").status) }
 
         assertEquals(1, before)
         assertEquals(before, after)
