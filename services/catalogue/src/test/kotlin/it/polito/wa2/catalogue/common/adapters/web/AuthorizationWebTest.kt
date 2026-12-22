@@ -112,6 +112,31 @@ class AuthorizationWebTest : WebSliceTest() {
         }
     }
 
+    @TestFactory
+    fun `every public operation verifies a token that is sent and documents its 401`(): List<DynamicTest> {
+        val public = Contracts.catalogue.anonymousOperations.map(::normalised).toSet()
+        return allRoutes()
+            .filter { (method, pattern) -> normalised("$method $pattern") in public }
+            .map { (method, pattern) ->
+                dynamicTest("$method $pattern") {
+                    mvc.perform(
+                        request(method.asHttpMethod(), concrete(pattern))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-valid-token")
+                    )
+                        .andExpect(status().isUnauthorized)
+                        .andExpect(jsonPath("$.code").value("unauthorized"))
+                }
+            }
+    }
+
+    @Test
+    fun `every public operation of the contract documents 401 explicitly`() {
+        val undocumented =
+            Contracts.catalogue.anonymousOperations.filterNot { "401" in Contracts.catalogue.documentedStatuses(it) }
+
+        assertEquals(emptyList(), undocumented)
+    }
+
     @Test
     fun `the public operations of the contract are all reads`() {
         val publicWrites = Contracts.catalogue.anonymousOperations.filterNot { it.startsWith("GET ") }

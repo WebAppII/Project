@@ -55,6 +55,7 @@ paths:
                   },
                 ]
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -152,6 +153,7 @@ paths:
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -261,6 +263,7 @@ paths:
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -387,6 +390,7 @@ paths:
                       ],
                   }
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -506,6 +510,7 @@ paths:
                 schema: { type: string },
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -622,6 +627,7 @@ paths:
                 schema: { type: string },
               }
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -1343,7 +1349,9 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
     Unauthorized:
-      description: A supplied token is invalid, or a protected operation has no valid token.
+      description: >-
+        A supplied token is invalid, or a protected operation has no valid token.
+        A public operation needs no token, but one that is sent is always verified.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

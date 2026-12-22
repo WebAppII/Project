@@ -60,6 +60,14 @@ class OpenApiContract(
             effective.isEmpty || effective.any { requirement -> requirement.isEmpty }
         }
 
+    /** The statuses [operation] (`METHOD /path/{template}`) documents explicitly, `default` excluded. */
+    fun documentedStatuses(operation: String): Set<String> {
+        val method = operation.substringBefore(' ').lowercase()
+        val path = operation.substringAfter(' ')
+        return document.path("paths").path(path).path(method).path("responses")
+            .properties().map { it.key }.filterTo(mutableSetOf()) { it != "default" }
+    }
+
     /**
      * Documented operations that are not marked `x-status: planned` (L14).
      */
