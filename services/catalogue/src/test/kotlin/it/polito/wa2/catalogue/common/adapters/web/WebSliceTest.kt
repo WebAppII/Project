@@ -10,10 +10,12 @@ import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.config.JacksonConfig
 import it.polito.wa2.catalogue.contract.Contracts
 import it.polito.wa2.catalogue.events.application.EventCommandService
+import it.polito.wa2.catalogue.events.application.EventQueryService
 import it.polito.wa2.catalogue.events.domain.Event
 import it.polito.wa2.catalogue.events.domain.EventDetails
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanCommandService
+import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanQueryService
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.sessions.application.SessionCommandService
@@ -26,6 +28,7 @@ import it.polito.wa2.catalogue.sessions.domain.Session
 import it.polito.wa2.catalogue.sessions.domain.SessionConfiguration
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.venues.application.VenueCommandService
+import it.polito.wa2.catalogue.venues.application.VenueQueryService
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import org.springframework.beans.factory.annotation.Autowired
@@ -68,10 +71,19 @@ abstract class WebSliceTest {
     protected lateinit var mvc: MockMvc
 
     @MockitoBean
+    protected lateinit var eventQueries: EventQueryService
+
+    @MockitoBean
     protected lateinit var eventCommands: EventCommandService
 
     @MockitoBean
+    protected lateinit var venueQueries: VenueQueryService
+
+    @MockitoBean
     protected lateinit var venueCommands: VenueCommandService
+
+    @MockitoBean
+    protected lateinit var seatingPlanQueries: SeatingPlanQueryService
 
     @MockitoBean
     protected lateinit var seatingPlanCommands: SeatingPlanCommandService

@@ -8,6 +8,7 @@ import it.polito.wa2.catalogue.common.adapters.web.parseParameter
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanCommandService
+import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanQueryService
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import jakarta.validation.Valid
@@ -70,8 +71,54 @@ fun SeatingPlan.toDto() =
  */
 @RestController
 class SeatingPlanController(
+    private val seatingPlanQueryService: SeatingPlanQueryService,
     private val seatingPlanCommandService: SeatingPlanCommandService,
 ) {
+    /**
+     * Lists the seating plans of an existing venue with their seats, ordered by `version` and then `planId`;
+     * a venue without plans is an empty array and a missing venue a 404. Public: no token is needed.
+     */
+    @GetMapping("/venues/{venueId}/seating-plans", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun listSeatingPlans(
+        @PathVariable venueId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+    ): List<SeatingPlanResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        return seatingPlanQueryService
+            .listSeatingPlans(parseParameter("venueId") { VenueId(venueId) })
+            .map { it.toDto() }
+    }
+
+    /**
+     * Returns a seating plan with its numbered seats and a strong ETag on its version; a matching
+     * `If-None-Match` answers 304 without a body and a missing plan is a 404. Public: no token is needed.
+     * Seat availability belongs to Inventory & Orders. Plans are immutable, but the response is revalidated
+     * on every use (`no-cache`) like the venue it belongs to.
+     */
+    @GetMapping("/seating-plans/{planId}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getSeatingPlan(
+        @PathVariable planId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
+    ): ResponseEntity<SeatingPlanResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val plan = seatingPlanQueryService.getSeatingPlan(parseParameter("planId") { PlanId(planId) })
+        val etagValue = etagOf(plan.version)
+        val cacheControl = CacheControl.noCache().cachePublic()
+        if (HttpPreconditions.matchesIfNoneMatch(ifNoneMatch, etagValue)) {
+            return ResponseEntity
+                .status(HttpStatus.NOT_MODIFIED)
+                .eTag(etagValue)
+                .cacheControl(cacheControl)
+                .build()
+        }
+        return ResponseEntity
+            .ok()
+            .eTag(etagValue)
+            .cacheControl(cacheControl)
+            .body(plan.toDto())
+    }
+
     /**
      * Creates an immutable seating plan for the venue, with the next version of that venue.
      * Only the venue owner or an administrator may do it.

@@ -52,13 +52,6 @@ class OperationsContractWebTest : WebSliceTest() {
 
     private companion object {
         /** Described in the document and still to be built: remove an entry when its endpoint exists. */
-        val NOT_YET_IMPLEMENTED = setOf(
-            "GET /venues",
-            "GET /venues/{venueId}",
-            "GET /venues/{venueId}/seating-plans",
-            "GET /seating-plans/{planId}",
-            "GET /events",
-            "GET /events/{eventId}"
-        )
+        val NOT_YET_IMPLEMENTED = emptySet<String>()
     }
 }

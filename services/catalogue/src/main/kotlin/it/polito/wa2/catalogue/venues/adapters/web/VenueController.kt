@@ -7,14 +7,17 @@ import it.polito.wa2.catalogue.common.adapters.web.callerOf
 import it.polito.wa2.catalogue.common.adapters.web.parseParameter
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.venues.application.VenueCommandService
+import it.polito.wa2.catalogue.venues.application.VenueQueryService
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -59,12 +62,53 @@ fun Venue.toDto() =
     )
 
 /**
- * REST controller for creating and replacing venues.
+ * REST controller for browsing, creating and replacing venues.
  */
 @RestController
 class VenueController(
+    private val venueQueryService: VenueQueryService,
     private val venueCommandService: VenueCommandService,
 ) {
+    /**
+     * Lists every venue ordered by `venueId`; an empty catalogue is an empty array. Public: no token is needed.
+     */
+    @GetMapping("/venues", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun listVenues(
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+    ): List<VenueResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        return venueQueryService.listVenues().map { it.toDto() }
+    }
+
+    /**
+     * Returns the public details of a venue, with a strong ETag on its version. A matching `If-None-Match`
+     * answers 304 without a body. The response may be stored but is revalidated on every use (`no-cache`), so
+     * a replacement through `PUT` is never served stale. A missing venue is a 404.
+     */
+    @GetMapping("/venues/{venueId}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getVenue(
+        @PathVariable venueId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
+    ): ResponseEntity<VenueResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val venue = venueQueryService.getVenue(parseParameter("venueId") { VenueId(venueId) })
+        val etagValue = etagOf(venue.version)
+        val cacheControl = CacheControl.noCache().cachePublic()
+        if (HttpPreconditions.matchesIfNoneMatch(ifNoneMatch, etagValue)) {
+            return ResponseEntity
+                .status(HttpStatus.NOT_MODIFIED)
+                .eTag(etagValue)
+                .cacheControl(cacheControl)
+                .build()
+        }
+        return ResponseEntity
+            .ok()
+            .eTag(etagValue)
+            .cacheControl(cacheControl)
+            .body(venue.toDto())
+    }
+
     /**
      * Creates a venue owned by the caller. Requires `Idempotency-Key`; a retry of a completed identical
      * request returns the stored `201` response.

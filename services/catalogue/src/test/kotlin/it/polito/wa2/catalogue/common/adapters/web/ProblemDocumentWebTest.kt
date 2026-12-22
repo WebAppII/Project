@@ -15,6 +15,7 @@ import it.polito.wa2.catalogue.idempotency.application.MissingOrInvalidIdempoten
 import it.polito.wa2.catalogue.sessions.domain.InvalidSessionStateTransitionException
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.sessions.domain.SessionStatus
+import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.not
 import org.junit.jupiter.params.ParameterizedTest
@@ -172,7 +173,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
     fun `an unsupported method answers 405 with the allowed methods`() {
         mvc.put("/events") { asOrganiser() }.andExpect {
             status { isMethodNotAllowed() }
-            header { string(HttpHeaders.ALLOW, "POST") }
+            header { string(HttpHeaders.ALLOW, allOf(containsString("GET"), containsString("POST"))) }
             jsonPath("$.code") { value("method_not_allowed") }
         }
     }
