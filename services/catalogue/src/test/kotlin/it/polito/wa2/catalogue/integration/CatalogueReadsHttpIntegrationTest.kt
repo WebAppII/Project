@@ -1,0 +1,349 @@
+package it.polito.wa2.catalogue.integration
+
+import com.jayway.jsonpath.JsonPath
+import it.polito.wa2.catalogue.common.domain.EventId
+import it.polito.wa2.catalogue.common.domain.VenueId
+import it.polito.wa2.catalogue.contract.Contracts
+import it.polito.wa2.catalogue.events.domain.Event
+import it.polito.wa2.catalogue.events.domain.EventDetails
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.venues.domain.Venue
+import it.polito.wa2.catalogue.venues.domain.VenueDetails
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.http.HttpHeaders
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
+
+/**
+ * The public catalogue reads from HTTP down to the migrated PostgreSQL schema (L21 Part 03, L22): routing,
+ * security filters, controllers, services, the JPA adapters and the SQL ordering run for real on committed
+ * data. Every response is also checked against `docs/openapi/catalogue-api.yaml`.
+ *
+ * Owner, administrator and other callers send bearer tokens from [IntegrationTestTokens], so the wrong-owner
+ * family (L24 slide 972) runs through the real security chain and the real visibility rules. The statement
+ * counts guard the reads against N+1 queries (L18 slides 334-336).
+ *
+ * The database is shared with the other integration tests, so each test creates its own rows with a unique
+ * prefix and only asserts on those. Identifiers of one test differ only in their last character, so their
+ * order is the same under any collation.
+ */
+class CatalogueReadsHttpIntegrationTest : PostgresIntegrationTest() {
+
+    @Autowired
+    private lateinit var mvc: MockMvc
+
+    // ---------------------------------------------------------------- venues
+
+    @Test
+    fun `GET venues lists the stored venues in venue id order`() {
+        val prefix = uniqueId("ven")
+        // Inserted in reverse order: the response order must come from the query, not from the insertion
+        val second = aVenueWithId("$prefix-2")
+        val first = aVenueWithId("$prefix-1")
+
+        val response = get("/venues")
+
+        assertEquals(200, response.status)
+        val ids = JsonPath.read<List<String>>(response.contentAsString, "$[*].venueId")
+        assertEquals(listOf(first.venueId.value, second.venueId.value), ids.filter { it.startsWith(prefix) })
+        assertEquals(ids.size, ids.toSet().size, "a venue is listed twice")
+    }
+
+    @Test
+    fun `GET a venue answers its etag and revalidates it until the venue changes`() {
+        val venue = aVenue()
+        val path = "/venues/${venue.venueId.value}"
+
+        val first = get(path)
+        assertEquals(200, first.status)
+        assertEquals("\"1\"", first.getHeader(HttpHeaders.ETAG))
+        assertEquals("no-cache, public", first.getHeader(HttpHeaders.CACHE_CONTROL))
+        assertEquals("Hall", JsonPath.read(first.contentAsString, "$.name"))
+
+        val unchanged = get(path, ifNoneMatch = "\"1\"")
+        assertEquals(304, unchanged.status)
+        assertEquals("", unchanged.contentAsString)
+
+        inTx { venuePort.save(venue.replaceDetails(VenueDetails("New Hall", "Turin", "Europe/Rome"))) }
+
+        val changed = get(path, ifNoneMatch = "\"1\"")
+        assertEquals(200, changed.status)
+        assertEquals("\"2\"", changed.getHeader(HttpHeaders.ETAG))
+        assertEquals("New Hall", JsonPath.read(changed.contentAsString, "$.name"))
+    }
+
+    @Test
+    fun `GET a missing venue answers 404`() {
+        val response = get("/venues/${uniqueId("ven")}")
+
+        assertEquals(404, response.status)
+        assertEquals("venue_not_found", JsonPath.read(response.contentAsString, "$.code"))
+    }
+
+    // ---------------------------------------------------------------- seating plans
+
+    @Test
+    fun `GET the seating plans of a venue lists them by version with their seats in seat id order`() {
+        val venue = aVenue()
+        val v1 = aPlan(venue, seats("b1", "a1"))
+        val v2 = aPlan(venue, seats("c1"))
+
+        val response = get("/venues/${venue.venueId.value}/seating-plans")
+
+        assertEquals(200, response.status)
+        val body = response.contentAsString
+        assertEquals(listOf(v1.planId.value, v2.planId.value), JsonPath.read<List<String>>(body, "$[*].planId"))
+        assertEquals(listOf(1, 2), JsonPath.read<List<Int>>(body, "$[*].version"))
+        assertEquals(listOf("a1", "b1"), JsonPath.read<List<String>>(body, "$[0].seats[*].seatId"))
+        assertEquals(listOf("c1"), JsonPath.read<List<String>>(body, "$[1].seats[*].seatId"))
+    }
+
+    @Test
+    fun `GET the seating plans of a venue without plans answers an empty array`() {
+        val venue = aVenue()
+
+        val response = get("/venues/${venue.venueId.value}/seating-plans")
+
+        assertEquals(200, response.status)
+        assertEquals("[]", response.contentAsString)
+    }
+
+    @Test
+    fun `GET the seating plans of a missing venue answers 404`() {
+        val response = get("/venues/${uniqueId("ven")}/seating-plans")
+
+        assertEquals(404, response.status)
+        assertEquals("venue_not_found", JsonPath.read(response.contentAsString, "$.code"))
+    }
+
+    @Test
+    fun `GET a seating plan answers its seats in seat id order and revalidates its etag`() {
+        val plan = aPlan(aVenue(), seats("b1", "a1"))
+        val path = "/seating-plans/${plan.planId.value}"
+
+        val response = get(path)
+        assertEquals(200, response.status)
+        assertEquals("\"1\"", response.getHeader(HttpHeaders.ETAG))
+        assertEquals(listOf("a1", "b1"), JsonPath.read<List<String>>(response.contentAsString, "$.seats[*].seatId"))
+
+        assertEquals(304, get(path, ifNoneMatch = "\"1\"").status)
+    }
+
+    @Test
+    fun `GET a missing seating plan answers 404`() {
+        val response = get("/seating-plans/${uniqueId("plan")}")
+
+        assertEquals(404, response.status)
+        assertEquals("seating_plan_not_found", JsonPath.read(response.contentAsString, "$.code"))
+    }
+
+    // ---------------------------------------------------------------- events
+
+    @Test
+    fun `walking the pages of GET events returns every published event once in id order and no other`() {
+        val prefix = uniqueId("evt")
+        val published = listOf("$prefix-3", "$prefix-1", "$prefix-2").map { anEventWithId(it, EventPublicationState.PUBLISHED) }
+        val draft = anEventWithId("$prefix-4", EventPublicationState.DRAFT)
+
+        // A small page size makes the walk cross page boundaries through real cursors
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val response = get("/events?limit=2" + (cursor?.let { "&cursor=$it" } ?: ""))
+            assertEquals(200, response.status)
+            assertEquals("max-age=60, public", response.getHeader(HttpHeaders.CACHE_CONTROL))
+            seen += JsonPath.read<List<String>>(response.contentAsString, "$.items[*].eventId")
+            cursor = JsonPath.read<String?>(response.contentAsString, "$.nextCursor")
+        } while (cursor != null)
+
+        assertEquals(published.map { it.eventId.value }.sorted(), seen.filter { it.startsWith(prefix) })
+        assertFalse(draft.eventId.value in seen, "a draft event is listed")
+        assertEquals(seen.size, seen.toSet().size, "an event is listed twice")
+    }
+
+    @Test
+    fun `GET a published event is public, cacheable and revalidates its etag`() {
+        val event = anEvent()
+        val path = "/events/${event.eventId.value}"
+
+        val response = get(path)
+        assertEquals(200, response.status)
+        assertEquals("\"1\"", response.getHeader(HttpHeaders.ETAG))
+        assertEquals("max-age=60, public", response.getHeader(HttpHeaders.CACHE_CONTROL))
+        assertEquals("PUBLISHED", JsonPath.read(response.contentAsString, "$.publicationState"))
+
+        assertEquals(304, get(path, ifNoneMatch = "\"1\"").status)
+    }
+
+    @Test
+    fun `GET a draft or archived event anonymously answers 404 as if it did not exist`() {
+        listOf(EventPublicationState.DRAFT, EventPublicationState.ARCHIVED).forEach { state ->
+            val hidden = anEventWithId(uniqueId("evt"), state)
+
+            val response = get("/events/${hidden.eventId.value}")
+
+            assertEquals(404, response.status, "$state event")
+            assertEquals("event_not_found", JsonPath.read(response.contentAsString, "$.code"))
+            assertTrue(response.getHeader(HttpHeaders.ETAG) == null, "a hidden event leaks its ETag")
+        }
+    }
+
+    // ---------------------------------------------------------------- wrong owner (L24)
+
+    private val ownerToken get() = IntegrationTestTokens.token("ORGANIZER", organiser.value)
+    private val otherOrganiserToken = IntegrationTestTokens.token("ORGANIZER", uniqueId("org"))
+    private val adminToken = IntegrationTestTokens.token("ADMIN", uniqueId("admin"))
+    private val customerToken = IntegrationTestTokens.token("CUSTOMER", uniqueId("cus"))
+
+    @Test
+    fun `the owner and an administrator read a draft event that no cache may store`() {
+        val draft = anEventWithId(uniqueId("evt"), EventPublicationState.DRAFT)
+
+        listOf(ownerToken, adminToken).forEach { token ->
+            val response = get("/events/${draft.eventId.value}", bearer = token)
+
+            assertEquals(200, response.status)
+            assertEquals("no-store", response.getHeader(HttpHeaders.CACHE_CONTROL))
+            assertEquals("DRAFT", JsonPath.read(response.contentAsString, "$.publicationState"))
+        }
+    }
+
+    @Test
+    fun `to another organiser and to a customer a draft or archived event does not exist`() {
+        listOf(EventPublicationState.DRAFT, EventPublicationState.ARCHIVED).forEach { state ->
+            val hidden = anEventWithId(uniqueId("evt"), state)
+
+            listOf(otherOrganiserToken, customerToken).forEach { token ->
+                val response = get("/events/${hidden.eventId.value}", bearer = token)
+
+                assertEquals(404, response.status, "$state event")
+                assertEquals("event_not_found", JsonPath.read(response.contentAsString, "$.code"))
+            }
+        }
+    }
+
+    @Test
+    fun `the owner of a draft event does not find it in the public listing`() {
+        val draft = anEventWithId(uniqueId("evt"), EventPublicationState.DRAFT)
+
+        val seen = mutableListOf<String>()
+        var cursor: String? = null
+        do {
+            val response = get("/events?limit=100" + (cursor?.let { "&cursor=$it" } ?: ""), bearer = ownerToken)
+            seen += JsonPath.read<List<String>>(response.contentAsString, "$.items[*].eventId")
+            cursor = JsonPath.read<String?>(response.contentAsString, "$.nextCursor")
+        } while (cursor != null)
+
+        assertFalse(draft.eventId.value in seen, "the public catalogue lists a draft for its owner")
+    }
+
+    @Test
+    fun `a published event reads the same for every caller`() {
+        val event = anEvent()
+        val path = "/events/${event.eventId.value}"
+
+        val bodies = listOf(null, ownerToken, otherOrganiserToken, customerToken).map { token ->
+            get(path, bearer = token).also { assertEquals(200, it.status) }.contentAsString
+        }
+
+        assertEquals(1, bodies.toSet().size, "a public representation differs by caller")
+    }
+
+    @Test
+    fun `an invalid bearer token on a public read is refused with 401`() {
+        val response = get("/events/${anEvent().eventId.value}", bearer = "not-a-test-token")
+
+        assertEquals(401, response.status)
+        assertEquals("unauthorized", JsonPath.read(response.contentAsString, "$.code"))
+    }
+
+    // ---------------------------------------------------------------- statement counts (L18)
+
+    @Test
+    fun `a page of events costs one statement whatever its size`() {
+        repeat(5) { anEvent() }
+
+        val small = statementsPreparedBy { assertEquals(200, get("/events?limit=2").status) }
+        val large = statementsPreparedBy { assertEquals(200, get("/events?limit=5").status) }
+
+        assertEquals(1, small)
+        assertEquals(small, large)
+    }
+
+    @Test
+    fun `the list of venues costs one statement whatever the number of venues`() {
+        aVenue()
+        val before = statementsPreparedBy { assertEquals(200, get("/venues").status) }
+        repeat(3) { aVenue() }
+        val after = statementsPreparedBy { assertEquals(200, get("/venues").status) }
+
+        assertEquals(1, before)
+        assertEquals(before, after)
+    }
+
+    @Test
+    fun `the seating plans of a venue cost three statements whatever the number of plans`() {
+        val small = aVenue().also { aPlan(it) }
+        val large = aVenue().also { venue -> repeat(3) { aPlan(venue, seats("a1", "a2", "a3")) } }
+
+        val smallCount = statementsPreparedBy { assertEquals(200, get("/venues/${small.venueId.value}/seating-plans").status) }
+        val largeCount = statementsPreparedBy { assertEquals(200, get("/venues/${large.venueId.value}/seating-plans").status) }
+
+        // The venue lookup, the plans, and the seats of every plan in one query
+        assertEquals(3, smallCount)
+        assertEquals(smallCount, largeCount)
+    }
+
+    @Test
+    fun `a single venue, seating plan or event costs at most two statements`() {
+        val venue = aVenue()
+        val plan = aPlan(venue)
+        val event = anEvent()
+
+        assertEquals(1, statementsPreparedBy { assertEquals(200, get("/venues/${venue.venueId.value}").status) })
+        // The plan, then its seats
+        assertEquals(2, statementsPreparedBy { assertEquals(200, get("/seating-plans/${plan.planId.value}").status) })
+        assertEquals(1, statementsPreparedBy { assertEquals(200, get("/events/${event.eventId.value}").status) })
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /**
+     * Sends a GET, anonymous unless [bearer] is given, and checks the response against the OpenAPI document
+     * before returning it.
+     */
+    private fun get(uri: String, ifNoneMatch: String? = null, bearer: String? = null): MockHttpServletResponse {
+        val result =
+            mvc.get(uri) {
+                ifNoneMatch?.let { header(HttpHeaders.IF_NONE_MATCH, it) }
+                bearer?.let { header(HttpHeaders.AUTHORIZATION, "Bearer $it") }
+            }.andReturn()
+        val response = result.response
+        Contracts.catalogue.verifyResponse(
+            "GET",
+            result.request.requestURI.orEmpty(),
+            response.status,
+            response.contentType,
+            { response.getHeader(it) },
+            response.contentAsString,
+        )
+        return response
+    }
+
+    private fun aVenueWithId(id: String): Venue =
+        inTx { venuePort.create(Venue.create(VenueId(id), organiser, VenueDetails("Hall", "Turin", "Europe/Rome"))) }
+
+    /** Stores an event directly in [state]: the domain only creates events as DRAFT or PUBLISHED. */
+    private fun anEventWithId(id: String, state: EventPublicationState): Event {
+        val initial = if (state == EventPublicationState.ARCHIVED) EventPublicationState.DRAFT else state
+        val created =
+            inTx { eventPort.create(Event.create(EventId(id), organiser, EventDetails("Film", "Description", initial))) }
+        if (state != EventPublicationState.ARCHIVED) return created
+        return inTx { eventPort.save(created.copy(details = created.details.copy(publicationState = state))) }
+    }
+}

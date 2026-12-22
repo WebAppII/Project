@@ -27,6 +27,7 @@ import jakarta.persistence.EntityManagerFactory
 import org.hibernate.SessionFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.transaction.PlatformTransactionManager
@@ -55,6 +56,8 @@ import kotlin.test.fail
  *   cannot observe them (L22 slide 48). Isolation comes from unique identifiers per test.
  * - The background schedulers are pushed one hour away, so they do not claim outbox tasks or purge
  *   idempotency records while a test is looking at them.
+ * - MockMvc is configured here rather than in a subclass, so HTTP-level tests reuse the same context
+ *   and container instead of starting their own. Their bearer tokens come from [IntegrationTestTokens].
  */
 @SpringBootTest(
     properties = [
@@ -64,7 +67,8 @@ import kotlin.test.fail
         "logging.level.org.hibernate.engine.internal.StatisticalLoggingSessionEventListener=WARN",
     ],
 )
-@Import(TestcontainersConfiguration::class)
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration::class, IntegrationTestTokens::class)
 abstract class PostgresIntegrationTest {
     @Autowired
     protected lateinit var jdbc: JdbcTemplate
