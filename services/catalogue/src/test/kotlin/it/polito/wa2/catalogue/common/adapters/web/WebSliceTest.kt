@@ -193,7 +193,7 @@ abstract class WebSliceTest {
         val SEAT = PlanSeat("seat-1", "Main", "A", "1")
         val VENUE = Venue.create(VenueId("venue-1"), organiserId, VenueDetails("Hall", "Turin", "Europe/Rome"))
         val PLAN = SeatingPlan.create(PlanId("plan-1"), VENUE.venueId, 1, "Main", listOf(SEAT))
-        val EVENT = Event.create(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED))
+        val EVENT = Event(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED), version = 1)
         val CONFIGURATION =
             SessionConfiguration(
                 venueId = VENUE.venueId,

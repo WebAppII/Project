@@ -149,7 +149,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
         listOf("c", "a", "d", "b").forEach { suffix ->
             val state = if (suffix == "d") EventPublicationState.DRAFT else EventPublicationState.PUBLISHED
             inTx {
-                eventPort.create(Event.create(EventId("$prefix-$suffix"), organiser, EventDetails("Film", "-", state)))
+                eventPort.create(Event(EventId("$prefix-$suffix"), organiser, EventDetails("Film", "-", state), version = 1))
             }
         }
 

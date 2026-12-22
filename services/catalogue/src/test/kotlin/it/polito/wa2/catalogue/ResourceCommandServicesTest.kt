@@ -24,6 +24,7 @@ import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.events.application.EventCommandService
 import it.polito.wa2.catalogue.events.application.ports.EventPort
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
+import it.polito.wa2.catalogue.events.domain.NewEvent
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.events.domain.InvalidEventStateTransitionException
 import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanCommandService
@@ -93,11 +94,12 @@ class ResourceCommandServicesTest {
         private val service = EventCommandService(events, createdIds, commandRunner())
 
         @Test
-        fun `a created event gets a generated id and belongs to the caller`() {
-            val created = inTransaction { service.createEvent(owner, KEY, eventDetails) }
+        fun `a created event gets a generated id, belongs to the caller and is a draft`() {
+            val created = inTransaction { service.createEvent(owner, KEY, NewEvent("Film", "Description")) }
 
             assertEquals(EventId("evt-created"), created.value.eventId)
             assertEquals(organiser, created.value.organiserId)
+            assertEquals(EventPublicationState.DRAFT, created.value.details.publicationState)
             assertFalse(created.replayed)
         }
 

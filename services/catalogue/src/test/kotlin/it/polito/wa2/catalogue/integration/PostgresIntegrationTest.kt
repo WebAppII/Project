@@ -132,10 +132,11 @@ abstract class PostgresIntegrationTest {
     protected fun anEvent(title: String = "Film"): Event =
         inTx {
             eventPort.create(
-                Event.create(
+                Event(
                     EventId(uniqueId("evt")),
                     organiser,
                     EventDetails(title, "Description", EventPublicationState.PUBLISHED),
+                    version = 1,
                 ),
             )
         }

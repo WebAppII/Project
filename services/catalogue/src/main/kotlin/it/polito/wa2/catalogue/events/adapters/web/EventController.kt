@@ -14,6 +14,7 @@ import it.polito.wa2.catalogue.events.application.EventQueryService
 import it.polito.wa2.catalogue.events.domain.Event
 import it.polito.wa2.catalogue.events.domain.EventDetails
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.events.domain.NewEvent
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
@@ -35,7 +36,20 @@ import java.security.Principal
 import java.time.Duration
 
 /**
- * Request body of `POST /events` (`EventWriteRequest`).
+ * Request body of `POST /events` (`EventCreateRequest`). It has no publication state: every event starts as
+ * `DRAFT`, and a body that still sends one is rejected as an unknown field (L12).
+ */
+data class EventCreateRequestDto(
+    @field:NotBlank
+    val title: String,
+    val description: String,
+) {
+    fun toDomain() = NewEvent(title = title, description = description)
+}
+
+/**
+ * Request body of `PUT /events/{eventId}` (`EventWriteRequest`): the editable details and the publication
+ * state, whose moves the domain state machine checks.
  */
 data class EventWriteRequestDto(
     @field:NotBlank
@@ -162,14 +176,14 @@ class EventController(
     }
 
     /**
-     * Creates an event owned by the caller. Requires `Idempotency-Key`; a retry of a completed identical
-     * request returns the stored `201` response.
+     * Creates a `DRAFT` event owned by the caller; `PUT /events/{eventId}` publishes it. Requires
+     * `Idempotency-Key`; a retry of a completed identical request returns the stored `201` response.
      */
     @PostMapping("/events", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun createEvent(
         @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
-        @Valid @RequestBody body: EventWriteRequestDto,
+        @Valid @RequestBody body: EventCreateRequestDto,
         principal: Principal?,
     ): ResponseEntity<EventResponseDto> {
         ApiHeaders.validateVersion(apiVersion)

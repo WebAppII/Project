@@ -338,12 +338,7 @@ class CatalogueReadsHttpIntegrationTest : PostgresIntegrationTest() {
     private fun aVenueWithId(id: String): Venue =
         inTx { venuePort.create(Venue.create(VenueId(id), organiser, VenueDetails("Hall", "Turin", "Europe/Rome"))) }
 
-    /** Stores an event directly in [state]: the domain only creates events as DRAFT or PUBLISHED. */
-    private fun anEventWithId(id: String, state: EventPublicationState): Event {
-        val initial = if (state == EventPublicationState.ARCHIVED) EventPublicationState.DRAFT else state
-        val created =
-            inTx { eventPort.create(Event.create(EventId(id), organiser, EventDetails("Film", "Description", initial))) }
-        if (state != EventPublicationState.ARCHIVED) return created
-        return inTx { eventPort.save(created.copy(details = created.details.copy(publicationState = state))) }
-    }
+    /** Stores an event directly in [state]: the domain only creates events as DRAFT. */
+    private fun anEventWithId(id: String, state: EventPublicationState): Event =
+        inTx { eventPort.create(Event(EventId(id), organiser, EventDetails("Film", "Description", state), version = 1)) }
 }

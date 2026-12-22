@@ -10,6 +10,7 @@ import it.polito.wa2.catalogue.events.domain.Event
 import it.polito.wa2.catalogue.events.domain.EventDetails
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.events.domain.NewEvent
 import it.polito.wa2.catalogue.idempotency.application.IdempotentCommandRunner
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
 import org.springframework.stereotype.Service
@@ -26,17 +27,17 @@ class EventCommandService(
 ) {
 
     /**
-     * Creates an event owned by [caller], idempotently under [rawIdempotencyKey].
+     * Creates a `DRAFT` event owned by [caller], idempotently under [rawIdempotencyKey].
      */
     @Transactional
-    fun createEvent(caller: Caller, rawIdempotencyKey: String?, details: EventDetails): IdempotentResult<Event> {
+    fun createEvent(caller: Caller, rawIdempotencyKey: String?, newEvent: NewEvent): IdempotentResult<Event> {
         val scope = idempotentCommands.scope(caller.id, "POST:/events", rawIdempotencyKey)
-        return idempotentCommands.run(scope, idempotentCommands.fingerprint(details), Event::class) {
+        return idempotentCommands.run(scope, idempotentCommands.fingerprint(newEvent), Event::class) {
             eventPort.create(
                 Event.create(
                     eventId = EventId(idGenerator.newId("evt")),
                     organiserId = OrganiserId(caller.id),
-                    details = details
+                    newEvent = newEvent
                 )
             )
         }

@@ -48,7 +48,7 @@ internal val venue = Venue.create(venueId, organiser, VenueDetails("Hall", "Turi
 internal val seat = PlanSeat("seat-1", "Main", "A", "1")
 internal val plan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat))
 internal val eventDetails = EventDetails("Film", "Description", EventPublicationState.PUBLISHED)
-internal val event = Event.create(eventId, organiser, eventDetails)
+internal val event = Event(eventId, organiser, eventDetails, version = 1)
 internal val configuration = SessionConfiguration(
     venueId = venueId,
     planId = planId,

@@ -60,7 +60,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-use-case")
-                jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "Film", "description": "Description"}""")
             }.andExpect {
                 status { isEqualTo(status) }
                 content { contentType(MediaType.APPLICATION_PROBLEM_JSON) }
@@ -82,7 +82,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-500")
-                jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "Film", "description": "Description"}""")
             }.andExpect {
                 status { isInternalServerError() }
                 jsonPath("$.code") { value("internal_error") }
@@ -107,7 +107,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
-                jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "Film", "description": "Description"}""")
             }.andExpect {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_unavailable") }
@@ -129,7 +129,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
-                jsonBody("""{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "Film", "description": "Description"}""")
             }.andExpect {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_timeout") }
@@ -159,7 +159,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
-                jsonBody("""{"title": "Film", "description": "D", "publicationState": "PUBLISHED", "price": 10}""")
+                jsonBody("""{"title": "Film", "description": "D", "price": 10}""")
             }.andExpect {
                 status { isBadRequest() }
                 jsonPath("$.code") { value("malformed_request") }
@@ -172,7 +172,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
-                jsonBody("""{"title": 42, "description": "D", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": 42, "description": "D"}""")
             }.andExpect {
                 status { isBadRequest() }
                 jsonPath("$.code") { value("malformed_request") }
@@ -226,7 +226,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
-                jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D"}""")
             }.andExpect {
                 status { isPayloadTooLarge() }
                 jsonPath("$.code") { value("content_too_large") }
@@ -273,7 +273,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-invalid-body")
-                jsonBody("""{"title": "", "description": "D", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "", "description": "D"}""")
             }.andExpect {
                 status { isUnprocessableEntity() }
                 jsonPath("$.errors[0].field") { value("title") }
@@ -309,7 +309,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-too-large")
-                jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D", "publicationState": "PUBLISHED"}""")
+                jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D"}""")
             }.andExpect {
                 status { isPayloadTooLarge() }
                 jsonPath("$.requestId") { value("req-too-large") }

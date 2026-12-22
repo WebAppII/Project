@@ -31,10 +31,11 @@ class ResultSnapshotsTest {
     private val seat = PlanSeat("seat", "Main", "A", "1")
     private val plan = SeatingPlan.create(PlanId("plan"), venue.venueId, 1, "Main", listOf(seat))
     private val event =
-        Event.create(
+        Event(
             EventId("event"),
             organiserId,
             EventDetails("Film", "Description", EventPublicationState.PUBLISHED),
+            version = 1,
         )
     private val session =
         Session.createDraft(

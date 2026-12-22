@@ -76,15 +76,26 @@ data class Event(
 
     companion object {
         /**
-         * Creates a new event at version 1. An event starts as `DRAFT` or directly `PUBLISHED`:
-         * creating it already `ARCHIVED` is meaningless and rejected (HTTP 422).
+         * Creates a new event at version 1. Every event starts as `DRAFT`: the publication state is assigned
+         * by the service, not by the request that creates it (L12), and changes only through [replaceDetails].
          */
-        fun create(eventId: EventId, organiserId: OrganiserId, details: EventDetails): Event {
-            validate(details.publicationState != EventPublicationState.ARCHIVED) {
-                "A new event must be DRAFT or PUBLISHED, not ARCHIVED"
-            }
-            return Event(eventId, organiserId, details, version = 1)
-        }
+        fun create(eventId: EventId, organiserId: OrganiserId, newEvent: NewEvent): Event =
+            Event(
+                eventId = eventId,
+                organiserId = organiserId,
+                details = EventDetails(newEvent.title, newEvent.description, EventPublicationState.DRAFT),
+                version = 1,
+            )
+    }
+}
+
+/** What the organiser supplies to create an event: its details, without the publication state. */
+data class NewEvent(
+    val title: String,
+    val description: String
+) {
+    init {
+        validate(title.isNotBlank()) { "Event title must not be blank" }
     }
 }
 

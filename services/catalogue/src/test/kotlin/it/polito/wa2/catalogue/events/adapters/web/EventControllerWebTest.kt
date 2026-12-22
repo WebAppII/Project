@@ -16,6 +16,7 @@ import org.mockito.kotlin.whenever
 import it.polito.wa2.catalogue.events.domain.EventNotFoundException
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.events.domain.InvalidEventStateTransitionException
+import it.polito.wa2.catalogue.events.domain.NewEvent
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.get
@@ -26,6 +27,11 @@ import org.springframework.test.web.servlet.put
 class EventControllerWebTest : WebSliceTest() {
 
     private val validBody = """{"title": "Film", "description": "Description", "publicationState": "PUBLISHED"}"""
+
+    /** Body of `POST /events`: no publication state, every event starts as a draft. */
+    private val createBody = """{"title": "Film", "description": "Description"}"""
+
+    private val newEvent = NewEvent("Film", "Description")
 
     private val draft = EVENT.copy(details = EVENT.details.copy(publicationState = EventPublicationState.DRAFT))
 
@@ -198,13 +204,13 @@ class EventControllerWebTest : WebSliceTest() {
 
     @Test
     fun `creating an event answers 201 with its location, etag and representation`() {
-        whenever(eventCommands.createEvent(ORGANISER, IDEMPOTENCY_KEY, EVENT.details))
-            .thenReturn(IdempotentResult(EVENT, replayed = false))
+        whenever(eventCommands.createEvent(ORGANISER, IDEMPOTENCY_KEY, newEvent))
+            .thenReturn(IdempotentResult(draft, replayed = false))
 
         mvc.post("/events") {
             asOrganiser()
             idempotencyKey()
-            jsonBody(validBody)
+            jsonBody(createBody)
         }.andExpect {
             status { isCreated() }
             header {
@@ -215,20 +221,33 @@ class EventControllerWebTest : WebSliceTest() {
             jsonPath("$.eventId") { value("evt-1") }
             jsonPath("$.organiserId") { value("organiser-1") }
             jsonPath("$.title") { value("Film") }
-            jsonPath("$.publicationState") { value("PUBLISHED") }
+            jsonPath("$.publicationState") { value("DRAFT") }
             jsonPath("$.version") { value(1) }
         }
     }
 
     @Test
+    fun `the publication state is not accepted when creating an event`() {
+        mvc.post("/events") {
+            asOrganiser()
+            idempotencyKey()
+            jsonBody(validBody)
+        }.andExpect {
+            status { isBadRequest() }
+            jsonPath("$.code") { value("malformed_request") }
+        }
+        verifyNoInteractions(eventCommands)
+    }
+
+    @Test
     fun `an administrator token reaches the use case as an administrator caller`() {
-        whenever(eventCommands.createEvent(Caller("admin-1", true), IDEMPOTENCY_KEY, EVENT.details))
-            .thenReturn(IdempotentResult(EVENT, replayed = false))
+        whenever(eventCommands.createEvent(Caller("admin-1", true), IDEMPOTENCY_KEY, newEvent))
+            .thenReturn(IdempotentResult(draft, replayed = false))
 
         mvc.post("/events") {
             bearer(ADMIN_TOKEN)
             idempotencyKey()
-            jsonBody(validBody)
+            jsonBody(createBody)
         }.andExpect {
             status { isCreated() }
         }
@@ -236,9 +255,9 @@ class EventControllerWebTest : WebSliceTest() {
 
     @Test
     fun `invalid fields are all reported at once in the errors list`() {
-        mvc.post("/events") {
+        mvc.put("/events/{eventId}", "evt-1") {
             asOrganiser()
-            idempotencyKey()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
             jsonBody("""{"title": " ", "description": "Description", "publicationState": "LIVE"}""")
         }.andExpect {
             status { isUnprocessableEntity() }
@@ -250,12 +269,25 @@ class EventControllerWebTest : WebSliceTest() {
     }
 
     @Test
+    fun `a blank title is refused when creating an event`() {
+        mvc.post("/events") {
+            asOrganiser()
+            idempotencyKey()
+            jsonBody("""{"title": " ", "description": "Description"}""")
+        }.andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.errors[*].field") { value(containsInAnyOrder("title")) }
+        }
+        verifyNoInteractions(eventCommands)
+    }
+
+    @Test
     fun `an unsupported API version is rejected before reaching the use case`() {
         mvc.post("/events") {
             asOrganiser()
             idempotencyKey()
             header("X-API-Version", "2.0")
-            jsonBody(validBody)
+            jsonBody(createBody)
         }.andExpect {
             status { isBadRequest() }
             jsonPath("$.code") { value("unsupported_api_version") }

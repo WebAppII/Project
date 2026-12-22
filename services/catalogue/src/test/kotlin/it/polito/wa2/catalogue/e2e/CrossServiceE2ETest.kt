@@ -339,12 +339,25 @@ class CrossServiceE2ETest {
                 mapOf(
                     "title" to "E2E Festival $suffix",
                     "description" to "Cross-service test",
-                    "publicationState" to "PUBLISHED",
                 ),
                 idempotencyKey = UUID.randomUUID().toString(),
             )
         assertEquals(201, event.statusCode(), event.body())
         val eventId = text(json(event)["eventId"])
+        // Every event is created as a draft: publishing it is a replacement of its publication state
+        val publishedEvent =
+            send(
+                "PUT",
+                "$catalogueUrl/events/$eventId",
+                organiserToken,
+                mapOf(
+                    "title" to "E2E Festival $suffix",
+                    "description" to "Cross-service test",
+                    "publicationState" to "PUBLISHED",
+                ),
+                ifMatch = event.headers().firstValue("etag").orElseThrow(),
+            )
+        assertEquals(200, publishedEvent.statusCode(), publishedEvent.body())
         val session =
             send(
                 "POST",
