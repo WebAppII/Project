@@ -24,7 +24,18 @@ value class SessionId(
     }
 }
 
-/** Lifecycle state of a scheduled event session (L05). */
+/**
+ * Lifecycle state of a scheduled event session (L05):
+ *
+ * ```
+ * DRAFT ──> PROVISIONING ──> READY
+ *              │    ▲
+ *              ▼    │
+ *             FAILED
+ * ```
+ *
+ * A [Session] changes state only through its transition methods; there is no way to set a state directly.
+ */
 sealed class SessionStatus(
     val name: String,
 ) {
@@ -36,8 +47,6 @@ sealed class SessionStatus(
 
     object FAILED : SessionStatus("FAILED")
 
-    object CANCELLED : SessionStatus("CANCELLED")
-
     override fun toString(): String = name
 
     companion object {
@@ -47,7 +56,6 @@ sealed class SessionStatus(
                 "PROVISIONING" -> PROVISIONING
                 "READY" -> READY
                 "FAILED" -> FAILED
-                "CANCELLED" -> CANCELLED
                 else -> throw IllegalArgumentException("Unknown session status '$name'")
             }
     }
@@ -179,8 +187,16 @@ data class SessionConfiguration(
             ?.key
 }
 
-/** Domain aggregate representing a scheduled event session and its pricing configuration. */
-data class Session(
+/**
+ * Domain aggregate representing a scheduled event session and its pricing configuration.
+ *
+ * The constructor and `copy` are private, so an illegal transition cannot be written (L01, L05): a new session
+ * comes from [createDraft], a stored one from [restore], and every change goes through [reconfigure] or a
+ * transition method ([startProvisioning], [markReady], [markProvisioningFailed]), each of which checks the
+ * current state.
+ */
+@ConsistentCopyVisibility
+data class Session private constructor(
     val sessionId: SessionId,
     val eventId: EventId,
     val organiserId: OrganiserId,
@@ -294,6 +310,48 @@ data class Session(
                 .atZoneSameInstant(venue.zoneId)
                 .toLocalDateTime()
                 .format(LOCAL_START_FORMAT)
+
+        /**
+         * Rebuilds a session that was already stored, exactly as it was saved: for the persistence and
+         * idempotency adapters, never to change the state of a session. Every argument comes from a session
+         * that went through [createDraft] and the transition methods.
+         */
+        fun restore(
+            sessionId: SessionId,
+            eventId: EventId,
+            organiserId: OrganiserId,
+            venueId: VenueId,
+            planId: PlanId,
+            state: SessionStatus,
+            startsAt: Instant,
+            endsAt: Instant?,
+            timeZone: String,
+            startsLocal: String,
+            salesOpenAt: Instant,
+            salesCloseAt: Instant,
+            priceTiers: List<PriceTier>,
+            seatPrices: List<SeatPrice>,
+            configurationVersion: Long,
+            version: Long,
+        ): Session =
+            Session(
+                sessionId = sessionId,
+                eventId = eventId,
+                organiserId = organiserId,
+                venueId = venueId,
+                planId = planId,
+                state = state,
+                startsAt = startsAt,
+                endsAt = endsAt,
+                timeZone = timeZone,
+                startsLocal = startsLocal,
+                salesOpenAt = salesOpenAt,
+                salesCloseAt = salesCloseAt,
+                priceTiers = priceTiers,
+                seatPrices = seatPrices,
+                configurationVersion = configurationVersion,
+                version = version,
+            )
 
         /**
          * Creates a `DRAFT` session of [eventId] at version 1, after validating [configuration]

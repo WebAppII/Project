@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import com.jayway.jsonpath.JsonPath
 import it.polito.wa2.catalogue.common.adapters.web.WebSliceTest
 import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
@@ -153,7 +154,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `publishing a session passes the version of If-Match and answers 202`() {
-        val provisioning = SESSION.startProvisioning().copy(version = 2)
+        val provisioning = SESSION.startProvisioning().restoredWith(version = 2)
         whenever(sessionPublications.publishSession(ORGANISER, SESSION.sessionId, IDEMPOTENCY_KEY, 1L, "req-publish-1"))
             .thenReturn(IdempotentResult(provisioning, replayed = false))
 
@@ -296,7 +297,7 @@ class SessionControllerWebTest : WebSliceTest() {
     @Test
     fun `replacing a draft session passes the version of If-Match and answers 200`() {
         whenever(sessionCommands.replaceSession(ORGANISER, SESSION.sessionId, 1L, CONFIGURATION))
-            .thenReturn(SESSION.copy(version = 2))
+            .thenReturn(SESSION.restoredWith(version = 2))
 
         mvc.put("/sessions/{sessionId}", "ses-1") {
             asOrganiser()

@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.adapters.http.inventory
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -92,7 +93,7 @@ class InventoryOrdersHttpAdapterTest {
             adapter.provisionSessionInventory(session, emptyList())
         }
         val unknownTierSession =
-            session.copy(
+            session.restoredWith(
                 seatPrices = listOf(SeatPrice("seat-1", "missing-tier")),
             )
         assertFailsWith<IllegalStateException> {

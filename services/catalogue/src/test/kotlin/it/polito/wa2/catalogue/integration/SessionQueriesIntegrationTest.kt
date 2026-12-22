@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.integration
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.sessions.domain.Money
 import it.polito.wa2.catalogue.sessions.domain.PriceTier
@@ -54,7 +55,7 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
 
         inTx {
             sessionPort.save(
-                session.copy(
+                session.restoredWith(
                     priceTiers = listOf(
                         PriceTier("premium", "Premium", Money.parseEur("18.00")),
                         PriceTier("vip", "VIP", Money.parseEur("30.00"))

@@ -1294,7 +1294,7 @@ components:
         state:
           {
             type: string,
-            enum: [DRAFT, PROVISIONING, READY, FAILED, CANCELLED],
+            enum: [DRAFT, PROVISIONING, READY, FAILED],
           }
         version: { type: integer, minimum: 1 }
       required:

@@ -137,7 +137,7 @@ class SessionTest {
     @Test
     fun `a session that left the draft state cannot be reconfigured`() {
         assertFailsWith<SessionNotEditableException> {
-            draft.copy(state = SessionStatus.READY).reconfigure(configuration(), venue, plan)
+            draft.restoredWith(state = SessionStatus.READY).reconfigure(configuration(), venue, plan)
         }
     }
 
@@ -153,14 +153,14 @@ class SessionTest {
     @ValueSource(strings = ["DRAFT", "FAILED"])
     fun `provisioning starts from a draft or after a failure`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertEquals(SessionStatus.PROVISIONING, draft.copy(state = from).startProvisioning().state)
+        assertEquals(SessionStatus.PROVISIONING, draft.restoredWith(state = from).startProvisioning().state)
     }
 
     @ParameterizedTest(name = "from {0}")
-    @ValueSource(strings = ["PROVISIONING", "READY", "CANCELLED"])
+    @ValueSource(strings = ["PROVISIONING", "READY"])
     fun `provisioning cannot start from any other state`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).startProvisioning() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).startProvisioning() }
     }
 
     @Test
@@ -172,11 +172,11 @@ class SessionTest {
     }
 
     @ParameterizedTest(name = "from {0}")
-    @ValueSource(strings = ["DRAFT", "READY", "FAILED", "CANCELLED"])
+    @ValueSource(strings = ["DRAFT", "READY", "FAILED"])
     fun `only a provisioning session becomes ready or failed`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markReady() }
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markProvisioningFailed() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markReady() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markProvisioningFailed() }
     }
 
     companion object {
@@ -199,14 +199,14 @@ class SessionTest {
         @JvmStatic
         fun versionsBelowOne(): List<Arguments> =
             listOf<Pair<String, Session.() -> Session>>(
-                "configuration version 0" to { copy(configurationVersion = 0) },
-                "version 0" to { copy(version = 0) },
+                "configuration version 0" to { restoredWith(configurationVersion = 0) },
+                "version 0" to { restoredWith(version = 0) },
             ).map { (case, change) -> arguments(named(case, change)) }
 
         /** Every session state with every event state, a missing event included. */
         @JvmStatic
         fun visibilityCases(): List<Arguments> =
-            listOf("DRAFT", "PROVISIONING", "READY", "FAILED", "CANCELLED").flatMap { sessionState ->
+            listOf("DRAFT", "PROVISIONING", "READY", "FAILED").flatMap { sessionState ->
                 (EventPublicationState.entries + listOf(null)).map { eventState -> arguments(sessionState, eventState) }
             }
     }
@@ -217,9 +217,9 @@ class SessionTest {
         sessionState: String,
         eventState: EventPublicationState?,
     ) {
-        // Only one of the 20 combinations is public
+        // Only one of the 16 combinations is public
         val expected = sessionState == "READY" && eventState == EventPublicationState.PUBLISHED
 
-        assertEquals(expected, draft.copy(state = SessionStatus.fromName(sessionState)).isPublic(eventState))
+        assertEquals(expected, draft.restoredWith(state = SessionStatus.fromName(sessionState)).isPublic(eventState))
     }
 }

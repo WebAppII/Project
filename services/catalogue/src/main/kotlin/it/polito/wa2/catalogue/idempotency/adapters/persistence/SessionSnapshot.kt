@@ -48,7 +48,7 @@ data class SessionSnapshot(
     )
 
     fun toDomain(): Session =
-        Session(
+        Session.restore(
             sessionId = SessionId(sessionId),
             eventId = EventId(eventId),
             organiserId = OrganiserId(organiserId),

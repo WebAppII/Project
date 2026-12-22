@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.application
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.application.ForbiddenOperationException
 import it.polito.wa2.catalogue.common.application.KEY
@@ -84,7 +85,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus
  * point of a test are verified.
  */
 class SessionServicesTest {
-    private val provisioningSession = draftSession.copy(state = SessionStatus.PROVISIONING)
+    private val provisioningSession = draftSession.restoredWith(state = SessionStatus.PROVISIONING)
 
     // ---------------------------------------------------------------- creation and replacement
 
@@ -179,7 +180,7 @@ class SessionServicesTest {
 
         @Test
         fun `another organiser cannot replace a public session`() {
-            whenever(sessions.findById(sessionId)).thenReturn(draftSession.copy(state = SessionStatus.READY))
+            whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
             whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
 
             assertFailsWith<ForbiddenOperationException> { service.replaceSession(stranger, sessionId, 1, configuration) }
@@ -204,7 +205,7 @@ class SessionServicesTest {
 
         @Test
         fun `a session that left the draft state cannot be replaced`() {
-            whenever(sessions.findById(sessionId)).thenReturn(draftSession.copy(state = SessionStatus.READY))
+            whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
 
             assertFailsWith<SessionNotEditableException> { service.replaceSession(owner, sessionId, 1, configuration) }
         }
@@ -285,7 +286,7 @@ class SessionServicesTest {
 
         @Test
         fun `another organiser cannot publish a public session`() {
-            storedSession(draftSession.copy(state = SessionStatus.READY))
+            storedSession(draftSession.restoredWith(state = SessionStatus.READY))
 
             assertFailsWith<ForbiddenOperationException> { publish(caller = stranger) }
         }
@@ -311,14 +312,14 @@ class SessionServicesTest {
 
         @Test
         fun `a session without price tiers cannot be published`() {
-            storedSession(draftSession.copy(priceTiers = emptyList()))
+            storedSession(draftSession.restoredWith(priceTiers = emptyList()))
 
             assertFailsWith<SessionValidationException> { publish() }
         }
 
         @Test
         fun `a session without seat prices cannot be published`() {
-            storedSession(draftSession.copy(seatPrices = emptyList()))
+            storedSession(draftSession.restoredWith(seatPrices = emptyList()))
 
             assertFailsWith<SessionValidationException> { publish() }
         }
@@ -536,7 +537,7 @@ class SessionServicesTest {
 
     @Nested
     inner class Queries {
-        private val readySession = draftSession.copy(state = SessionStatus.READY)
+        private val readySession = draftSession.restoredWith(state = SessionStatus.READY)
         private val sessions = mock<SessionPort>().also { whenever(it.findById(sessionId)).thenReturn(draftSession) }
         private val events =
             mock<EventPort>().also {
@@ -600,8 +601,8 @@ class SessionServicesTest {
             whenever(sessions.findByEventAndStateAfter(eventId, SessionStatus.READY, key, 3)).thenReturn(
                 listOf(
                     readySession,
-                    readySession.copy(sessionId = SessionId("session-2")),
-                    readySession.copy(sessionId = SessionId("session-3")),
+                    readySession.restoredWith(sessionId = SessionId("session-2")),
+                    readySession.restoredWith(sessionId = SessionId("session-3")),
                 ),
             )
 

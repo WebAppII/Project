@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.integration
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
 import it.polito.wa2.catalogue.common.domain.EventId
@@ -136,7 +137,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
             inTx { venuePort.save(venue.copy(venueId = VenueId(uniqueId("ven")))) }
         }
         assertFailsWith<SessionNotFoundException> {
-            inTx { sessionPort.save(session.copy(sessionId = SessionId(uniqueId("ses")))) }
+            inTx { sessionPort.save(session.restoredWith(sessionId = SessionId(uniqueId("ses")))) }
         }
     }
 
