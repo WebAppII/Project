@@ -39,5 +39,8 @@ class SessionProvisioningOutboxEntity(
     val createdAt: Instant,
 
     @Column(name = "updated_at", nullable = false)
-    var updatedAt: Instant
+    var updatedAt: Instant,
+
+    @Column(name = "correlation_id")
+    var correlationId: String? = null
 )

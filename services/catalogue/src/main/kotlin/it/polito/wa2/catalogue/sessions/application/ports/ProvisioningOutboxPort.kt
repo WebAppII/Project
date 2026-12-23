@@ -12,19 +12,26 @@ enum class OutboxStatus {
 
 /**
  * Claimed outbox work item handed off to the background provisioning worker.
+ *
+ * [correlationId] is the id of the request that enqueued the task, or `null` when it is unknown
+ * (rows written before it was recorded).
  */
 data class ProvisioningOutboxTask(
     val outboxId: String,
     val sessionId: SessionId,
     val attemptCount: Int,
+    val correlationId: String?,
 )
 
 /**
  * Outbound persistence port for enqueuing, claiming, and updating session provisioning outbox tasks.
  */
 interface ProvisioningOutboxPort {
-    /** Enqueues or resets a `PENDING` provisioning outbox task for [sessionId]. */
-    fun enqueuePending(sessionId: SessionId)
+    /**
+     * Enqueues or resets a `PENDING` provisioning outbox task for [sessionId], recording the
+     * [correlationId] of the enqueuing request so that background attempts can be traced back to it (L25).
+     */
+    fun enqueuePending(sessionId: SessionId, correlationId: String?)
 
     /**
      * Claims the next eligible task and marks it as `IN_PROGRESS` under a time-limited lease.

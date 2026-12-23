@@ -3,8 +3,10 @@ package it.polito.wa2.catalogue.sessions.domain
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.common.domain.validate
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.venues.domain.Venue
 import java.math.BigDecimal
@@ -23,7 +25,18 @@ value class SessionId(
     }
 }
 
-/** Lifecycle state of a scheduled event session (L05). */
+/**
+ * Lifecycle state of a scheduled event session (L05):
+ *
+ * ```
+ * DRAFT ──> PROVISIONING ──> READY
+ *              │    ▲
+ *              ▼    │
+ *             FAILED
+ * ```
+ *
+ * A [Session] changes state only through its transition methods; there is no way to set a state directly.
+ */
 sealed class SessionStatus(
     val name: String,
 ) {
@@ -35,8 +48,6 @@ sealed class SessionStatus(
 
     object FAILED : SessionStatus("FAILED")
 
-    object CANCELLED : SessionStatus("CANCELLED")
-
     override fun toString(): String = name
 
     companion object {
@@ -46,9 +57,34 @@ sealed class SessionStatus(
                 "PROVISIONING" -> PROVISIONING
                 "READY" -> READY
                 "FAILED" -> FAILED
-                "CANCELLED" -> CANCELLED
                 else -> throw IllegalArgumentException("Unknown session status '$name'")
             }
+    }
+}
+
+/** ISO 4217 code of the currency of a price: the catalogue sells in EUR only. */
+@JvmInline
+value class Currency(
+    val code: String,
+) {
+    init {
+        validate(code in SUPPORTED) { "Unsupported currency: $code" }
+    }
+
+    companion object {
+        private val SUPPORTED = setOf("EUR")
+
+        val EUR = Currency("EUR")
+    }
+}
+
+/** Strongly-typed identifier for a price tier, unique within its session. */
+@JvmInline
+value class PriceTierId(
+    val value: String,
+) {
+    init {
+        require(value.isNotBlank()) { "priceTierId must not be blank" }
     }
 }
 
@@ -57,11 +93,10 @@ sealed class SessionStatus(
  */
 data class Money(
     val amount: BigDecimal,
-    val currency: String = "EUR",
+    val currency: Currency = Currency.EUR,
 ) {
     init {
         validate(amount >= BigDecimal.ZERO) { "Money amount must be non-negative" }
-        validate(currency == "EUR") { "Unsupported currency: $currency" }
     }
 
     /** Returns the amount formatted as a plain decimal string with two fractional digits. */
@@ -71,7 +106,7 @@ data class Money(
         /** Parses a decimal string matching `^(0|[1-9][0-9]*)\.[0-9]{2}$` into a [Money] instance. */
         fun parseEur(
             rawAmount: String,
-            currency: String = "EUR",
+            currency: Currency = Currency.EUR,
         ): Money {
             val regex = Regex("^(0|[1-9][0-9]*)\\.[0-9]{2}$")
             validate(regex.matches(rawAmount)) { "Invalid monetary amount format: $rawAmount" }
@@ -82,26 +117,20 @@ data class Money(
 
 /** Named price tier within a session. */
 data class PriceTier(
-    val priceTierId: String,
+    val priceTierId: PriceTierId,
     val name: String,
     val price: Money,
 ) {
     init {
-        validate(priceTierId.isNotBlank()) { "priceTierId must not be blank" }
         validate(name.isNotBlank()) { "Price tier name must not be blank" }
     }
 }
 
 /** Assignment of a physical seat to a price tier for a session. */
 data class SeatPrice(
-    val seatId: String,
-    val priceTierId: String,
-) {
-    init {
-        validate(seatId.isNotBlank()) { "seatId must not be blank" }
-        validate(priceTierId.isNotBlank()) { "priceTierId must not be blank" }
-    }
-}
+    val seatId: SeatId,
+    val priceTierId: PriceTierId,
+)
 
 /**
  * Editable configuration of a draft session, as supplied by the organiser.
@@ -144,28 +173,28 @@ data class SessionConfiguration(
         validate(!salesCloseAt.isAfter(startsAt.toInstant())) { "salesCloseAt must not be later than startsAt" }
 
         validate(priceTiers.isNotEmpty()) { "At least one price tier is required" }
-        firstDuplicate(priceTiers.map { it.priceTierId })?.let { duplicate ->
+        firstDuplicate(priceTiers.map { it.priceTierId.value })?.let { duplicate ->
             validate(false) { "Price tier id '$duplicate' appears more than once" }
         }
         validate(seatPrices.isNotEmpty()) { "At least one seat price assignment is required" }
-        firstDuplicate(seatPrices.map { it.seatId })?.let { duplicate ->
+        firstDuplicate(seatPrices.map { it.seatId.value })?.let { duplicate ->
             validate(false) { "Seat '$duplicate' is assigned more than once" }
         }
 
         val tierIds = priceTiers.map { it.priceTierId }.toSet()
         seatPrices.firstOrNull { it.priceTierId !in tierIds }?.let { assignment ->
             validate(false) {
-                "Seat '${assignment.seatId}' references unknown price tier '${assignment.priceTierId}'"
+                "Seat '${assignment.seatId.value}' references unknown price tier '${assignment.priceTierId.value}'"
             }
         }
 
         val planSeatIds = plan.seats.map { it.seatId }.toSet()
         val assignedSeatIds = seatPrices.map { it.seatId }.toSet()
         (assignedSeatIds - planSeatIds).firstOrNull()?.let { unknown ->
-            validate(false) { "Seat '$unknown' does not belong to seating plan '${planId.value}'" }
+            validate(false) { "Seat '${unknown.value}' does not belong to seating plan '${planId.value}'" }
         }
         (planSeatIds - assignedSeatIds).firstOrNull()?.let { missing ->
-            validate(false) { "Seat '$missing' of seating plan '${planId.value}' has no price tier" }
+            validate(false) { "Seat '${missing.value}' of seating plan '${planId.value}' has no price tier" }
         }
     }
 
@@ -178,8 +207,16 @@ data class SessionConfiguration(
             ?.key
 }
 
-/** Domain aggregate representing a scheduled event session and its pricing configuration. */
-data class Session(
+/**
+ * Domain aggregate representing a scheduled event session and its pricing configuration.
+ *
+ * The constructor and `copy` are private, so an illegal transition cannot be written (L01, L05): a new session
+ * comes from [createDraft], a stored one from [restore], and every change goes through [reconfigure] or a
+ * transition method ([startProvisioning], [markReady], [markProvisioningFailed]), each of which checks the
+ * current state.
+ */
+@ConsistentCopyVisibility
+data class Session private constructor(
     val sessionId: SessionId,
     val eventId: EventId,
     val organiserId: OrganiserId,
@@ -205,6 +242,15 @@ data class Session(
         require(configurationVersion >= 1) { "configurationVersion must be >= 1" }
         require(version >= 1) { "version must be >= 1" }
     }
+
+    /**
+     * Whether this session is public, given the publication state of its event ([eventState], `null` if the
+     * event is missing): `READY` and belonging to a `PUBLISHED` event. The single definition used by the reads
+     * (who may see a session, which responses may be cached) and by the writes (whether a caller who does not
+     * own it gets 403 or 404, L24).
+     */
+    fun isPublic(eventState: EventPublicationState?): Boolean =
+        state == SessionStatus.READY && eventState == EventPublicationState.PUBLISHED
 
     /**
      * Replaces the configuration of a `DRAFT` session after validating it against [venue] and [plan].
@@ -235,8 +281,8 @@ data class Session(
             startsLocal = localStart(configuration, venue),
             salesOpenAt = configuration.salesOpenAt,
             salesCloseAt = configuration.salesCloseAt,
-            priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
-            seatPrices = configuration.seatPrices.sortedBy { it.seatId },
+            priceTiers = configuration.priceTiers.sortedBy { it.priceTierId.value },
+            seatPrices = configuration.seatPrices.sortedBy { it.seatId.value },
         ).let { updated ->
             if (updated == this) updated else updated.copy(configurationVersion = configurationVersion + 1)
         }
@@ -286,6 +332,48 @@ data class Session(
                 .format(LOCAL_START_FORMAT)
 
         /**
+         * Rebuilds a session that was already stored, exactly as it was saved: for the persistence and
+         * idempotency adapters, never to change the state of a session. Every argument comes from a session
+         * that went through [createDraft] and the transition methods.
+         */
+        fun restore(
+            sessionId: SessionId,
+            eventId: EventId,
+            organiserId: OrganiserId,
+            venueId: VenueId,
+            planId: PlanId,
+            state: SessionStatus,
+            startsAt: Instant,
+            endsAt: Instant?,
+            timeZone: String,
+            startsLocal: String,
+            salesOpenAt: Instant,
+            salesCloseAt: Instant,
+            priceTiers: List<PriceTier>,
+            seatPrices: List<SeatPrice>,
+            configurationVersion: Long,
+            version: Long,
+        ): Session =
+            Session(
+                sessionId = sessionId,
+                eventId = eventId,
+                organiserId = organiserId,
+                venueId = venueId,
+                planId = planId,
+                state = state,
+                startsAt = startsAt,
+                endsAt = endsAt,
+                timeZone = timeZone,
+                startsLocal = startsLocal,
+                salesOpenAt = salesOpenAt,
+                salesCloseAt = salesCloseAt,
+                priceTiers = priceTiers,
+                seatPrices = seatPrices,
+                configurationVersion = configurationVersion,
+                version = version,
+            )
+
+        /**
          * Creates a `DRAFT` session of [eventId] at version 1, after validating [configuration]
          * against the selected [venue] and [plan]. The time zone and local start are derived from the venue.
          */
@@ -312,8 +400,8 @@ data class Session(
                 startsLocal = localStart(configuration, venue),
                 salesOpenAt = configuration.salesOpenAt,
                 salesCloseAt = configuration.salesCloseAt,
-                priceTiers = configuration.priceTiers.sortedBy { it.priceTierId },
-                seatPrices = configuration.seatPrices.sortedBy { it.seatId },
+                priceTiers = configuration.priceTiers.sortedBy { it.priceTierId.value },
+                seatPrices = configuration.seatPrices.sortedBy { it.seatId.value },
                 configurationVersion = 1,
                 version = 1,
             )

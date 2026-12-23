@@ -38,11 +38,14 @@ class SessionPublicationService(
      * Validates `Idempotency-Key`, replays the prior outcome when present, or atomically transitions
      * the session to `PROVISIONING`, enqueues an outbox task, and records the outcome under the key.
      *
-     * Only the session owner or an administrator may publish; otherwise `ForbiddenOperationException`.
+     * Only the session owner or an administrator may publish. Anyone else gets `SessionNotFoundException`
+     * for a session that is not public, and `ForbiddenOperationException` for a public one.
      *
      * @param caller identity of the caller; idempotency keys are scoped to it.
      * @param expectedVersion the version the client expects (from `If-Match`); a mismatch throws
      * [ConcurrentModificationException].
+     * @param correlationId id of the current request, stored with the outbox task so that the
+     * background provisioning keeps it (L25, L28); `null` when the request has none.
      */
     @Transactional
     fun publishSession(
@@ -50,6 +53,7 @@ class SessionPublicationService(
         sessionId: SessionId,
         rawIdempotencyKey: String?,
         expectedVersion: Long,
+        correlationId: String?,
     ): IdempotentResult<Session> {
         val scope =
             idempotentCommands.scope(
@@ -68,7 +72,7 @@ class SessionPublicationService(
         val current =
             sessionPort.findById(sessionId)
                 ?: throw SessionNotFoundException(sessionId)
-        caller.ensureCanManage(current.organiserId) { "session '${sessionId.value}'" }
+        ensureCanManageSession(caller, current, eventPort)
 
         if (current.version != expectedVersion) {
             throw ConcurrentModificationException(
@@ -88,7 +92,7 @@ class SessionPublicationService(
                 }
                 throw ex
             }
-        outboxPort.enqueuePending(sessionId)
+        outboxPort.enqueuePending(sessionId, correlationId)
         idempotencyPort.saveResult(scope, requestHash, savedSession, validSince)
         return IdempotentResult(savedSession, replayed = false)
     }

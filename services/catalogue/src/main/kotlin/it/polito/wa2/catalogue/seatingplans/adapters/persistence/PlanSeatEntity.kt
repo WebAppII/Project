@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.seatingplans.adapters.persistence
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
@@ -36,7 +37,7 @@ class PlanSeatEntity(
     val number: String,
 ) {
     /** Converts this JPA entity into a [PlanSeat] domain value object. */
-    fun toDomain(): PlanSeat = PlanSeat(seatId = seatId, sector = sector, row = row, number = number)
+    fun toDomain(): PlanSeat = PlanSeat(seatId = SeatId(seatId), sector = sector, row = row, number = number)
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

@@ -1,26 +1,41 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
+import com.jayway.jsonpath.JsonPath
 import it.polito.wa2.catalogue.common.adapters.web.WebSliceTest
+import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
+import it.polito.wa2.catalogue.common.domain.Page
+import it.polito.wa2.catalogue.events.domain.EventNotFoundException
 import it.polito.wa2.catalogue.idempotency.application.IdempotentResult
+import it.polito.wa2.catalogue.sessions.application.VisibleSession
 import it.polito.wa2.catalogue.sessions.domain.SessionId
+import it.polito.wa2.catalogue.sessions.domain.SessionNotEditableException
 import it.polito.wa2.catalogue.sessions.domain.SessionNotFoundException
+import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
+import it.polito.wa2.catalogue.sessions.domain.SessionStatus
+import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.nullValue
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.test.web.servlet.put
 
-/** `GET /sessions/{id}`, `POST /events/{eventId}/sessions` and `POST /sessions/{id}/publication` through Spring MVC. */
+/**
+ * `GET /sessions/{id}`, `GET /events/{eventId}/sessions`, `POST /events/{eventId}/sessions`,
+ * `PUT /sessions/{id}` and `POST /sessions/{id}/publication` through Spring MVC.
+ */
 class SessionControllerWebTest : WebSliceTest() {
 
     // ---------------------------------------------------------------- reading
 
     @Test
     fun `an anonymous caller reads a public session with a cacheable representation`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(true)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(VisibleSession(SESSION, isPublic = true))
 
         mvc.get("/sessions/{sessionId}", "ses-1").andExpect {
             status { isOk() }
@@ -39,8 +54,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `a session that is not public is never cached`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, ORGANISER)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(false)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, ORGANISER)).thenReturn(VisibleSession(SESSION, isPublic = false))
 
         mvc.get("/sessions/{sessionId}", "ses-1") { asOrganiser() }.andExpect {
             status { isOk() }
@@ -50,8 +64,7 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `a conditional read with the current etag answers 304 without a body`() {
-        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(SESSION)
-        whenever(sessionQueries.isPublic(SESSION)).thenReturn(true)
+        whenever(sessionQueries.getVisibleSession(SESSION.sessionId, null)).thenReturn(VisibleSession(SESSION, isPublic = true))
 
         mvc.get("/sessions/{sessionId}", "ses-1") {
             header(HttpHeaders.IF_NONE_MATCH, "\"1\"")
@@ -141,14 +154,16 @@ class SessionControllerWebTest : WebSliceTest() {
 
     @Test
     fun `publishing a session passes the version of If-Match and answers 202`() {
-        val provisioning = SESSION.startProvisioning().copy(version = 2)
-        whenever(sessionPublications.publishSession(ORGANISER, SESSION.sessionId, IDEMPOTENCY_KEY, 1L))
+        val provisioning = SESSION.startProvisioning().restoredWith(version = 2)
+        whenever(sessionPublications.publishSession(ORGANISER, SESSION.sessionId, IDEMPOTENCY_KEY, 1L, "req-publish-1"))
             .thenReturn(IdempotentResult(provisioning, replayed = false))
 
         mvc.post("/sessions/{sessionId}/publication", "ses-1") {
             asOrganiser()
             idempotencyKey()
             header(HttpHeaders.IF_MATCH, "\"1\"")
+            // The correlation id of the request is handed to the publication, which stores it with the outbox task
+            header("X-Request-Id", "req-publish-1")
         }.andExpect {
             status { isAccepted() }
             header {
@@ -182,5 +197,173 @@ class SessionControllerWebTest : WebSliceTest() {
             jsonPath("$.code") { value("precondition_failed") }
         }
         verifyNoInteractions(sessionPublications)
+    }
+
+    // ---------------------------------------------------------------- listing
+
+    private val nextKey = SessionPageKey(SESSION.startsAt, SESSION.sessionId)
+
+    @Test
+    fun `the first page of sessions uses the default limit and ends with a null cursor`() {
+        whenever(sessionQueries.listPublicSessions(EVENT.eventId, null, 50)).thenReturn(Page(listOf(SESSION), null))
+
+        mvc.get("/events/{eventId}/sessions", "evt-1").andExpect {
+            status { isOk() }
+            header { string(HttpHeaders.CACHE_CONTROL, "max-age=60, public") }
+            jsonPath("$.items[0].sessionId") { value("ses-1") }
+            jsonPath("$.limit") { value(50) }
+            // Present and null on the last page, as SessionPage requires
+            jsonPath("$.nextCursor") { value(nullValue()) }
+        }
+    }
+
+    @Test
+    fun `a limit above the maximum is reduced to 100`() {
+        whenever(sessionQueries.listPublicSessions(EVENT.eventId, null, 100)).thenReturn(Page(emptyList(), null))
+
+        mvc.get("/events/{eventId}/sessions?limit=5000000000", "evt-1").andExpect {
+            status { isOk() }
+            jsonPath("$.limit") { value(100) }
+            jsonPath("$.items") { isEmpty() }
+        }
+    }
+
+    @Test
+    fun `the cursor of a page leads to the key of the next one`() {
+        whenever(sessionQueries.listPublicSessions(EVENT.eventId, null, 1)).thenReturn(Page(listOf(SESSION), nextKey))
+        whenever(sessionQueries.listPublicSessions(EVENT.eventId, nextKey, 1)).thenReturn(Page(emptyList(), null))
+
+        val cursor =
+            JsonPath.read<String>(
+                mvc.get("/events/{eventId}/sessions?limit=1", "evt-1")
+                    .andExpect { status { isOk() } }
+                    .andReturn().response.contentAsString,
+                "$.nextCursor",
+            )
+
+        // Opaque: neither the instant nor the id is readable in the cursor
+        assertFalse("ses-1" in cursor || "2027" in cursor, "cursor leaks its key: $cursor")
+        mvc.get("/events/{eventId}/sessions?limit=1&cursor={cursor}", "evt-1", cursor).andExpect {
+            status { isOk() }
+            jsonPath("$.nextCursor") { value(nullValue()) }
+        }
+    }
+
+    @Test
+    fun `a limit below 1 is a validation failure naming the parameter`() {
+        mvc.get("/events/{eventId}/sessions?limit=0", "evt-1").andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.code") { value("validation_failed") }
+            jsonPath("$.errors[0].field") { value("limit") }
+            jsonPath("$.errors[0].code") { value("invalid_value") }
+        }
+        verifyNoInteractions(sessionQueries)
+    }
+
+    @Test
+    fun `a limit that is not an integer is a malformed parameter`() {
+        mvc.get("/events/{eventId}/sessions?limit=ten", "evt-1").andExpect {
+            status { isBadRequest() }
+            jsonPath("$.code") { value("invalid_parameter") }
+        }
+        verifyNoInteractions(sessionQueries)
+    }
+
+    @Test
+    fun `a cursor this service did not issue is a validation failure`() {
+        val forged = Base64.getUrlEncoder().withoutPadding().encodeToString("v1|yesterday|ses-1".toByteArray())
+
+        listOf("not a cursor!", forged, "").forEach { cursor ->
+            mvc.get("/events/{eventId}/sessions?cursor={cursor}", "evt-1", cursor).andExpect {
+                status { isUnprocessableEntity() }
+                jsonPath("$.errors[0].field") { value("cursor") }
+            }
+        }
+        verifyNoInteractions(sessionQueries)
+    }
+
+    @Test
+    fun `the sessions of an event that is not public are not found`() {
+        whenever(sessionQueries.listPublicSessions(EVENT.eventId, null, 50)).thenThrow(EventNotFoundException(EVENT.eventId))
+
+        mvc.get("/events/{eventId}/sessions", "evt-1").andExpect {
+            status { isNotFound() }
+            jsonPath("$.code") { value("event_not_found") }
+        }
+    }
+
+    // ---------------------------------------------------------------- replacement
+
+    @Test
+    fun `replacing a draft session passes the version of If-Match and answers 200`() {
+        whenever(sessionCommands.replaceSession(ORGANISER, SESSION.sessionId, 1L, CONFIGURATION))
+            .thenReturn(SESSION.restoredWith(version = 2))
+
+        mvc.put("/sessions/{sessionId}", "ses-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(SESSION_REQUEST)
+        }.andExpect {
+            status { isOk() }
+            header {
+                string(HttpHeaders.ETAG, "\"2\"")
+                string(HttpHeaders.CACHE_CONTROL, "no-store")
+            }
+            jsonPath("$.state") { value("DRAFT") }
+            jsonPath("$.version") { value(2) }
+        }
+    }
+
+    @Test
+    fun `replacing a session that left the draft state answers 409`() {
+        whenever(sessionCommands.replaceSession(ORGANISER, SESSION.sessionId, 1L, CONFIGURATION))
+            .thenThrow(SessionNotEditableException(SESSION.sessionId, SessionStatus.READY))
+
+        mvc.put("/sessions/{sessionId}", "ses-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(SESSION_REQUEST)
+        }.andExpect {
+            status { isConflict() }
+            jsonPath("$.code") { value("conflict") }
+        }
+    }
+
+    @Test
+    fun `replacing a session from a stale version answers 412`() {
+        whenever(sessionCommands.replaceSession(ORGANISER, SESSION.sessionId, 1L, CONFIGURATION))
+            .thenThrow(ConcurrentModificationException("stale"))
+
+        mvc.put("/sessions/{sessionId}", "ses-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(SESSION_REQUEST)
+        }.andExpect {
+            status { isPreconditionFailed() }
+        }
+    }
+
+    @Test
+    fun `replacing a session without If-Match answers 428`() {
+        mvc.put("/sessions/{sessionId}", "ses-1") {
+            asOrganiser()
+            jsonBody(SESSION_REQUEST)
+        }.andExpect {
+            status { isPreconditionRequired() }
+        }
+        verifyNoInteractions(sessionCommands)
+    }
+
+    @Test
+    fun `an invalid replacement is reported field by field`() {
+        mvc.put("/sessions/{sessionId}", "ses-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "\"1\"")
+            jsonBody(SESSION_REQUEST.replace("\"12.00\"", "\"12.5\""))
+        }.andExpect {
+            status { isUnprocessableEntity() }
+            jsonPath("$.errors[0].field") { value("priceTiers[0].price.amount") }
+        }
+        verifyNoInteractions(sessionCommands)
     }
 }

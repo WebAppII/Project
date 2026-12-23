@@ -129,6 +129,10 @@ services:
       CATALOGUE_CLIENT_ID: catalogue-service
       CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:-password}
       INVENTORY_ORDERS_BASE_URL: http://inventory-orders:8082
+      # Flyway applies the schema, then the demo data mounted below as a repeatable migration (L20)
+      CATALOGUE_FLYWAY_LOCATIONS: classpath:db/migration,filesystem:/catalogue-fixtures
+    volumes:
+      - ./fixtures:/catalogue-fixtures:ro
     depends_on:
       catalogue-db:
         condition: service_healthy

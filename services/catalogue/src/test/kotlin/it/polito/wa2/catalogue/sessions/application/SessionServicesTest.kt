@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.sessions.application
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.application.ForbiddenOperationException
 import it.polito.wa2.catalogue.common.application.KEY
@@ -49,6 +51,10 @@ import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
 import it.polito.wa2.catalogue.sessions.domain.SessionStatus
 import it.polito.wa2.catalogue.sessions.domain.SessionValidationException
 import it.polito.wa2.catalogue.venues.application.ports.VenuePort
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -58,13 +64,17 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Nested
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
@@ -76,7 +86,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus
  * point of a test are verified.
  */
 class SessionServicesTest {
-    private val provisioningSession = draftSession.copy(state = SessionStatus.PROVISIONING)
+    private val provisioningSession = draftSession.restoredWith(state = SessionStatus.PROVISIONING)
 
     // ---------------------------------------------------------------- creation and replacement
 
@@ -112,8 +122,16 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot create a session of an event`() {
+        fun `another organiser cannot create a session of a published event`() {
             assertFailsWith<ForbiddenOperationException> { create(stranger) }
+        }
+
+        @Test
+        fun `to another organiser an event that is not published does not exist`() {
+            val draftEvent = event.copy(details = event.details.copy(publicationState = EventPublicationState.DRAFT))
+            whenever(events.findById(eventId)).thenReturn(draftEvent)
+
+            assertFailsWith<EventNotFoundException> { create(stranger) }
         }
 
         @Test
@@ -155,8 +173,30 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot replace a session`() {
+        fun `to another organiser a draft session does not exist`() {
+            // Checked before the version: a 412 would reveal the private session as well
+            assertFailsWith<SessionNotFoundException> { service.replaceSession(stranger, sessionId, 99, configuration) }
+            verify(sessions, never()).save(any())
+        }
+
+        @Test
+        fun `another organiser cannot replace a public session`() {
+            whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
+            whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
+
             assertFailsWith<ForbiddenOperationException> { service.replaceSession(stranger, sessionId, 1, configuration) }
+        }
+
+        @Test
+        fun `the owner replaces a session without the event being looked up`() {
+            service.replaceSession(owner, sessionId, 1, configuration)
+
+            verify(events, never()).findPublicationState(any())
+        }
+
+        @Test
+        fun `an administrator can replace the draft session of anyone`() {
+            assertEquals(draftSession, service.replaceSession(administrator, sessionId, 1, configuration))
         }
 
         @Test
@@ -166,7 +206,7 @@ class SessionServicesTest {
 
         @Test
         fun `a session that left the draft state cannot be replaced`() {
-            whenever(sessions.findById(sessionId)).thenReturn(draftSession.copy(state = SessionStatus.READY))
+            whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
 
             assertFailsWith<SessionNotEditableException> { service.replaceSession(owner, sessionId, 1, configuration) }
         }
@@ -210,7 +250,7 @@ class SessionServicesTest {
             version: Long = 1,
             caller: Caller = owner,
             session: SessionId = sessionId,
-        ) = inTransaction { service.publishSession(caller, session, KEY, version) }
+        ) = inTransaction { service.publishSession(caller, session, KEY, version, REQUEST_ID) }
 
         private fun storedSession(session: Session) = whenever(sessions.findById(sessionId)).thenReturn(session)
 
@@ -220,7 +260,7 @@ class SessionServicesTest {
 
             assertEquals(SessionStatus.PROVISIONING, published.value.state)
             assertFalse(published.replayed)
-            verify(outbox).enqueuePending(sessionId)
+            verify(outbox).enqueuePending(sessionId, REQUEST_ID)
         }
 
         @Test
@@ -231,7 +271,7 @@ class SessionServicesTest {
 
             assertTrue(replay.replayed)
             assertSame(provisioningSession, replay.value)
-            verify(outbox, never()).enqueuePending(any())
+            verify(outbox, never()).enqueuePending(any(), anyOrNull())
         }
 
         @Test
@@ -240,7 +280,15 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `another organiser cannot publish a session`() {
+        fun `to another organiser a draft session does not exist`() {
+            assertFailsWith<SessionNotFoundException> { publish(caller = stranger) }
+            verify(outbox, never()).enqueuePending(any(), anyOrNull())
+        }
+
+        @Test
+        fun `another organiser cannot publish a public session`() {
+            storedSession(draftSession.restoredWith(state = SessionStatus.READY))
+
             assertFailsWith<ForbiddenOperationException> { publish(caller = stranger) }
         }
 
@@ -265,21 +313,21 @@ class SessionServicesTest {
 
         @Test
         fun `a session without price tiers cannot be published`() {
-            storedSession(draftSession.copy(priceTiers = emptyList()))
+            storedSession(draftSession.restoredWith(priceTiers = emptyList()))
 
             assertFailsWith<SessionValidationException> { publish() }
         }
 
         @Test
         fun `a session without seat prices cannot be published`() {
-            storedSession(draftSession.copy(seatPrices = emptyList()))
+            storedSession(draftSession.restoredWith(seatPrices = emptyList()))
 
             assertFailsWith<SessionValidationException> { publish() }
         }
 
         @Test
         fun `a session whose plan has seats without a price cannot be published`() {
-            whenever(plans.findSeats(planId)).thenReturn(listOf(seat, seat.copy(seatId = "seat-2")))
+            whenever(plans.findSeats(planId)).thenReturn(listOf(seat, seat.copy(seatId = SeatId("seat-2"))))
 
             assertFailsWith<SessionValidationException> { publish() }
         }
@@ -336,7 +384,7 @@ class SessionServicesTest {
                     provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS),
                 ),
             )
-        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1)
+        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1, REQUEST_ID)
 
         private fun inventoryFails(error: Exception) = doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
 
@@ -355,6 +403,62 @@ class SessionServicesTest {
             verify(inventory).provisionSessionInventory(provisioningSession, listOf(seat))
             verify(outbox).markCompleted(task.outboxId)
             assertEquals(SessionStatus.READY, savedState())
+        }
+
+        /** Correlation id in the MDC while Inventory & Orders is called, i.e. the one the client forwards. */
+        private fun correlationIdSeenByInventory(task: ProvisioningOutboxTask): String? {
+            var seen: String? = null
+            doAnswer { seen = MDC.get("requestId") }.whenever(inventory).provisionSessionInventory(any(), any())
+            service.processSingleTask(task)
+            return seen
+        }
+
+        @Test
+        fun `a task runs under the correlation id of the request that enqueued it`() {
+            assertEquals(REQUEST_ID, correlationIdSeenByInventory(task))
+        }
+
+        @Test
+        fun `a task enqueued without a correlation id runs under its outbox id`() {
+            assertEquals("outbox-1", correlationIdSeenByInventory(task.copy(correlationId = null)))
+        }
+
+        /** Log records of the service written while [action] runs. */
+        private fun logsOf(action: () -> Unit): List<ILoggingEvent> {
+            val records = ListAppender<ILoggingEvent>().apply { start() }
+            val logger = LoggerFactory.getLogger(SessionProvisioningService::class.java) as Logger
+            logger.addAppender(records)
+            try {
+                action()
+            } finally {
+                logger.detachAppender(records)
+            }
+            return records.list
+        }
+
+        @Test
+        fun `a failed attempt is logged with its number`() {
+            inventoryFails(IllegalStateException("inventory unavailable"))
+            whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
+
+            val failure = logsOf { service.processSingleTask(task) }.single { it.level == Level.WARN }
+
+            assertEquals(
+                "Provisioning attempt 2 failed for session 'session-1' (outbox 'outbox-1'): inventory unavailable",
+                failure.formattedMessage,
+            )
+            assertEquals(REQUEST_ID, failure.mdcPropertyMap["requestId"])
+        }
+
+        @Test
+        fun `a failure before the call to Inventory says so`() {
+            whenever(sessions.findById(sessionId)).thenReturn(null)
+            whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
+
+            val records = logsOf { service.processSingleTask(task) }
+
+            val failure = records.single { it.level == Level.WARN }
+            assertTrue(failure.formattedMessage.contains("before calling Inventory & Orders"), failure.formattedMessage)
         }
 
         @Test
@@ -434,7 +538,7 @@ class SessionServicesTest {
 
     @Nested
     inner class Queries {
-        private val readySession = draftSession.copy(state = SessionStatus.READY)
+        private val readySession = draftSession.restoredWith(state = SessionStatus.READY)
         private val sessions = mock<SessionPort>().also { whenever(it.findById(sessionId)).thenReturn(draftSession) }
         private val events =
             mock<EventPort>().also {
@@ -450,16 +554,32 @@ class SessionServicesTest {
 
         @Test
         fun `a draft session is visible to its owner but not public`() {
-            assertSame(draftSession, service.getVisibleSession(sessionId, owner))
-            assertFalse(service.isPublic(draftSession))
+            assertEquals(VisibleSession(draftSession, isPublic = false), service.getVisibleSession(sessionId, owner))
         }
 
         @Test
-        fun `a ready session of a published event is public`() {
+        fun `a ready session of a published event is public and visible to anyone`() {
             whenever(sessions.findById(sessionId)).thenReturn(readySession)
 
-            assertTrue(service.isPublic(readySession))
-            assertSame(readySession, service.getVisibleSession(sessionId, null))
+            assertEquals(VisibleSession(readySession, isPublic = true), service.getVisibleSession(sessionId, null))
+        }
+
+        @Test
+        fun `a ready session of an event that is not published is visible to its owner but not public`() {
+            whenever(sessions.findById(sessionId)).thenReturn(readySession)
+            whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.ARCHIVED)
+
+            assertFailsWith<SessionNotFoundException> { service.getVisibleSession(sessionId, null) }
+            assertEquals(VisibleSession(readySession, isPublic = false), service.getVisibleSession(sessionId, owner))
+        }
+
+        @Test
+        fun `the publication state of the event is read once per read`() {
+            whenever(sessions.findById(sessionId)).thenReturn(readySession)
+
+            service.getVisibleSession(sessionId, null)
+
+            verify(events, times(1)).findPublicationState(eventId)
         }
 
         @Test
@@ -482,8 +602,8 @@ class SessionServicesTest {
             whenever(sessions.findByEventAndStateAfter(eventId, SessionStatus.READY, key, 3)).thenReturn(
                 listOf(
                     readySession,
-                    readySession.copy(sessionId = SessionId("session-2")),
-                    readySession.copy(sessionId = SessionId("session-3")),
+                    readySession.restoredWith(sessionId = SessionId("session-2")),
+                    readySession.restoredWith(sessionId = SessionId("session-3")),
                 ),
             )
 
@@ -496,5 +616,6 @@ class SessionServicesTest {
 
     private companion object {
         const val MAX_ATTEMPTS = 2
+        const val REQUEST_ID = "req-publication-1"
     }
 }

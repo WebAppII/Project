@@ -29,7 +29,7 @@ data class SeatingPlan(
             validate(name.isNotBlank()) { "Seating plan name must not be blank" }
             validate(seats.isNotEmpty()) { "A seating plan must contain at least one seat" }
             seats.groupBy { it.seatId }.filterValues { it.size > 1 }.keys.firstOrNull()?.let { duplicate ->
-                validate(false) { "Seat id '$duplicate' appears more than once in the plan" }
+                validate(false) { "Seat id '${duplicate.value}' appears more than once in the plan" }
             }
             seats.groupBy { Triple(it.sector, it.row, it.number) }.filterValues { it.size > 1 }.keys.firstOrNull()
                 ?.let { (sector, row, number) ->

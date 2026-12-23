@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue.integration
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.sessions.domain.Money
 import it.polito.wa2.catalogue.sessions.domain.PriceTier
@@ -54,12 +57,12 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
 
         inTx {
             sessionPort.save(
-                session.copy(
+                session.restoredWith(
                     priceTiers = listOf(
-                        PriceTier("premium", "Premium", Money.parseEur("18.00")),
-                        PriceTier("vip", "VIP", Money.parseEur("30.00"))
+                        PriceTier(PriceTierId("premium"), "Premium", Money.parseEur("18.00")),
+                        PriceTier(PriceTierId("vip"), "VIP", Money.parseEur("30.00"))
                     ),
-                    seatPrices = listOf(SeatPrice("a1", "vip"), SeatPrice("a2", "premium"))
+                    seatPrices = listOf(SeatPrice(SeatId("a1"), PriceTierId("vip")), SeatPrice(SeatId("a2"), PriceTierId("premium")))
                 )
             )
         }
@@ -105,7 +108,8 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
         val venue = aVenue()
         repeat(3) { aPlan(venue) }
 
-        val statements = statementsPreparedBy { inTx { seatingPlanPort.findByVenue(venue.venueId) } }
+        val statements =
+            statementsPreparedBy { inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) } }
 
         assertEquals(2, statements)
     }

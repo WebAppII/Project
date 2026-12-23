@@ -32,29 +32,35 @@ paths:
       operationId: listVenues
       summary: List venues
       description: >-
-        Returns all venues ordered by venueId.
-        Returns an empty array if there are no venues.
+        Returns a page of venues ordered by venueId.
+        Returns a page without items if there are no venues.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: List of venues
+          description: A page of venues
           content:
             application/json:
-              schema:
-                { type: array, items: { $ref: "#/components/schemas/Venue" } }
+              schema: { $ref: "#/components/schemas/VenuePage" }
               example:
-                [
-                  {
-                    venueId: ven_1,
-                    organiserId: usr_org_1,
-                    name: Central Cinema,
-                    address: "1 Via Roma, Turin",
-                    timeZone: Europe/Rome,
-                    version: 1,
-                  },
-                ]
+                items:
+                  [
+                    {
+                      venueId: ven_1,
+                      organiserId: usr_org_1,
+                      name: Central Cinema,
+                      address: "1 Via Roma, Turin",
+                      timeZone: Europe/Rome,
+                      version: 1,
+                    },
+                  ]
+                nextCursor: null
+                limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -127,6 +133,13 @@ paths:
       responses:
         "200":
           description: A page of published events
+          headers:
+            Cache-Control:
+              {
+                description: "The page holds only public data and may be cached for 60 seconds (max-age=60, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventPage" }
@@ -145,6 +158,7 @@ paths:
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -156,6 +170,8 @@ paths:
       description: >-
         Organisers and administrators can create events.
         The service derives the organiser identifier from the authenticated identity.
+        Every event starts as DRAFT: the request carries no publication state, and
+        PUT /events/{eventId} publishes or archives the event.
         Only published events are visible in the public catalogue.
         Retrying the same request with the same idempotency key returns the stored response.
       parameters:
@@ -165,12 +181,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/EventWriteRequest" }
+            schema: { $ref: "#/components/schemas/EventCreateRequest" }
             example:
               {
                 title: Summer Film Festival,
                 description: A weekend of film screenings,
-                publicationState: DRAFT,
               }
       responses:
         "201":
@@ -213,6 +228,7 @@ paths:
         Returns a page of READY sessions for a PUBLISHED event,
         ordered by startsAt and then sessionId.
         Returns 404 if the event does not exist or is not public.
+        Public responses may be cached for 60 seconds.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/Cursor" }
@@ -253,6 +269,7 @@ paths:
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
@@ -264,6 +281,7 @@ paths:
       summary: Create a draft session
       description: >-
         The event owner or an administrator can create a session in DRAFT.
+        Another organiser gets 404 for an event that is not PUBLISHED and 403 for a published one.
         The organiser must have permission to use the selected venue,
         and the seating plan must belong to that venue.
         The service validates the schedule and checks that each seat
@@ -348,37 +366,40 @@ paths:
       operationId: listSeatingPlans
       summary: List venue seating plans
       description: >-
-        Returns the seating plans of an existing venue,
-        ordered by version and then planId.
-        Returns an empty array if the venue has no seating plans.
+        Returns a page of the seating plans of an existing venue, with their seats,
+        ordered by version (unique within the venue).
+        Returns a page without items if the venue has no seating plans.
         Returns 404 if the venue does not exist.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/VenueId" }
+        - { $ref: "#/components/parameters/Cursor" }
+        - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: List of seating plans
+          description: A page of seating plans
           content:
             application/json:
-              schema:
-                {
-                  type: array,
-                  items: { $ref: "#/components/schemas/SeatingPlan" },
-                }
+              schema: { $ref: "#/components/schemas/SeatingPlanPage" }
               example:
-                - {
-                    planId: plan_1,
-                    venueId: ven_1,
-                    version: 1,
-                    name: Screen 1,
-                    seats:
-                      [
-                        { seatId: seat_a1, sector: Main, row: A, number: "1" },
-                        { seatId: seat_a2, sector: Main, row: A, number: "2" },
-                      ],
-                  }
+                items:
+                  - {
+                      planId: plan_1,
+                      venueId: ven_1,
+                      version: 1,
+                      name: Screen 1,
+                      seats:
+                        [
+                          { seatId: seat_a1, sector: Main, row: A, number: "1" },
+                          { seatId: seat_a2, sector: Main, row: A, number: "2" },
+                        ],
+                    }
+                nextCursor: null
+                limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -464,6 +485,12 @@ paths:
                 description: Strong ETag of the venue representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Venue" }
@@ -484,7 +511,14 @@ paths:
                 description: Strong ETag of the venue representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -565,6 +599,12 @@ paths:
                 description: Strong ETag of the seating plan representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeatingPlan" }
@@ -588,7 +628,14 @@ paths:
                 description: Strong ETag of the seating plan representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "Public data. The response may be stored but is revalidated with the ETag on every use (no-cache, public)",
+                required: true,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
@@ -618,7 +665,8 @@ paths:
               }
             Cache-Control:
               {
-                description: Cache directives. Private event responses use no-store.,
+                description: "A PUBLISHED event may be cached for 60 seconds (max-age=60, public); any other event uses no-store",
+                required: true,
                 schema: { type: string },
               }
           content:
@@ -641,6 +689,12 @@ paths:
                 description: Strong ETag of the event representation,
                 schema: { type: string },
               }
+            Cache-Control:
+              {
+                description: "A PUBLISHED event may be cached for 60 seconds (max-age=60, public); any other event uses no-store",
+                required: true,
+                schema: { type: string },
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -654,8 +708,11 @@ paths:
       description: >-
         The event owner or an administrator can replace the editable event details
         and publication state. If-Match must match the current ETag.
-        Archiving hides the event from the public catalogue and leaves existing
-        purchases unchanged.
+        The publication state moves only from DRAFT to PUBLISHED or ARCHIVED and
+        from PUBLISHED to ARCHIVED; any other move, or a change to an ARCHIVED event,
+        returns 409. Archiving hides the event from the public catalogue and leaves
+        existing purchases unchanged.
+        Another organiser gets 404 for an event that is not PUBLISHED and 403 for a published one.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/EventId" }
@@ -696,6 +753,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
@@ -780,7 +838,9 @@ paths:
       description: >-
         The session owner or an administrator can update a session only
         while it is in DRAFT. If-Match must match the current ETag.
-        Published session configuration is immutable.
+        Published session configuration is immutable: a session that is no longer
+        in DRAFT returns 409.
+        Another organiser gets 404 for a session that is not public and 403 for a public one.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/SessionId" }
@@ -864,6 +924,7 @@ paths:
       description: >-
         The session owner or an administrator can publish a valid draft session
         whose event is published. If-Match must match the current ETag.
+        Another organiser gets 404 for a session that is not public and 403 for a public one.
         Catalogue freezes the session configuration and saves the inventory setup
         task before returning 202 Accepted.
         Outside the database transaction, Catalogue calls Inventory & Orders
@@ -1061,6 +1122,12 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         instance: { type: string, format: uri-reference }
+        requestId:
+          type: string
+          description: Correlation identifier returned in the X-Request-Id response header.
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9._-]+$"
         code: { type: string }
         errors:
           { type: array, items: { $ref: "#/components/schemas/FieldError" } }
@@ -1137,6 +1204,16 @@ components:
         version: { type: integer, minimum: 1 }
       required:
         [eventId, organiserId, title, description, publicationState, version]
+
+    EventCreateRequest:
+      type: object
+      description: >-
+        Details of a new event. It has no publication state: every event is created as DRAFT.
+      properties:
+        title: { type: string, minLength: 1 }
+        description: { type: string }
+      required: [title, description]
+      additionalProperties: false
 
     EventWriteRequest:
       type: object
@@ -1235,7 +1312,7 @@ components:
         state:
           {
             type: string,
-            enum: [DRAFT, PROVISIONING, READY, FAILED, CANCELLED],
+            enum: [DRAFT, PROVISIONING, READY, FAILED],
           }
         version: { type: integer, minimum: 1 }
       required:
@@ -1255,6 +1332,32 @@ components:
           state,
           version,
         ]
+
+    VenuePage:
+      type: object
+      description: A page of venues.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Venue" } }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+      required: [items, nextCursor, limit]
+
+    SeatingPlanPage:
+      type: object
+      description: A page of the seating plans of a venue.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/SeatingPlan" } }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+      required: [items, nextCursor, limit]
 
     EventPage:
       type: object
@@ -1288,57 +1391,147 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            detail: The request body is not valid JSON
+            instance: /events
+            code: malformed_request
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Unauthorized:
-      description: A supplied token is invalid, or a protected operation has no valid token.
+      description: >-
+        A supplied token is invalid, or a protected operation has no valid token.
+        A public operation needs no token, but one that is sent is always verified.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            detail: A valid bearer token is required
+            instance: /events
+            code: unauthorized
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Forbidden:
-      description: The authenticated caller lacks the required role or ownership.
+      description: >-
+        The authenticated caller lacks the required role, or does not own a resource
+        whose existence is public.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: Only the owner or an administrator can manage event 'evt_1'
+            instance: /events/evt_1
+            code: forbidden
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     NotFound:
-      description: The resource does not exist or is not visible to the caller.
+      description: >-
+        The resource does not exist or is not visible to the caller. A caller who does
+        not own a non-public resource receives 404 rather than 403, so its existence is not revealed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/session-not-found
+            title: Session not found
+            status: 404
+            detail: Session with id 'ses_1' was not found
+            instance: /sessions/ses_1
+            code: session_not_found
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/invalid-state-transition
+            title: Invalid state transition
+            status: 409
+            detail: Cannot move event 'evt_1' from PUBLISHED to DRAFT
+            instance: /events/evt_1
+            code: invalid_state_transition
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     PreconditionFailed:
       description: If-Match does not match the current resource version.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-failed
+            title: Precondition failed
+            status: 412
+            detail: Session 'ses_1' is at version 3, but If-Match expected 2
+            instance: /sessions/ses_1
+            code: precondition_failed
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported Media Type
+            status: 415
+            detail: Content-Type 'text/plain' is not supported.
+            instance: /events
+            code: unsupported_media_type
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            detail: The request body has 1 invalid field(s)
+            instance: /events
+            code: validation_failed
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
+            errors:
+              - field: title
+                code: required
+                detail: must not be blank
 
     PreconditionRequired:
       description: The required If-Match header is absent.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-required
+            title: Precondition required
+            status: 428
+            detail: Required precondition header 'If-Match' is missing
+            instance: /sessions/ses_1
+            code: precondition_required
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10
 
     UnexpectedError:
       description: Other errors use the same Problem format.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /events
+            code: internal_error
+            requestId: 6f1c2a9e-3b7d-4c55-9a0e-2d8b1f4e7c10

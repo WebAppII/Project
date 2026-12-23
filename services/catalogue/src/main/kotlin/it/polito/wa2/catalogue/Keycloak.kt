@@ -77,11 +77,14 @@ class Keycloak(
             // Applies CorsConfig to the security chain, so browser preflights are answered before authorization
             .cors { }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            // Deny by default (L24): only the probes and the reads the contract declares public are open to
+            // anonymous callers; any other route, a read added later included, needs a valid token
             .authorizeHttpRequests { authorize ->
                 authorize
-                    .requestMatchers("/actuator/health", "/actuator/health/**", "/health").permitAll()
-                    .requestMatchers(HttpMethod.GET, "/**").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/sessions/*/publication").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
+                    .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                    // Error dispatches of public reads must not turn into a 401
+                    .requestMatchers("/error").permitAll()
+                    .requestMatchers(HttpMethod.GET, *PUBLIC_READS).permitAll()
                     .requestMatchers(HttpMethod.POST, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
                     .requestMatchers(HttpMethod.PUT, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
                     .requestMatchers(HttpMethod.PATCH, "/**").hasAnyRole(ORGANIZER_ROLE, ADMIN_ROLE)
@@ -142,3 +145,18 @@ internal class AudienceValidator(private val requiredAudience: String) : OAuth2T
 
 /** Realm role of the organisers, who manage their own venues, events and sessions. */
 private const val ORGANIZER_ROLE = "ORGANIZER"
+
+/**
+ * The read operations that `docs/openapi/catalogue-api.yaml` declares public (`security: []` or `[{}, ...]`).
+ * `AuthorizationWebTest` checks this list against the contract, route by route.
+ */
+private val PUBLIC_READS = arrayOf(
+    "/events",
+    "/events/*",
+    "/events/*/sessions",
+    "/sessions/*",
+    "/venues",
+    "/venues/*",
+    "/venues/*/seating-plans",
+    "/seating-plans/*",
+)

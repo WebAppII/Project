@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.common.adapters.web
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.Keycloak
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.domain.EventId
@@ -10,10 +12,12 @@ import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.config.JacksonConfig
 import it.polito.wa2.catalogue.contract.Contracts
 import it.polito.wa2.catalogue.events.application.EventCommandService
+import it.polito.wa2.catalogue.events.application.EventQueryService
 import it.polito.wa2.catalogue.events.domain.Event
 import it.polito.wa2.catalogue.events.domain.EventDetails
 import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanCommandService
+import it.polito.wa2.catalogue.seatingplans.application.SeatingPlanQueryService
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.sessions.application.SessionCommandService
@@ -26,6 +30,7 @@ import it.polito.wa2.catalogue.sessions.domain.Session
 import it.polito.wa2.catalogue.sessions.domain.SessionConfiguration
 import it.polito.wa2.catalogue.sessions.domain.SessionId
 import it.polito.wa2.catalogue.venues.application.VenueCommandService
+import it.polito.wa2.catalogue.venues.application.VenueQueryService
 import it.polito.wa2.catalogue.venues.domain.Venue
 import it.polito.wa2.catalogue.venues.domain.VenueDetails
 import org.springframework.beans.factory.annotation.Autowired
@@ -68,10 +73,19 @@ abstract class WebSliceTest {
     protected lateinit var mvc: MockMvc
 
     @MockitoBean
+    protected lateinit var eventQueries: EventQueryService
+
+    @MockitoBean
     protected lateinit var eventCommands: EventCommandService
 
     @MockitoBean
+    protected lateinit var venueQueries: VenueQueryService
+
+    @MockitoBean
     protected lateinit var venueCommands: VenueCommandService
+
+    @MockitoBean
+    protected lateinit var seatingPlanQueries: SeatingPlanQueryService
 
     @MockitoBean
     protected lateinit var seatingPlanCommands: SeatingPlanCommandService
@@ -178,10 +192,10 @@ abstract class WebSliceTest {
         // ------------------------------------------------------------ domain objects returned by the stubs
 
         private val organiserId = OrganiserId("organiser-1")
-        val SEAT = PlanSeat("seat-1", "Main", "A", "1")
+        val SEAT = PlanSeat(SeatId("seat-1"), "Main", "A", "1")
         val VENUE = Venue.create(VenueId("venue-1"), organiserId, VenueDetails("Hall", "Turin", "Europe/Rome"))
         val PLAN = SeatingPlan.create(PlanId("plan-1"), VENUE.venueId, 1, "Main", listOf(SEAT))
-        val EVENT = Event.create(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED))
+        val EVENT = Event(EventId("evt-1"), organiserId, EventDetails("Film", "Description", EventPublicationState.PUBLISHED), version = 1)
         val CONFIGURATION =
             SessionConfiguration(
                 venueId = VENUE.venueId,
@@ -190,8 +204,8 @@ abstract class WebSliceTest {
                 endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
                 salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
                 salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-                priceTiers = listOf(PriceTier("tier-1", "Standard", Money.parseEur("12.00"))),
-                seatPrices = listOf(SeatPrice(SEAT.seatId, "tier-1")),
+                priceTiers = listOf(PriceTier(PriceTierId("tier-1"), "Standard", Money.parseEur("12.00"))),
+                seatPrices = listOf(SeatPrice(SEAT.seatId, PriceTierId("tier-1"))),
             )
         val SESSION: Session = Session.createDraft(SessionId("ses-1"), EVENT.eventId, organiserId, CONFIGURATION, VENUE, PLAN)
 

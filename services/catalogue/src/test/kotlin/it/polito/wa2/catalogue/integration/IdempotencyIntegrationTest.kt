@@ -4,8 +4,7 @@ import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.events.application.EventCommandService
 import it.polito.wa2.catalogue.events.domain.Event
-import it.polito.wa2.catalogue.events.domain.EventDetails
-import it.polito.wa2.catalogue.events.domain.EventPublicationState
+import it.polito.wa2.catalogue.events.domain.NewEvent
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyInProgressException
 import it.polito.wa2.catalogue.idempotency.application.IdempotencyKeyReusedException
 import it.polito.wa2.catalogue.idempotency.application.ports.IdempotencyPort
@@ -34,7 +33,7 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
     private lateinit var idempotencyPort: IdempotencyPort
 
     private val caller = Caller(organiser.value, false)
-    private val details = EventDetails("Concert", "Idempotency test", EventPublicationState.PUBLISHED)
+    private val details = NewEvent("Concert", "Idempotency test")
 
     @Test
     fun `concurrent requests with one key create a single event`() {

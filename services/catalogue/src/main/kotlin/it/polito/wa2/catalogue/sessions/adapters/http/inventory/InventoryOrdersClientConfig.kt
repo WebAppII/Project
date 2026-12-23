@@ -2,6 +2,9 @@ package it.polito.wa2.catalogue.sessions.adapters.http.inventory
 
 import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.api.InternalApi
+import java.io.IOException
+import kotlin.time.TimeSource
+import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -41,6 +44,8 @@ class InventoryOrdersClientConfig {
                 .defaultHeader(API_VERSION_HEADER, API_VERSION)
                 .requestInterceptor(oauth2ClientCredentialsInterceptor(authorizedClientManager))
                 .requestInterceptor(correlationIdInterceptor())
+                // Last, so the duration covers the call to Inventory only, not obtaining the service token
+                .requestInterceptor(callLoggingInterceptor())
                 .build()
 
         return HttpServiceProxyFactory
@@ -73,7 +78,41 @@ class InventoryOrdersClientConfig {
             execution.execute(request, body)
         }
 
+    /**
+     * Logs every call to Inventory & Orders before and after it, with method, path, status and duration (L13):
+     * a slow or failing dependency is then visible in the logs, under the correlation id of the call.
+     * Headers and bodies are never logged: they carry the service token and the session configuration.
+     */
+    private fun callLoggingInterceptor() =
+        ClientHttpRequestInterceptor { request, body, execution ->
+            val call = "${request.method} ${request.uri.path}"
+            log.info("Inventory & Orders call: {}", call)
+            val started = TimeSource.Monotonic.markNow()
+            val response =
+                try {
+                    execution.execute(request, body)
+                } catch (ex: IOException) {
+                    // Timeouts and network failures: no response at all
+                    log.warn(
+                        "Inventory & Orders call: {} failed after {} ms: {}",
+                        call,
+                        started.elapsedNow().inWholeMilliseconds,
+                        ex.message ?: ex.javaClass.simpleName,
+                    )
+                    throw ex
+                }
+            log.info(
+                "Inventory & Orders call: {} answered {} in {} ms",
+                call,
+                response.statusCode.value(),
+                started.elapsedNow().inWholeMilliseconds,
+            )
+            response
+        }
+
     private companion object {
+        private val log = LoggerFactory.getLogger(InventoryOrdersClientConfig::class.java)
+
         const val API_VERSION_HEADER = "X-API-Version"
         const val API_VERSION = "1.0"
         const val REQUEST_ID_HEADER = "X-Request-Id"

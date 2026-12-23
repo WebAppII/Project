@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.idempotency.adapters.persistence
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -28,13 +30,14 @@ class ResultSnapshotsTest {
     private val mapper = JsonMapper.builder().build()
     private val organiserId = OrganiserId("organiser")
     private val venue = Venue.create(VenueId("venue"), organiserId, VenueDetails("Hall", "Turin", "Europe/Rome"))
-    private val seat = PlanSeat("seat", "Main", "A", "1")
+    private val seat = PlanSeat(SeatId("seat"), "Main", "A", "1")
     private val plan = SeatingPlan.create(PlanId("plan"), venue.venueId, 1, "Main", listOf(seat))
     private val event =
-        Event.create(
+        Event(
             EventId("event"),
             organiserId,
             EventDetails("Film", "Description", EventPublicationState.PUBLISHED),
+            version = 1,
         )
     private val session =
         Session.createDraft(
@@ -48,8 +51,8 @@ class ResultSnapshotsTest {
                 endsAt = null,
                 salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
                 salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-                priceTiers = listOf(PriceTier("standard", "Standard", Money.parseEur("12.00"))),
-                seatPrices = listOf(SeatPrice(seat.seatId, "standard")),
+                priceTiers = listOf(PriceTier(PriceTierId("standard"), "Standard", Money.parseEur("12.00"))),
+                seatPrices = listOf(SeatPrice(seat.seatId, PriceTierId("standard"))),
             ),
             venue,
             plan,
@@ -90,15 +93,15 @@ class ResultSnapshotsTest {
                 priceTiers =
                     session.priceTiers.map {
                         SessionSnapshot.PriceTierSnapshot(
-                            it.priceTierId,
+                            it.priceTierId.value,
                             it.name,
                             it.price.formattedAmount(),
-                            it.price.currency,
+                            it.price.currency.code,
                         )
                     },
                 seatPrices =
                     session.seatPrices.map {
-                        SessionSnapshot.SeatPriceSnapshot(it.seatId, it.priceTierId)
+                        SessionSnapshot.SeatPriceSnapshot(it.seatId.value, it.priceTierId.value)
                     },
                 version = session.version,
             )

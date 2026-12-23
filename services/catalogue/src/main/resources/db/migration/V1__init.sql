@@ -54,7 +54,7 @@ CREATE TABLE sessions (
     sales_close_at TIMESTAMPTZ NOT NULL,
     time_zone      TEXT NOT NULL,
     starts_local   TEXT NOT NULL,
-    state          TEXT NOT NULL CHECK (state IN ('DRAFT', 'PROVISIONING', 'READY', 'FAILED', 'CANCELLED')),
+    state          TEXT NOT NULL CHECK (state IN ('DRAFT', 'PROVISIONING', 'READY', 'FAILED')),
     configuration_version BIGINT NOT NULL DEFAULT 1 CHECK (configuration_version >= 1),
     version        BIGINT NOT NULL DEFAULT 1 CHECK (version >= 1),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -128,6 +128,10 @@ CREATE TABLE session_provisioning_outbox (
     attempt_count     INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     next_attempt_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_error        TEXT NULL,
+    -- Correlation id of the request that enqueued the task: the worker restores it, so the logs
+    -- of every attempt and the call to Inventory & Orders carry the id of the publication request.
+    -- Null when the task was enqueued without one: the worker then falls back to the outbox id.
+    correlation_id    TEXT NULL,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );

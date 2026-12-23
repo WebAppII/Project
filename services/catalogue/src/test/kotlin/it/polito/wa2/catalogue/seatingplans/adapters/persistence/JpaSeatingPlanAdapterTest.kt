@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.seatingplans.adapters.persistence
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.VenueId
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
@@ -21,7 +22,7 @@ class JpaSeatingPlanAdapterTest {
         val plans = mock<SpringDataSeatingPlanRepository>()
         whenever(plans.findById("plan")).thenReturn(Optional.empty())
         val adapter = JpaSeatingPlanAdapter(plans, mock<SpringDataPlanSeatRepository>(), mock<EntityManager>())
-        val plan = SeatingPlan.create(PlanId("plan"), VenueId("venue"), 1, "Main", listOf(PlanSeat("seat", "Main", "A", "1")))
+        val plan = SeatingPlan.create(PlanId("plan"), VenueId("venue"), 1, "Main", listOf(PlanSeat(SeatId("seat"), "Main", "A", "1")))
 
         assertFailsWith<IllegalStateException> { adapter.create(plan) }
     }

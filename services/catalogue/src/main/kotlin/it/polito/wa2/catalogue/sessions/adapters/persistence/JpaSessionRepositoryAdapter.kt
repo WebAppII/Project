@@ -152,10 +152,10 @@ class JpaSessionRepositoryAdapter(
             entityManager.persist(
                 SessionPriceTierEntity(
                     sessionId = sessionId,
-                    priceTierId = tier.priceTierId,
+                    priceTierId = tier.priceTierId.value,
                     name = tier.name,
                     amount = tier.price.formattedAmount(),
-                    currency = tier.price.currency,
+                    currency = tier.price.currency.code,
                 ),
             )
         }
@@ -164,9 +164,9 @@ class JpaSessionRepositoryAdapter(
             entityManager.persist(
                 SessionSeatPriceEntity(
                     sessionId = sessionId,
-                    seatId = seatPrice.seatId,
+                    seatId = seatPrice.seatId.value,
                     planId = session.planId.value,
-                    priceTierId = seatPrice.priceTierId,
+                    priceTierId = seatPrice.priceTierId.value,
                 ),
             )
         }

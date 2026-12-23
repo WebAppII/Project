@@ -26,4 +26,21 @@ data class Caller(
             throw ForbiddenOperationException("Only the owner or an administrator can manage ${resource()}")
         }
     }
+
+    /**
+     * Same as [ensureCanManage] for a resource that is public only in some states. When it is not
+     * [publiclyVisible], a caller who may not manage it gets [notFound] (HTTP 404) instead of 403, like
+     * the read of the same resource: the answer does not reveal that a private resource exists (L24, OWASP API1).
+     * [publiclyVisible] is evaluated only for such a caller, so the owner never pays for the lookup it may need.
+     */
+    fun ensureCanManage(
+        ownerId: OrganiserId,
+        publiclyVisible: () -> Boolean,
+        notFound: () -> RuntimeException,
+        resource: () -> String
+    ) {
+        if (canManage(ownerId)) return
+        if (!publiclyVisible()) throw notFound()
+        ensureCanManage(ownerId, resource)
+    }
 }

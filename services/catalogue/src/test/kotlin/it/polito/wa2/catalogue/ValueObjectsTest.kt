@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.Currency
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.common.domain.DomainValidationException
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
@@ -58,7 +61,7 @@ class ValueObjectsTest {
 
     @Test
     fun `money is in euros only`() {
-        assertFailsWith<DomainValidationException> { Money(BigDecimal("1.00"), "USD") }
+        assertFailsWith<DomainValidationException> { Money(BigDecimal("1.00"), Currency("USD")) }
     }
 
     @Test
@@ -100,10 +103,7 @@ class ValueObjectsTest {
     companion object {
         @JvmStatic
         fun pricingWithABlankField(): List<Arguments> = listOf(
-            arguments(named("a tier without id", { PriceTier("", "Standard", Money.parseEur("1.00")) })),
-            arguments(named("a tier without name", { PriceTier("tier", " ", Money.parseEur("1.00")) })),
-            arguments(named("a seat price without seat", { SeatPrice("", "tier") })),
-            arguments(named("a seat price without tier", { SeatPrice("seat", "") }))
+            arguments(named("a tier without name", { PriceTier(PriceTierId("tier"), " ", Money.parseEur("1.00")) }))
         )
 
         @JvmStatic
@@ -112,7 +112,9 @@ class ValueObjectsTest {
             arguments(named("event", { EventId("") })),
             arguments(named("organiser", { OrganiserId("") })),
             arguments(named("venue", { VenueId("") })),
-            arguments(named("plan", { PlanId("") }))
+            arguments(named("plan", { PlanId("") })),
+            arguments(named("seat", { SeatId(" ") })),
+            arguments(named("price tier", { PriceTierId("") }))
         )
 
         @JvmStatic

@@ -4,6 +4,7 @@ import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import org.springframework.data.domain.Limit
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
@@ -38,9 +39,19 @@ interface SpringDataSeatingPlanRepository : JpaRepository<SeatingPlanEntity, Str
         @Param("venueId") venueId: String,
     ): Long
 
+    /** First page of the plans of [venueId], in version order (`GET /venues/{venueId}/seating-plans`). */
+    fun findByVenueIdOrderByVersionAsc(
+        venueId: String,
+        limit: Limit,
+    ): List<SeatingPlanEntity>
+
     /**
-     * Returns plans for [venueId], ordered by version and then by plan ID.
-     * Used by `GET /venues/{venueId}/seating-plans`.
+     * Next keyset page of the plans of [venueId], in version order. A version is unique within its venue, so it
+     * is the whole sort key, and the `(venue_id, version)` unique index serves the seek without OFFSET (L18).
      */
-    fun findByVenueIdOrderByVersionAscPlanIdAsc(venueId: String): List<SeatingPlanEntity>
+    fun findByVenueIdAndVersionGreaterThanOrderByVersionAsc(
+        venueId: String,
+        afterVersion: Long,
+        limit: Limit,
+    ): List<SeatingPlanEntity>
 }

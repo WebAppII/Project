@@ -72,7 +72,7 @@ class SessionEntity(
 ) {
     /** Converts this JPA entity into a [Session] domain aggregate. */
     fun toDomain(): Session =
-        Session(
+        Session.restore(
             sessionId = SessionId(sessionId),
             eventId = EventId(eventId),
             organiserId = OrganiserId(organiserId),

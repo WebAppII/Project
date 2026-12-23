@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.sessions.domain
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.DomainValidationException
 import it.polito.wa2.catalogue.common.domain.PlanId
 import it.polito.wa2.catalogue.common.domain.VenueId
@@ -12,6 +13,7 @@ import it.polito.wa2.catalogue.common.domain.planId
 import it.polito.wa2.catalogue.common.domain.seat
 import it.polito.wa2.catalogue.common.domain.venue
 import it.polito.wa2.catalogue.common.domain.venueId
+import it.polito.wa2.catalogue.events.domain.EventPublicationState
 import it.polito.wa2.catalogue.seatingplans.domain.PlanSeat
 import it.polito.wa2.catalogue.seatingplans.domain.SeatingPlan
 import it.polito.wa2.catalogue.venues.domain.Venue
@@ -39,7 +41,7 @@ class SessionTest {
 
         assertEquals("Unknown session status 'UNKNOWN'", error.message)
     }
-    private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat("seat-2", "Main", "A", "2")))
+    private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat(SeatId("seat-2"), "Main", "A", "2")))
     private val draft = draftSession()
 
     // ---------------------------------------------------------------- configuration
@@ -104,14 +106,14 @@ class SessionTest {
     fun `pricing is stored in identifier order whatever the order of the request`() {
         val unordered =
             configuration(
-                tiers = listOf(PriceTier("z", "Z", Money.parseEur("2.00")), PriceTier("a", "A", Money.parseEur("1.00"))),
-                prices = listOf(SeatPrice("seat-2", "z"), SeatPrice("seat-1", "a")),
+                tiers = listOf(PriceTier(PriceTierId("z"), "Z", Money.parseEur("2.00")), PriceTier(PriceTierId("a"), "A", Money.parseEur("1.00"))),
+                prices = listOf(SeatPrice(SeatId("seat-2"), PriceTierId("z")), SeatPrice(SeatId("seat-1"), PriceTierId("a"))),
             )
 
         val session = Session.createDraft(SessionId("session-2"), eventId, organiserId, unordered, venue, twoSeatPlan)
 
-        assertEquals(listOf("a", "z"), session.priceTiers.map { it.priceTierId })
-        assertEquals(listOf("seat-1", "seat-2"), session.seatPrices.map { it.seatId })
+        assertEquals(listOf("a", "z"), session.priceTiers.map { it.priceTierId.value })
+        assertEquals(listOf("seat-1", "seat-2"), session.seatPrices.map { it.seatId.value })
     }
 
     @Test
@@ -136,7 +138,7 @@ class SessionTest {
     @Test
     fun `a session that left the draft state cannot be reconfigured`() {
         assertFailsWith<SessionNotEditableException> {
-            draft.copy(state = SessionStatus.READY).reconfigure(configuration(), venue, plan)
+            draft.restoredWith(state = SessionStatus.READY).reconfigure(configuration(), venue, plan)
         }
     }
 
@@ -152,14 +154,14 @@ class SessionTest {
     @ValueSource(strings = ["DRAFT", "FAILED"])
     fun `provisioning starts from a draft or after a failure`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertEquals(SessionStatus.PROVISIONING, draft.copy(state = from).startProvisioning().state)
+        assertEquals(SessionStatus.PROVISIONING, draft.restoredWith(state = from).startProvisioning().state)
     }
 
     @ParameterizedTest(name = "from {0}")
-    @ValueSource(strings = ["PROVISIONING", "READY", "CANCELLED"])
+    @ValueSource(strings = ["PROVISIONING", "READY"])
     fun `provisioning cannot start from any other state`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).startProvisioning() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).startProvisioning() }
     }
 
     @Test
@@ -171,11 +173,11 @@ class SessionTest {
     }
 
     @ParameterizedTest(name = "from {0}")
-    @ValueSource(strings = ["DRAFT", "READY", "FAILED", "CANCELLED"])
+    @ValueSource(strings = ["DRAFT", "READY", "FAILED"])
     fun `only a provisioning session becomes ready or failed`(fromName: String) {
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markReady() }
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.copy(state = from).markProvisioningFailed() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markReady() }
+        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markProvisioningFailed() }
     }
 
     companion object {
@@ -191,15 +193,34 @@ class SessionTest {
                 "a duplicated price tier" to { copy(priceTiers = priceTiers + priceTiers) },
                 "no seat prices" to { copy(seatPrices = emptyList()) },
                 "a seat priced twice" to { copy(seatPrices = seatPrices + seatPrices) },
-                "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice("seat-1", "unknown"))) },
-                "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice("other", "tier-1"))) },
+                "an unknown price tier" to { copy(seatPrices = listOf(SeatPrice(SeatId("seat-1"), PriceTierId("unknown")))) },
+                "a seat outside the plan" to { copy(seatPrices = listOf(SeatPrice(SeatId("other"), PriceTierId("tier-1")))) },
             ).map { (case, change) -> arguments(named(case, change)) }
 
         @JvmStatic
         fun versionsBelowOne(): List<Arguments> =
             listOf<Pair<String, Session.() -> Session>>(
-                "configuration version 0" to { copy(configurationVersion = 0) },
-                "version 0" to { copy(version = 0) },
+                "configuration version 0" to { restoredWith(configurationVersion = 0) },
+                "version 0" to { restoredWith(version = 0) },
             ).map { (case, change) -> arguments(named(case, change)) }
+
+        /** Every session state with every event state, a missing event included. */
+        @JvmStatic
+        fun visibilityCases(): List<Arguments> =
+            listOf("DRAFT", "PROVISIONING", "READY", "FAILED").flatMap { sessionState ->
+                (EventPublicationState.entries + listOf(null)).map { eventState -> arguments(sessionState, eventState) }
+            }
+    }
+
+    @ParameterizedTest(name = "session {0}, event {1}")
+    @MethodSource("visibilityCases")
+    fun `a session is public only when ready and its event is published`(
+        sessionState: String,
+        eventState: EventPublicationState?,
+    ) {
+        // Only one of the 16 combinations is public
+        val expected = sessionState == "READY" && eventState == EventPublicationState.PUBLISHED
+
+        assertEquals(expected, draft.restoredWith(state = SessionStatus.fromName(sessionState)).isPublic(eventState))
     }
 }

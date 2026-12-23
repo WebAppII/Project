@@ -10,8 +10,14 @@ interface VenuePort {
     /** Finds a venue by [venueId], or returns `null` if it does not exist. */
     fun findById(venueId: VenueId): Venue?
 
-    /** Returns all venues ordered by venue id. */
-    fun findAll(): List<Venue>
+    /**
+     * Returns at most [limit] venues ordered by venue id, starting strictly after [after]
+     * (from the first one when `null`).
+     */
+    fun findAfter(
+        after: VenueId?,
+        limit: Int,
+    ): List<Venue>
 
     /** Inserts a new venue and returns it as stored. */
     fun create(venue: Venue): Venue

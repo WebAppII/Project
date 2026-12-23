@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.venues.domain
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.DomainValidationException
 import it.polito.wa2.catalogue.common.domain.organiserId
 import it.polito.wa2.catalogue.common.domain.plan
@@ -71,15 +72,14 @@ class VenueAndSeatingPlanTest {
             arguments(named("a blank name", " "), listOf(seat)),
             arguments(named("no seats", "Main"), emptyList<PlanSeat>()),
             arguments(named("the same seat id twice", "Main"), listOf(seat, seat.copy(number = "2"))),
-            arguments(named("the same location twice", "Main"), listOf(seat, seat.copy(seatId = "seat-2")))
+            arguments(named("the same location twice", "Main"), listOf(seat, seat.copy(seatId = SeatId("seat-2"))))
         )
 
         @JvmStatic
         fun seatsWithABlankField(): List<Arguments> = listOf(
-            arguments(named("an id", { PlanSeat("", "Main", "A", "1") })),
-            arguments(named("a sector", { PlanSeat("s", " ", "A", "1") })),
-            arguments(named("a row", { PlanSeat("s", "Main", "", "1") })),
-            arguments(named("a number", { PlanSeat("s", "Main", "A", "") }))
+            arguments(named("a sector", { PlanSeat(SeatId("s"), " ", "A", "1") })),
+            arguments(named("a row", { PlanSeat(SeatId("s"), "Main", "", "1") })),
+            arguments(named("a number", { PlanSeat(SeatId("s"), "Main", "A", "") }))
         )
     }
 }

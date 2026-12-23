@@ -18,7 +18,7 @@ class EventTest {
 
     private fun details(state: EventPublicationState, title: String = "Film") = EventDetails(title, "", state)
 
-    private val draft = Event.create(eventId, organiserId, details(DRAFT))
+    private val draft = Event.create(eventId, organiserId, NewEvent("Film", ""))
     private val published = draft.replaceDetails(details(PUBLISHED))
     private val archived = published.replaceDetails(details(ARCHIVED))
 
@@ -38,20 +38,18 @@ class EventTest {
         assertEquals(allowed, from.canMoveTo(to))
     }
 
-    @ParameterizedTest(name = "{0}")
-    @CsvSource("DRAFT", "PUBLISHED")
-    fun `a new event starts at version 1`(state: EventPublicationState) {
-        assertEquals(1, Event.create(eventId, organiserId, details(state)).version)
-    }
-
     @Test
-    fun `an event cannot be created already archived`() {
-        assertFailsWith<DomainValidationException> { Event.create(eventId, organiserId, details(ARCHIVED)) }
+    fun `a new event starts as a draft at version 1`() {
+        val created = Event.create(eventId, organiserId, NewEvent("Film", "Description"))
+
+        assertEquals(EventDetails("Film", "Description", DRAFT), created.details)
+        assertEquals(1, created.version)
     }
 
     @Test
     fun `an event needs a title`() {
         assertFailsWith<DomainValidationException> { details(DRAFT, title = " ") }
+        assertFailsWith<DomainValidationException> { NewEvent(" ", "Description") }
     }
 
     @Test

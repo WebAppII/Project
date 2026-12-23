@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.idempotency.adapters.persistence
 
+import it.polito.wa2.catalogue.common.domain.SeatId
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -77,7 +78,7 @@ data class SeatingPlanSnapshot(
         venueId = VenueId(venueId),
         version = version,
         name = name,
-        seats = seats.map { PlanSeat(it.seatId, it.sector, it.row, it.number) }
+        seats = seats.map { PlanSeat(SeatId(it.seatId), it.sector, it.row, it.number) }
     )
 
     companion object {
@@ -86,7 +87,7 @@ data class SeatingPlanSnapshot(
             venueId = plan.venueId.value,
             version = plan.version,
             name = plan.name,
-            seats = plan.seats.map { SeatSnapshot(it.seatId, it.sector, it.row, it.number) }
+            seats = plan.seats.map { SeatSnapshot(it.seatId.value, it.sector, it.row, it.number) }
         )
     }
 }

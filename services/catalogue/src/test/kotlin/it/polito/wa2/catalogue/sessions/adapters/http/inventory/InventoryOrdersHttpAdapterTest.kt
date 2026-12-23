@@ -1,5 +1,8 @@
 package it.polito.wa2.catalogue.sessions.adapters.http.inventory
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -35,8 +38,8 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.client.HttpClientErrorException
 
 class InventoryOrdersHttpAdapterTest {
-    private val seat = PlanSeat("seat-1", "Main", "A", "1")
-    private val tier = PriceTier("tier-1", "Standard", Money.parseEur("12.00"))
+    private val seat = PlanSeat(SeatId("seat-1"), "Main", "A", "1")
+    private val tier = PriceTier(PriceTierId("tier-1"), "Standard", Money.parseEur("12.00"))
     private val configuration =
         SessionConfiguration(
             venueId = VenueId("venue-1"),
@@ -92,8 +95,8 @@ class InventoryOrdersHttpAdapterTest {
             adapter.provisionSessionInventory(session, emptyList())
         }
         val unknownTierSession =
-            session.copy(
-                seatPrices = listOf(SeatPrice("seat-1", "missing-tier")),
+            session.restoredWith(
+                seatPrices = listOf(SeatPrice(SeatId("seat-1"), PriceTierId("missing-tier"))),
             )
         assertFailsWith<IllegalStateException> {
             adapter.provisionSessionInventory(unknownTierSession, listOf(seat))

@@ -1,5 +1,6 @@
 package it.polito.wa2.catalogue.integration
 
+import it.polito.wa2.catalogue.sessions.domain.restoredWith
 import it.polito.wa2.catalogue.common.application.Caller
 import it.polito.wa2.catalogue.common.domain.ConcurrentModificationException
 import it.polito.wa2.catalogue.common.domain.EventId
@@ -46,11 +47,12 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
     }
 
     @Test
-    fun `a stored venue is read back unchanged and listed among all venues`() {
+    fun `a stored venue is read back unchanged and listed right after the key before it`() {
         val venue = aVenue()
 
         assertEquals(venue, inTx { venuePort.findById(venue.venueId) })
-        assertTrue(inTx { venuePort.findAll() }.contains(venue))
+        // The id with its last character dropped sorts right before it, and no other venue shares that prefix
+        assertEquals(listOf(venue), inTx { venuePort.findAfter(VenueId(venue.venueId.value.dropLast(1)), 1) })
     }
 
     @Test
@@ -59,8 +61,8 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
         val plan = aPlan(venue, seats("b1", "a1"))
 
         assertEquals(plan, inTx { seatingPlanPort.findById(plan.planId) })
-        assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId })
-        assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId) })
+        assertEquals(listOf("a1", "b1"), inTx { seatingPlanPort.findSeats(plan.planId) }.map { it.seatId.value })
+        assertEquals(listOf(plan), inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) })
     }
 
     @Test
@@ -91,7 +93,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
             assertNull(venuePort.findById(VenueId(uniqueId("ven"))))
             assertNull(seatingPlanPort.findById(PlanId(uniqueId("plan"))))
             assertTrue(seatingPlanPort.findSeats(PlanId(uniqueId("plan"))).isEmpty())
-            assertTrue(seatingPlanPort.findByVenue(VenueId(uniqueId("ven"))).isEmpty())
+            assertTrue(seatingPlanPort.findByVenue(VenueId(uniqueId("ven")), afterVersion = null, limit = 10).isEmpty())
             assertNull(sessionPort.findById(SessionId(uniqueId("ses"))))
         }
     }
@@ -136,7 +138,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
             inTx { venuePort.save(venue.copy(venueId = VenueId(uniqueId("ven")))) }
         }
         assertFailsWith<SessionNotFoundException> {
-            inTx { sessionPort.save(session.copy(sessionId = SessionId(uniqueId("ses")))) }
+            inTx { sessionPort.save(session.restoredWith(sessionId = SessionId(uniqueId("ses")))) }
         }
     }
 
@@ -148,7 +150,7 @@ class CataloguePersistenceIntegrationTest : PostgresIntegrationTest() {
         listOf("c", "a", "d", "b").forEach { suffix ->
             val state = if (suffix == "d") EventPublicationState.DRAFT else EventPublicationState.PUBLISHED
             inTx {
-                eventPort.create(Event.create(EventId("$prefix-$suffix"), organiser, EventDetails("Film", "-", state)))
+                eventPort.create(Event(EventId("$prefix-$suffix"), organiser, EventDetails("Film", "-", state), version = 1))
             }
         }
 

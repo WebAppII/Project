@@ -44,3 +44,13 @@ value class PlanId(
         require(value.isNotBlank()) { "planId must not be blank" }
     }
 }
+
+/** Strongly-typed identifier for a seat within a seating plan, shared by the plans and the seat prices of a session. */
+@JvmInline
+value class SeatId(
+    val value: String,
+) {
+    init {
+        require(value.isNotBlank()) { "seatId must not be blank" }
+    }
+}

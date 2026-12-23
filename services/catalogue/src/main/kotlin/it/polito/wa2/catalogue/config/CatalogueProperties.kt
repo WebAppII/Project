@@ -67,9 +67,19 @@ data class CatalogueProperties(
         @DurationUnit(ChronoUnit.MILLIS) val maxBackoff: Duration = Duration.ofSeconds(60),
     )
 
-    /** Retention of idempotency keys (24 hours by contract) and purge frequency. */
+    /**
+     * Retention of idempotency keys (24 hours by contract), purge frequency, and the statement budget of the
+     * purge: its bulk delete may outgrow the per-statement budget of request work, so it gets its own.
+     */
     data class Idempotency(
         val retention: Duration = Duration.ofHours(24),
         @field:Positive val purgeFixedDelayMs: Long = 3_600_000,
-    )
+        val purgeStatementTimeout: Duration = Duration.ofSeconds(30),
+    ) {
+        init {
+            require(!purgeStatementTimeout.isNegative && !purgeStatementTimeout.isZero) {
+                "catalogue.idempotency.purge-statement-timeout must be positive: zero would disable the timeout"
+            }
+        }
+    }
 }

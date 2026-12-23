@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.sessions.adapters.persistence
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
 import it.polito.wa2.catalogue.common.domain.PlanId
@@ -31,7 +33,7 @@ import kotlin.test.assertFailsWith
  */
 class JpaSessionRepositoryAdapterTest {
     private val venue = Venue.create(VenueId("venue"), OrganiserId("organiser"), VenueDetails("Hall", "Turin", "Europe/Rome"))
-    private val seat = PlanSeat("seat", "Main", "A", "1")
+    private val seat = PlanSeat(SeatId("seat"), "Main", "A", "1")
     private val plan = SeatingPlan.create(PlanId("plan"), venue.venueId, 1, "Main", listOf(seat))
     private val session =
         Session.createDraft(
@@ -45,8 +47,8 @@ class JpaSessionRepositoryAdapterTest {
                 endsAt = null,
                 salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
                 salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-                priceTiers = listOf(PriceTier("tier", "Standard", Money.parseEur("12.00"))),
-                seatPrices = listOf(SeatPrice(seat.seatId, "tier")),
+                priceTiers = listOf(PriceTier(PriceTierId("tier"), "Standard", Money.parseEur("12.00"))),
+                seatPrices = listOf(SeatPrice(seat.seatId, PriceTierId("tier"))),
             ),
             venue,
             plan,

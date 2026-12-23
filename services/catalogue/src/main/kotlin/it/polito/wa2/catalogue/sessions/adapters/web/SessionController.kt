@@ -1,8 +1,10 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
+import it.polito.wa2.catalogue.common.adapters.web.CorrelationIdFilter
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
+import it.polito.wa2.catalogue.common.adapters.web.Pagination
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
 import it.polito.wa2.catalogue.common.adapters.web.optionalCallerOf
 import it.polito.wa2.catalogue.common.adapters.web.parseParameter
@@ -11,12 +13,10 @@ import it.polito.wa2.catalogue.sessions.application.SessionCommandService
 import it.polito.wa2.catalogue.sessions.application.SessionPublicationService
 import it.polito.wa2.catalogue.sessions.application.SessionQueryService
 import it.polito.wa2.catalogue.sessions.domain.SessionId
-import it.polito.wa2.catalogue.sessions.domain.SessionPageKey
 import jakarta.validation.Valid
 import java.net.URI
 import java.security.Principal
 import java.time.Duration
-import java.time.Instant
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -54,10 +54,11 @@ class SessionController(
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
         ApiHeaders.validateVersion(apiVersion)
-        val session = sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
+        val (session, isPublic) =
+            sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
         val etagValue = etagOf(session.version)
         val cacheControl =
-            if (sessionQueryService.isPublic(session)) {
+            if (isPublic) {
                 CacheControl.maxAge(SESSION_MAX_AGE).cachePublic()
             } else {
                 CacheControl.noStore()
@@ -75,6 +76,70 @@ class SessionController(
             .ok()
             .eTag(etagValue)
             .cacheControl(cacheControl)
+            .body(session.toDto())
+    }
+
+    /**
+     * Lists the `READY` sessions of a `PUBLISHED` event, ordered by `startsAt` and then `sessionId`, one keyset
+     * page at a time (L11, L18). Public: the event of a draft is a 404, as for `GET /events/{eventId}`. The
+     * page holds only public data, so it may be cached for [SESSION_MAX_AGE] like a single public session.
+     */
+    @GetMapping("/events/{eventId}/sessions", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun listEventSessions(
+        @PathVariable eventId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestParam(name = "cursor", required = false) cursor: String?,
+        @RequestParam(name = "limit", required = false) limit: Long?,
+    ): ResponseEntity<SessionPageResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val pageSize = Pagination.limit(limit)
+        val page =
+            sessionQueryService.listPublicSessions(
+                eventId = parseParameter("eventId") { EventId(eventId) },
+                after = sessionPageKeyOf(cursor),
+                limit = pageSize,
+            )
+        return ResponseEntity
+            .ok()
+            .cacheControl(CacheControl.maxAge(SESSION_MAX_AGE).cachePublic())
+            .body(
+                SessionPageResponseDto(
+                    items = page.items.map { it.toDto() },
+                    nextCursor = page.nextKey?.toCursor(),
+                    limit = pageSize,
+                ),
+            )
+    }
+
+    /**
+     * Replaces the configuration of a `DRAFT` session (optimistic locking through `If-Match`, L19).
+     * PUT is idempotent by definition, so no `Idempotency-Key` is needed: repeating it with the new ETag
+     * yields the same state, and repeating it with the old one is a 412.
+     */
+    @PutMapping(
+        "/sessions/{sessionId}",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    fun replaceSession(
+        @PathVariable sessionId: String,
+        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
+        @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
+        @Valid @RequestBody body: SessionWriteRequestDto,
+        principal: Principal?,
+    ): ResponseEntity<SessionResponseDto> {
+        ApiHeaders.validateVersion(apiVersion)
+        val session =
+            sessionCommandService.replaceSession(
+                caller = callerOf(principal),
+                sessionId = parseSessionId(sessionId),
+                expectedVersion = HttpPreconditions.expectedVersion(ifMatch),
+                configuration = body.toDomain(),
+            )
+        return ResponseEntity
+            .ok()
+            .eTag(etagOf(session.version))
+            .cacheControl(CacheControl.noStore())
             .body(session.toDto())
     }
 
@@ -132,6 +197,8 @@ class SessionController(
                     sessionId = parseSessionId(sessionId),
                     rawIdempotencyKey = idempotencyKey,
                     expectedVersion = expectedVersion,
+                    // Kept with the outbox task, so the background provisioning is traced to this request
+                    correlationId = CorrelationIdFilter.currentRequestId(),
                 ).value
 
         // Both the first execution and a replay answer 202: the replay returns the recorded outcome

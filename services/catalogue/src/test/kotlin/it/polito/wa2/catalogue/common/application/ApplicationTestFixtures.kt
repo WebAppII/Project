@@ -1,5 +1,7 @@
 package it.polito.wa2.catalogue.common.application
 
+import it.polito.wa2.catalogue.common.domain.SeatId
+import it.polito.wa2.catalogue.sessions.domain.PriceTierId
 import it.polito.wa2.catalogue.common.application.ports.IdGenerator
 import it.polito.wa2.catalogue.common.domain.EventId
 import it.polito.wa2.catalogue.common.domain.OrganiserId
@@ -45,10 +47,10 @@ internal val eventId = EventId("event-1")
 internal val sessionId = SessionId("session-1")
 
 internal val venue = Venue.create(venueId, organiser, VenueDetails("Hall", "Turin", "Europe/Rome"))
-internal val seat = PlanSeat("seat-1", "Main", "A", "1")
+internal val seat = PlanSeat(SeatId("seat-1"), "Main", "A", "1")
 internal val plan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat))
 internal val eventDetails = EventDetails("Film", "Description", EventPublicationState.PUBLISHED)
-internal val event = Event.create(eventId, organiser, eventDetails)
+internal val event = Event(eventId, organiser, eventDetails, version = 1)
 internal val configuration = SessionConfiguration(
     venueId = venueId,
     planId = planId,
@@ -56,8 +58,8 @@ internal val configuration = SessionConfiguration(
     endsAt = OffsetDateTime.parse("2027-07-10T23:00:00+02:00"),
     salesOpenAt = Instant.parse("2026-01-01T10:00:00Z"),
     salesCloseAt = Instant.parse("2027-07-10T19:00:00Z"),
-    priceTiers = listOf(PriceTier("tier-1", "Standard", Money.parseEur("12.00"))),
-    seatPrices = listOf(SeatPrice(seat.seatId, "tier-1"))
+    priceTiers = listOf(PriceTier(PriceTierId("tier-1"), "Standard", Money.parseEur("12.00"))),
+    seatPrices = listOf(SeatPrice(seat.seatId, PriceTierId("tier-1")))
 )
 internal val draftSession: Session = Session.createDraft(sessionId, eventId, organiser, configuration, venue, plan)
 

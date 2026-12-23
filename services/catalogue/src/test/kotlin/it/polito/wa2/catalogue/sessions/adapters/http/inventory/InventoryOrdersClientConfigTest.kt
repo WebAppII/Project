@@ -1,5 +1,9 @@
 package it.polito.wa2.catalogue.sessions.adapters.http.inventory
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
 import it.polito.wa2.catalogue.config.CatalogueProperties
 import it.polito.wa2.catalogue.contract.Contracts
@@ -7,6 +11,7 @@ import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.api.In
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.InventorySeat
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.Money
 import it.polito.wa2.catalogue.sessions.adapters.http.inventory.generated.model.ProvisionInventoryRequest
+import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.springframework.security.oauth2.client.OAuth2AuthorizeRequest
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient
@@ -89,6 +94,65 @@ class InventoryOrdersClientConfigTest {
 
         assertFailsWith<ResourceAccessException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
     }
+
+    // ---------------------------------------------------------------- call logging
+
+    @Test
+    fun `a call is logged before and after with its status and duration`() {
+        val api = client(stub(201, CREATED_BODY))
+        MDC.put("requestId", "catalogue-request-1")
+
+        val records = callLogsOf { api.provisionSessionInventory("ses_test", REQUEST, null) }
+
+        assertEquals(2, records.size)
+        assertEquals("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory", records[0].formattedMessage)
+        assertMatches(Regex("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory answered 201 in \\d+ ms"), records[1])
+        assertEquals(listOf("catalogue-request-1", "catalogue-request-1"), records.map { it.mdcPropertyMap["requestId"] })
+    }
+
+    @Test
+    fun `an error status is logged with the status`() {
+        val api = client(stub(500, """{"type":"about:blank","title":"Internal Server Error","status":500}"""))
+
+        val records = callLogsOf { runCatching { api.provisionSessionInventory("ses_test", REQUEST, null) } }
+
+        assertMatches(Regex(".* answered 500 in \\d+ ms"), records.last())
+    }
+
+    @Test
+    fun `a timeout is logged at WARN with its duration`() {
+        val api = client(stub(201, CREATED_BODY, delay = Duration.ofSeconds(2)), readTimeout = Duration.ofMillis(200))
+
+        val records = callLogsOf { runCatching { api.provisionSessionInventory("ses_test", REQUEST, null) } }
+
+        val failure = records.last()
+        assertEquals(Level.WARN, failure.level)
+        assertMatches(Regex("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory failed after \\d+ ms: .+"), failure)
+    }
+
+    @Test
+    fun `the service token is never logged`() {
+        val api = client(stub(201, CREATED_BODY))
+
+        val records = callLogsOf { api.provisionSessionInventory("ses_test", REQUEST, null) }
+
+        assertTrue(records.none { it.formattedMessage.contains("test-access-token") })
+    }
+
+    private fun callLogsOf(action: () -> Unit): List<ILoggingEvent> {
+        val records = ListAppender<ILoggingEvent>().apply { start() }
+        val logger = LoggerFactory.getLogger(InventoryOrdersClientConfig::class.java) as Logger
+        logger.addAppender(records)
+        try {
+            action()
+        } finally {
+            logger.detachAppender(records)
+        }
+        return records.list
+    }
+
+    private fun assertMatches(pattern: Regex, record: ILoggingEvent) =
+        assertTrue(record.formattedMessage.matches(pattern), record.formattedMessage)
 
     // ---------------------------------------------------------------- helpers
 
