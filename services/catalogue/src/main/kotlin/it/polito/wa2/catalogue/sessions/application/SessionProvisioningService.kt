@@ -57,7 +57,9 @@ class SessionProvisioningService(
     fun processSingleTask(task: ProvisioningOutboxTask) {
         val sessionId = task.sessionId
         // The correlation id of the publication request, restored for the logs of this attempt and
-        // forwarded on the outbound call (L25, L28); tasks enqueued without one use the outbox id
+        // forwarded on the outbound call (L25, L28); tasks enqueued without one use the outbox id.
+        // The id already on the thread (the one of the scheduled run) is put back once the task is over.
+        val previousRequestId = MDC.get(REQUEST_ID_MDC_KEY)
         MDC.put(REQUEST_ID_MDC_KEY, task.correlationId ?: task.outboxId)
         // Attempts already recorded on the task, plus this one
         val attempt = task.attemptCount + 1
@@ -110,7 +112,7 @@ class SessionProvisioningService(
             val attemptLimit = if (ex is ProvisioningRejectedException) 1 else maxAttempts
             handleFailedAttempt(task, ex.message ?: ex.javaClass.simpleName, attemptLimit)
         } finally {
-            MDC.remove(REQUEST_ID_MDC_KEY)
+            if (previousRequestId == null) MDC.remove(REQUEST_ID_MDC_KEY) else MDC.put(REQUEST_ID_MDC_KEY, previousRequestId)
         }
     }
 

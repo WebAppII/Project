@@ -658,6 +658,43 @@ class SessionServicesTest {
         }
 
         @Test
+        fun `the correlation id of the scheduled run is restored once a task is over`() {
+            // Arrange
+            MDC.put("requestId", "provisioning-run")
+
+            // Act
+            try {
+                service.processSingleTask(task)
+
+                // Assert
+                assertEquals("provisioning-run", MDC.get("requestId"))
+            } finally {
+                MDC.remove("requestId")
+            }
+        }
+
+        @Test
+        fun `the claim after a task runs again under the correlation id of the scheduled run`() {
+            // Arrange
+            val idsSeenByClaims = mutableListOf<String?>()
+            whenever(outbox.claimNextPending()).thenAnswer {
+                idsSeenByClaims.add(MDC.get("requestId"))
+                if (idsSeenByClaims.size == 1) task else null
+            }
+            MDC.put("requestId", "provisioning-run")
+
+            // Act
+            try {
+                service.processPendingTasks()
+            } finally {
+                MDC.remove("requestId")
+            }
+
+            // Assert: the first claim and the one after the task, which finds the outbox empty
+            assertEquals(listOf<String?>("provisioning-run", "provisioning-run"), idsSeenByClaims)
+        }
+
+        @Test
         fun `a failed attempt below the limit is recorded and the session stays provisioning`() {
             // Arrange
             inventoryFails(IllegalStateException("inventory unavailable"))
