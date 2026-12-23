@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT response FROM orders\n                 WHERE customer_id=$1 AND created_at IS NOT NULL\n                   AND (created_at,id) < ($2,$3)\n                 ORDER BY created_at DESC,id DESC LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "response",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "orders",
+            "name": "response"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5fd63c9f4363729faab033cd79b49dc6482e70dce2847a6964979468c031448b"
+}

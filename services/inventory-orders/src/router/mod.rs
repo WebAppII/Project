@@ -75,7 +75,9 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .route("/holds/{id}", delete(holds::http::release))
         .route(
             "/orders",
-            post(orders::http::create).layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
+            get(orders::http::list)
+                .post(orders::http::create)
+                .layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES)),
         )
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
 

@@ -84,3 +84,63 @@ pub(crate) async fn get(
         .ok_or_else(missing)?;
     Ok(conditional_json(&headers, order.version, order))
 }
+
+// -----------------------------------------------------------------------------
+// GET /orders (L12, L18, L24)
+// -----------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    cursor: Option<String>,
+    limit: Option<i64>,
+}
+
+fn invalid_cursor() -> Problem {
+    Problem::new(&error::INVALID_PARAMETER, "Invalid pagination cursor")
+}
+
+pub(crate) async fn list(
+    State(app): State<Arc<App>>,
+    Extension(AuthenticatedCustomer(customer)): Extension<AuthenticatedCustomer>,
+    query: std::result::Result<
+        axum::extract::Query<HistoryQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
+) -> Result<Response> {
+    use crate::service::FieldViolation;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as codec};
+
+    let axum::extract::Query(query) =
+        query.map_err(|_| Problem::new(&error::INVALID_PARAMETER, "Invalid query parameters"))?;
+    let limit = query.limit.unwrap_or(50);
+    if limit < 1 {
+        return Err(
+            Problem::new(&error::VALIDATION_FAILED, "Limit must be positive").with_errors(vec![
+                FieldViolation::new("limit", "invalid_value", "must be at least 1"),
+            ]),
+        );
+    }
+    let limit = limit.min(100) as u8;
+    let after = query
+        .cursor
+        .map(|raw| {
+            let bytes: [u8; 8] = codec
+                .decode(raw)
+                .ok()
+                .and_then(|v| v.try_into().ok())
+                .ok_or_else(invalid_cursor)?;
+            OrderId::new(i64::from_be_bytes(bytes)).ok_or_else(invalid_cursor)
+        })
+        .transpose()?;
+    let page = super::service::list_orders(&app.db, &customer, after, limit)
+        .await?
+        .ok_or_else(invalid_cursor)?;
+    let next = page.next.map(|id| codec.encode(id.number().to_be_bytes()));
+    Ok((
+        [("cache-control", "no-store")],
+        Json(json!({
+            "items":page.items,"nextCursor":next,"limit":limit
+        })),
+    )
+        .into_response())
+}

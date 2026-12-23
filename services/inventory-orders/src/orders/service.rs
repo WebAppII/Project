@@ -79,3 +79,34 @@ pub(crate) async fn get_visible_order(
 ) -> Result<Option<Order>, ServiceError> {
     orders.find_order(order, scope).await
 }
+
+// -----------------------------------------------------------------------------
+// Customer order history (L15, L18)
+// -----------------------------------------------------------------------------
+
+pub(crate) struct OrderPage {
+    pub items: Vec<Order>,
+    pub next: Option<OrderId>,
+}
+
+/// Fetch one extra order to distinguish a full last page from a partial result.
+pub(crate) async fn list_orders(
+    orders: &impl super::ports::OrderHistory,
+    customer: &CustomerId,
+    after: Option<OrderId>,
+    limit: u8,
+) -> Result<Option<OrderPage>, ServiceError> {
+    let Some(mut items) = orders
+        .page_after(customer, after, i64::from(limit) + 1)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let next = if items.len() > usize::from(limit) {
+        items.pop();
+        items.last().map(|order| order.order_id)
+    } else {
+        None
+    };
+    Ok(Some(OrderPage { items, next }))
+}

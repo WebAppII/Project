@@ -296,3 +296,64 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         Ok(sqlx::Transaction::commit(self).await?)
     }
 }
+
+// -----------------------------------------------------------------------------
+// Keyset pagination (L17, L18, L24)
+// -----------------------------------------------------------------------------
+
+struct HistoryRow {
+    response: Value,
+}
+
+impl super::ports::OrderHistory for PgPool {
+    async fn page_after(
+        &self,
+        customer: &CustomerId,
+        after: Option<OrderId>,
+        count: i64,
+    ) -> Result<Option<Vec<Order>>, ServiceError> {
+        let owner = customer.as_str();
+        let rows = if let Some(id) = after {
+            // Resolve the opaque cursor only within the authenticated customer's history.
+            let Some(time) = sqlx::query_scalar!(
+                r#"SELECT created_at AS "created_at!" FROM orders
+                   WHERE customer_id=$1 AND id=$2 AND created_at IS NOT NULL"#,
+                owner,
+                id.number()
+            )
+            .fetch_optional(self)
+            .await?
+            else {
+                return Ok(None);
+            };
+            sqlx::query_as!(
+                HistoryRow,
+                "SELECT response FROM orders
+                 WHERE customer_id=$1 AND created_at IS NOT NULL
+                   AND (created_at,id) < ($2,$3)
+                 ORDER BY created_at DESC,id DESC LIMIT $4",
+                owner,
+                time,
+                id.number(),
+                count
+            )
+            .fetch_all(self)
+            .await?
+        } else {
+            sqlx::query_as!(
+                HistoryRow,
+                "SELECT response FROM orders
+                 WHERE customer_id=$1 AND created_at IS NOT NULL
+                 ORDER BY created_at DESC,id DESC LIMIT $2",
+                owner,
+                count
+            )
+            .fetch_all(self)
+            .await?
+        };
+        rows.into_iter()
+            .map(|row| decode(row.response, "order"))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+}

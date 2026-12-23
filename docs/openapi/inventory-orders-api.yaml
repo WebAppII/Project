@@ -386,7 +386,6 @@ paths:
     get:
       tags: [Orders]
       operationId: listMyOrders
-      x-status: planned
       summary: List the customer's orders
       description: >-
         Returns a page of orders belonging to the authenticated customer.

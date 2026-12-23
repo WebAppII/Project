@@ -276,3 +276,22 @@ async fn customers_cannot_read_or_convert_another_customers_hold_or_read_their_o
             .is_none()
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn history_migration_indexes_preexisting_orders() {
+    use crate::test_support::{empty_database, held_seat, order_of};
+    let (_container, db) = empty_database().await;
+    let migrations = sqlx::migrate!();
+    migrations.run_to(10, &db).await.unwrap();
+    let hold = held_seat(&db).await;
+    order_of(&db, &hold, "legacy-order").await.unwrap();
+    migrations.run(&db).await.unwrap();
+    let indexed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM orders WHERE created_at = (response ->> 'createdAt')::timestamptz",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(indexed, 1);
+}

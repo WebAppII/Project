@@ -381,3 +381,59 @@ async fn conditional_order_reads_respect_visibility_and_version() {
     assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
     assert!(!hidden.headers().contains_key("etag"));
 }
+
+// -----------------------------------------------------------------------------
+// Customer order history (L18, L24)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn invalid_history_parameters_are_rejected_before_storage() {
+    let c = client(unreachable_database()).await;
+    for (query, expected) in [
+        ("limit=0", StatusCode::UNPROCESSABLE_ENTITY),
+        ("limit=x", StatusCode::BAD_REQUEST),
+        ("cursor=invalid", StatusCode::BAD_REQUEST),
+    ] {
+        let response = c.get(&format!("/orders?{query}"), Some(&c.customer)).await;
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn history_pages_are_stable_and_scoped_to_the_customer() {
+    let (_container, db) = database().await;
+    let c = client(db.clone()).await;
+    provision(&c).await;
+    let h = create_hold(&c, 1, HOLD_KEY).await;
+    let first = create_order(&c, &h).await;
+    let h = create_hold(&c, 2, SECOND_HOLD_KEY).await;
+    let second = json_of(post_order(&c, Some(SECOND_ORDER_KEY), json!({"holdId":h})).await).await;
+
+    let empty = json_of(c.get("/orders", Some(&c.other_customer)).await).await;
+    assert_eq!(empty, json!({"items":[],"nextCursor":null,"limit":50}));
+    let all = json_of(c.get("/orders?limit=101", Some(&c.customer)).await).await;
+    assert_eq!(all["limit"], 100);
+    assert_eq!(all["items"][0]["orderId"], second["orderId"]);
+
+    // Force a tie to exercise the secondary sort key across pages.
+    sqlx::query("UPDATE orders SET response = jsonb_set(response, '{createdAt}', to_jsonb('2027-01-01T00:00:00Z'::text))").execute(&db).await.unwrap();
+    let response = c.get("/orders?limit=1", Some(&c.customer)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let page = json_of(response).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["orderId"], second["orderId"]);
+    let uri = format!(
+        "/orders?limit=1&cursor={}",
+        page["nextCursor"].as_str().unwrap()
+    );
+    assert_eq!(
+        c.get(&uri, Some(&c.other_customer)).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let last = json_of(c.get(&uri, Some(&c.customer)).await).await;
+    assert_eq!(last["items"].as_array().unwrap().len(), 1);
+    assert_eq!(last["items"][0]["orderId"], first["orderId"]);
+    assert!(last["nextCursor"].is_null());
+}

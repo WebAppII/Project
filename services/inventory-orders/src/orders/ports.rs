@@ -97,3 +97,17 @@ pub(crate) trait OrderTransaction {
 
     async fn commit(self) -> Result<(), ServiceError>;
 }
+
+// -----------------------------------------------------------------------------
+// Customer order history (L15, L18)
+// -----------------------------------------------------------------------------
+
+pub(crate) trait OrderHistory {
+    /// None means the cursor does not identify an order owned by this customer.
+    async fn page_after(
+        &self,
+        customer: &CustomerId,
+        after: Option<OrderId>,
+        count: i64,
+    ) -> Result<Option<Vec<Order>>, ServiceError>;
+}
