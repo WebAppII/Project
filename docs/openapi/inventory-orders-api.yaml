@@ -1240,72 +1240,172 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            detail: Request body is not valid JSON
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-400
+            code: malformed_request
 
     Unauthorized:
       description: A supplied token is invalid, or a protected operation has no valid token.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            detail: A valid bearer token is required
+            instance: /holds/hold_1
+            requestId: inventory-example-401
+            code: unauthorized
 
     Forbidden:
       description: The authenticated caller lacks the required role or ownership.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: The customer role is required
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-403
+            code: forbidden
 
     NotFound:
       description: The resource does not exist or is not visible to the caller.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/hold-not-found
+            title: Hold not found
+            status: 404
+            detail: Hold not found
+            instance: /holds/hold_1
+            requestId: inventory-example-404
+            code: hold_not_found
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/seat-already-reserved
+            title: Seat already reserved
+            status: 409
+            detail: At least one seat is already reserved
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-409
+            code: seat_already_reserved
 
     SalesClosed:
       description: The session sales window is closed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/sales-closed
+            title: Sales closed
+            status: 410
+            detail: Sales window is closed
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-410
+            code: sales_closed
 
     PreconditionFailed:
       description: If-Match does not match the current resource version.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-failed
+            title: Precondition failed
+            status: 412
+            detail: The supplied ETag does not match the current resource version
+            instance: /holds/hold_1
+            requestId: inventory-example-412
+            code: precondition_failed
 
     ContentTooLarge:
       description: The inventory setup request body exceeds the supported size.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/content-too-large
+            title: Content too large
+            status: 413
+            detail: Request body is too large
+            instance: /internal/sessions/session_1/inventory
+            requestId: inventory-example-413
+            code: content_too_large
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported media type
+            status: 415
+            detail: Content-Type must be application/json
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-415
+            code: unsupported_media_type
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            detail: Supply 1 to 10 distinct seats
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-422
+            code: validation_failed
+            errors:
+              - field: seatIds
+                code: invalid_value
+                detail: must contain 1 to 10 distinct, non-empty seat IDs
 
     PreconditionRequired:
       description: The required If-Match header is absent.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-required
+            title: Precondition required
+            status: 428
+            detail: Supply the current order ETag in If-Match
+            instance: /orders/ord_1/cancellation
+            requestId: inventory-example-428
+            code: precondition_required
 
     UnexpectedError:
       description: Other errors use the same Problem format.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /holds/hold_1
+            requestId: inventory-example-500
+            code: internal_error
 
     ServiceOverloaded:
       description: The service is at capacity. Retry after the indicated delay.
@@ -1316,3 +1416,11 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/service-overloaded
+            title: Service overloaded
+            status: 503
+            detail: Too many requests are already in progress
+            instance: /holds/hold_1
+            requestId: inventory-example-503
+            code: service_overloaded
