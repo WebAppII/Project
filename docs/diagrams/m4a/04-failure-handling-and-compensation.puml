@@ -1,0 +1,145 @@
+@startuml
+scale max 2000 width
+hide footbox
+autonumber
+title Recovery and compensation\n<color:#004DFF>M4a proposal in blue</color>  /  M2 in black
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam maxMessageSize 95
+skinparam ParticipantBackgroundColor #EAF1F8
+skinparam ParticipantBorderColor #194678
+skinparam ParticipantFontColor #194678
+skinparam NoteBackgroundColor #F4F4F4
+skinparam NoteBorderColor #A0A0A0
+skinparam NoteFontColor #222222
+
+participant "Payment Provider" as PSP #F0F0F0
+participant "Payments" as PAY
+participant "Message Broker" as B #F0F0F0
+participant "Inventory & Orders" as IO
+participant "Ticketing" as T
+
+note over PAY,IO
+<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
+<color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
+end note
+
+note over IO,PSP
+This diagram covers exceptional payment and order outcomes.
+Unknown outcomes must be reconciled before releasing seats.
+<color:#004DFF>M4a selects broker delivery for refund requests (L28).</color>
+Compensation is independent of voluntary cancellation deadlines.
+end note
+
+alt <color:#004DFF>Live authorisation and confirmation or capture definitively failed</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Cancel confirmation and persist VOID_PENDING with deadline</color>\n<color:#004DFF>Keep claims and commit VoidRequested in outbox</color>
+    IO-[#004DFF]>>B: <color:#004DFF>Relay VoidRequested</color>
+    B-[#004DFF]>>PAY: <color:#004DFF>Deliver void command</color>
+    PAY-[#004DFF]>PAY: <color:#004DFF>Deduplicate and serialise against capture</color>\n<color:#004DFF>Persist void work only if still authorised</color>
+    alt <color:#004DFF>Authorised and no capture in flight</color>
+        PAY-[#004DFF]>PSP: <color:#004DFF>Void authorisation with stable void key and timeout</color>
+        PSP-[#004DFF]->PAY: <color:#004DFF>Void outcome or timeout</color>
+    end
+    PAY-[#004DFF]>PAY: <color:#004DFF>Reconcile provider state and persist result with outbox</color>
+    PAY-[#004DFF]>>B: <color:#004DFF>Relay verified financial state</color>
+    B-[#004DFF]>>IO: <color:#004DFF>Deliver state with original correlation ID</color>
+    alt <color:#004DFF>Void or expiry verified without capture</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Commit inbox, cancellation, seat release and outbox together</color>
+    else <color:#004DFF>Captured or uncertain</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Retain claims and reconcile</color>\n<color:#004DFF>Route verified capture to fulfilment or exceptional refund</color>
+    end
+else <color:#004DFF>Verified capture and valid confirmed order</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Recover missing PAID transition and OrderPaid if needed</color>\n<color:#004DFF>Retry ticket issuance or escalate, never void (diagram 3)</color>
+else <color:#004DFF>Verified capture cannot be fulfilled after reconciliation</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Record charge and inbox entry, block fulfilment</color>\n<color:#004DFF>Commit separate refund request in outbox once (L30)</color>
+    IO-[#004DFF]>>B: <color:#004DFF>Relay RefundRequested with stable refund identity</color>
+    B-[#004DFF]>>PAY: <color:#004DFF>Deliver RefundRequested</color>
+    PAY->PAY: Deduplicate and create or retrieve refund work
+
+    PAY->PSP: Request or retrieve refund with stable idempotency key
+
+    alt Refund request accepted or already exists
+        PSP-->PAY: Refund reference or pending outcome
+
+        opt Inventory & Orders needs the current status and knows refundId
+            IO->PAY: GET /refunds/{refundId}
+            PAY-->IO: 200 OK — current refund status
+        end
+
+        loop Until refund outcome is verified
+            PAY->PSP: Retrieve refund status with timeout
+            PSP-->PAY: Current refund status or temporary failure
+
+            PAY->PAY: Reconcile refund until verified terminal outcome\nRecord outcome and outbox event atomically
+        end
+
+        PAY->>B: Outbox relay publishes RefundSucceeded or RefundFailed
+        B->>IO: Deliver refund outcome
+
+        IO->IO: Deduplicate and update compensation state
+
+        alt Refund successfully verified
+            IO->IO: Set REFUNDED when applicable\nRelease remaining claims only when safe
+        else Refund definitively failed
+            IO->IO: Set REFUND_FAILED\nKeep unresolved compensation visible for recovery
+        end
+
+    else Refund operation outcome unknown
+        PAY->PAY: Preserve refund work and stable key\nReschedule reconciliation without creating a new refund
+    end
+
+else <color:#004DFF>Verified no charge, no live authorisation and no pending capture</color>
+
+    alt Order still awaits payment and has no customer cancellation
+        IO->IO: Mark order PAYMENT_FAILED\nRelease seat claims
+
+    else Customer cancellation is pending
+        IO->IO: Mark order CANCELLED\nRelease seat claims and complete cancellation
+
+    else Order has already progressed or closed
+        IO->IO: Keep current state\nDo not undo a verified payment or refund
+    end
+
+    IO-[#004DFF]>IO: <color:#004DFF>Record inbox and any state change in outbox atomically</color>\n<color:#004DFF>Commit transaction</color>
+
+else Payment outcome remains unknown
+    IO->IO: Keep seats reserved\nDo not mark order as failed or release claims
+    opt Checkout has expired
+        IO-[#004DFF]>PAY: <color:#004DFF>POST /payments/{paymentId}/closure</color>\n<color:#004DFF>Stable closure key and timeout</color>
+        PAY-->IO: 202 Accepted — closure requested
+        IO->PAY: GET /payments/{paymentId}/closure
+        PAY-->IO: 200 OK — current closure status
+    end
+
+    PAY->PSP: Retrieve authoritative payment status with timeout
+    PSP-->PAY: Current status or temporary failure
+    PAY->PAY: Reschedule reconciliation using bounded recovery
+
+end
+
+note over IO,PAY
+Unknown outcomes keep seats reserved.
+At checkout expiry, close the session and reconcile.
+Escalate unresolved outcomes after bounded automatic recovery.
+end note
+
+note right of IO
+<color:#004DFF>Each transition commits its outbox row locally (L28).</color>
+<color:#004DFF>A refund is a new transaction after capture, never a void.</color>
+A stable identity prevents duplicate refund requests.
+Seat claims are released only when the financial
+and ticketing state makes release safe.
+end note
+
+note right of T
+If tickets were already issued, cancellation
+requires a separate ticket revocation flow.
+SOLD seats are released only after verified
+refund and ticket revocation.
+end note
+
+@enduml
