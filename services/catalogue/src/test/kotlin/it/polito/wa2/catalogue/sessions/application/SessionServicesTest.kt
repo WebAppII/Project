@@ -111,111 +111,204 @@ class SessionServicesTest {
 
         @Test
         fun `a created session gets a generated id`() {
-            assertEquals(SessionId("ses-created"), create().value.sessionId)
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = create().value.sessionId
+
+            // Assert
+            assertEquals(SessionId("ses-created"), actualValue)
         }
 
         @Test
         fun `a session created by an administrator belongs to the organiser of the event`() {
+            // Arrange
             whenever(venues.findById(venueId)).thenReturn(foreignVenue)
 
-            assertEquals(organiser, create(administrator).value.organiserId)
+            // Act
+            val actualValue = create(administrator).value.organiserId
+
+            // Assert
+            assertEquals(organiser, actualValue)
         }
 
         @Test
         fun `another organiser cannot create a session of a published event`() {
-            assertFailsWith<ForbiddenOperationException> { create(stranger) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create(stranger) }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `to another organiser an event that is not published does not exist`() {
+            // Arrange
             val draftEvent = event.copy(details = event.details.copy(publicationState = EventPublicationState.DRAFT))
             whenever(events.findById(eventId)).thenReturn(draftEvent)
 
-            assertFailsWith<EventNotFoundException> { create(stranger) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create(stranger) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `an organiser cannot schedule a session in the venue of another organiser`() {
+            // Arrange
             whenever(venues.findById(venueId)).thenReturn(foreignVenue)
 
-            assertFailsWith<ForbiddenOperationException> { create() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create() }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session of an unknown event is not found`() {
-            assertFailsWith<EventNotFoundException> { create(event = EventId("missing")) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create(event = EventId("missing")) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session in an unknown venue is invalid`() {
+            // Arrange
             whenever(venues.findById(venueId)).thenReturn(null)
 
-            assertFailsWith<DomainValidationException> { create() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create() }
+
+            // Assert
+            assertFailsWith<DomainValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session with an unknown seating plan is invalid`() {
+            // Arrange
             whenever(plans.findById(planId)).thenReturn(null)
 
-            assertFailsWith<DomainValidationException> { create() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { create() }
+
+            // Assert
+            assertFailsWith<DomainValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `replacing a session with the same configuration keeps it`() {
-            assertEquals(draftSession, service.replaceSession(owner, sessionId, 1, configuration))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = service.replaceSession(owner, sessionId, 1, configuration)
+
+            // Assert
+            assertEquals(draftSession, actualValue)
         }
 
         @Test
         fun `replacing an unknown session is not found`() {
-            assertFailsWith<SessionNotFoundException> {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actionUnderTest: () -> Unit = {
                 service.replaceSession(owner, SessionId("missing"), 1, configuration)
             }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `to another organiser a draft session does not exist`() {
+            // Arrange (inline inputs or shared fixtures)
+
             // Checked before the version: a 412 would reveal the private session as well
-            assertFailsWith<SessionNotFoundException> { service.replaceSession(stranger, sessionId, 99, configuration) }
+
+            // Act
+            val actionUnderTest: () -> Unit = { service.replaceSession(stranger, sessionId, 99, configuration) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
             verify(sessions, never()).save(any())
         }
 
         @Test
         fun `another organiser cannot replace a public session`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
             whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.PUBLISHED)
 
-            assertFailsWith<ForbiddenOperationException> { service.replaceSession(stranger, sessionId, 1, configuration) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceSession(stranger, sessionId, 1, configuration) }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `the owner replaces a session without the event being looked up`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             service.replaceSession(owner, sessionId, 1, configuration)
 
+            // Assert
             verify(events, never()).findPublicationState(any())
         }
 
         @Test
         fun `an administrator can replace the draft session of anyone`() {
-            assertEquals(draftSession, service.replaceSession(administrator, sessionId, 1, configuration))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = service.replaceSession(administrator, sessionId, 1, configuration)
+
+            // Assert
+            assertEquals(draftSession, actualValue)
         }
 
         @Test
         fun `replacing a session from a stale version is refused`() {
-            assertFailsWith<ConcurrentModificationException> { service.replaceSession(owner, sessionId, 2, configuration) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceSession(owner, sessionId, 2, configuration) }
+
+            // Assert
+            assertFailsWith<ConcurrentModificationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session that left the draft state cannot be replaced`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(draftSession.restoredWith(state = SessionStatus.READY))
 
-            assertFailsWith<SessionNotEditableException> { service.replaceSession(owner, sessionId, 1, configuration) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceSession(owner, sessionId, 1, configuration) }
+
+            // Assert
+            assertFailsWith<SessionNotEditableException>(block = actionUnderTest)
         }
 
         @Test
         fun `replacing a session with an unknown seating plan is invalid`() {
+            // Arrange
             whenever(plans.findById(planId)).thenReturn(null)
 
-            assertFailsWith<DomainValidationException> { service.replaceSession(owner, sessionId, 1, configuration) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceSession(owner, sessionId, 1, configuration) }
+
+            // Assert
+            assertFailsWith<DomainValidationException>(block = actionUnderTest)
         }
     }
 
@@ -256,8 +349,12 @@ class SessionServicesTest {
 
         @Test
         fun `publishing a draft session starts its provisioning`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val published = publish()
 
+            // Assert
             assertEquals(SessionStatus.PROVISIONING, published.value.state)
             assertFalse(published.replayed)
             verify(outbox).enqueuePending(sessionId, REQUEST_ID)
@@ -265,10 +362,13 @@ class SessionServicesTest {
 
         @Test
         fun `a publication already recorded under the key is replayed without any check`() {
+            // Arrange
             whenever(idempotency.findResult(any(), any(), any(), eq(Session::class))).thenReturn(provisioningSession)
 
+            // Act
             val replay = publish(version = -1)
 
+            // Assert
             assertTrue(replay.replayed)
             assertSame(provisioningSession, replay.value)
             verify(outbox, never()).enqueuePending(any(), anyOrNull())
@@ -276,83 +376,146 @@ class SessionServicesTest {
 
         @Test
         fun `publishing an unknown session is not found`() {
-            assertFailsWith<SessionNotFoundException> { publish(session = SessionId("missing")) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish(session = SessionId("missing")) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `to another organiser a draft session does not exist`() {
-            assertFailsWith<SessionNotFoundException> { publish(caller = stranger) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actionUnderTest: () -> Unit = { publish(caller = stranger) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
             verify(outbox, never()).enqueuePending(any(), anyOrNull())
         }
 
         @Test
         fun `another organiser cannot publish a public session`() {
+            // Arrange
             storedSession(draftSession.restoredWith(state = SessionStatus.READY))
 
-            assertFailsWith<ForbiddenOperationException> { publish(caller = stranger) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish(caller = stranger) }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `publishing from a stale version is refused`() {
-            assertFailsWith<ConcurrentModificationException> { publish(version = 2) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish(version = 2) }
+
+            // Assert
+            assertFailsWith<ConcurrentModificationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session whose event does not exist cannot be published`() {
+            // Arrange
             whenever(events.findPublicationState(eventId)).thenReturn(null)
 
-            assertFailsWith<SessionValidationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<SessionValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session of an event still in draft cannot be published`() {
+            // Arrange
             whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.DRAFT)
 
-            assertFailsWith<EventNotPublishedException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<EventNotPublishedException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session without price tiers cannot be published`() {
+            // Arrange
             storedSession(draftSession.restoredWith(priceTiers = emptyList()))
 
-            assertFailsWith<SessionValidationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<SessionValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session without seat prices cannot be published`() {
+            // Arrange
             storedSession(draftSession.restoredWith(seatPrices = emptyList()))
 
-            assertFailsWith<SessionValidationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<SessionValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session whose plan has seats without a price cannot be published`() {
+            // Arrange
             whenever(plans.findSeats(planId)).thenReturn(listOf(seat, seat.copy(seatId = SeatId("seat-2"))))
 
-            assertFailsWith<SessionValidationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<SessionValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `a session whose plan has no seats cannot be published`() {
+            // Arrange
             whenever(plans.findSeats(planId)).thenReturn(emptyList())
 
-            assertFailsWith<SessionValidationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<SessionValidationException>(block = actionUnderTest)
         }
 
         @Test
         fun `losing a race to a request with the same key reports it as in progress`() {
+            // Arrange
             whenever(sessions.save(any())).thenThrow(ConcurrentModificationException("race"))
             // Not recorded before the save, recorded by the winner after it
             whenever(idempotency.findResult(any(), any(), any(), eq(Session::class))).thenReturn(null, provisioningSession)
 
-            assertFailsWith<IdempotencyKeyInProgressException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<IdempotencyKeyInProgressException>(block = actionUnderTest)
         }
 
         @Test
         fun `losing a race to an unrelated update is a conflict`() {
+            // Arrange
             whenever(sessions.save(any())).thenThrow(ConcurrentModificationException("race"))
 
-            assertFailsWith<ConcurrentModificationException> { publish() }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { publish() }
+
+            // Assert
+            assertFailsWith<ConcurrentModificationException>(block = actionUnderTest)
         }
     }
 
@@ -396,10 +559,13 @@ class SessionServicesTest {
 
         @Test
         fun `a due task sends the session to Inventory and marks it ready`() {
+            // Arrange
             whenever(outbox.claimNextPending()).thenReturn(task, null)
 
+            // Act
             service.processPendingTasks()
 
+            // Assert
             verify(inventory).provisionSessionInventory(provisioningSession, listOf(seat))
             verify(outbox).markCompleted(task.outboxId)
             assertEquals(SessionStatus.READY, savedState())
@@ -415,12 +581,24 @@ class SessionServicesTest {
 
         @Test
         fun `a task runs under the correlation id of the request that enqueued it`() {
-            assertEquals(REQUEST_ID, correlationIdSeenByInventory(task))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = correlationIdSeenByInventory(task)
+
+            // Assert
+            assertEquals(REQUEST_ID, actualValue)
         }
 
         @Test
         fun `a task enqueued without a correlation id runs under its outbox id`() {
-            assertEquals("outbox-1", correlationIdSeenByInventory(task.copy(correlationId = null)))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = correlationIdSeenByInventory(task.copy(correlationId = null))
+
+            // Assert
+            assertEquals("outbox-1", actualValue)
         }
 
         /** Log records of the service written while [action] runs. */
@@ -438,11 +616,14 @@ class SessionServicesTest {
 
         @Test
         fun `a failed attempt is logged with its number`() {
+            // Arrange
             inventoryFails(IllegalStateException("inventory unavailable"))
             whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
 
+            // Act
             val failure = logsOf { service.processSingleTask(task) }.single { it.level == Level.WARN }
 
+            // Assert
             assertEquals(
                 "Provisioning attempt 2 failed for session 'session-1' (outbox 'outbox-1'): inventory unavailable",
                 failure.formattedMessage,
@@ -452,83 +633,109 @@ class SessionServicesTest {
 
         @Test
         fun `a failure before the call to Inventory says so`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(null)
             whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
 
             val records = logsOf { service.processSingleTask(task) }
 
+            // Act
             val failure = records.single { it.level == Level.WARN }
+
+            // Assert
             assertTrue(failure.formattedMessage.contains("before calling Inventory & Orders"), failure.formattedMessage)
         }
 
         @Test
         fun `the correlation id of a task is cleared once it is processed`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             assertNull(MDC.get("requestId"))
         }
 
         @Test
         fun `a failed attempt below the limit is recorded and the session stays provisioning`() {
+            // Arrange
             inventoryFails(IllegalStateException("inventory unavailable"))
             whenever(outbox.recordFailure(task.outboxId, "inventory unavailable", MAX_ATTEMPTS)).thenReturn(OutboxStatus.PENDING)
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             verify(outbox).recordFailure(task.outboxId, "inventory unavailable", MAX_ATTEMPTS)
             verify(sessions, never()).save(any())
         }
 
         @Test
         fun `a rejected provisioning request fails without retrying`() {
+            // Arrange
             val rejection = ProvisioningRejectedException(409, IllegalStateException("Conflict"))
             val message = "Inventory & Orders rejected provisioning with HTTP 409"
             inventoryFails(rejection)
             whenever(outbox.recordFailure(task.outboxId, message, 1))
                 .thenReturn(OutboxStatus.FAILED)
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             verify(outbox).recordFailure(task.outboxId, message, 1)
             assertEquals(SessionStatus.FAILED, savedState())
         }
 
         @Test
         fun `the last failed attempt marks the session failed`() {
+            // Arrange
             inventoryFails(IllegalStateException("inventory unavailable"))
             whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.FAILED)
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             assertEquals(SessionStatus.FAILED, savedState())
         }
 
         @Test
         fun `a failure without a message is recorded with the name of the exception`() {
+            // Arrange
             inventoryFails(IllegalStateException())
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             verify(outbox).recordFailure(task.outboxId, "IllegalStateException", MAX_ATTEMPTS)
         }
 
         @Test
         fun `a task whose session was deleted fails without writing a session`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(null)
             whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.FAILED)
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             verify(sessions, never()).save(any())
         }
 
         @Test
         fun `a session deleted before ready is committed records the failure`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(provisioningSession, null, null)
             whenever(outbox.recordFailure(any(), any(), any())).thenReturn(OutboxStatus.PENDING)
 
+            // Act
             service.processSingleTask(task)
 
+            // Assert
             verify(outbox).recordFailure(task.outboxId, "Session '${sessionId.value}' not found when marking READY", MAX_ATTEMPTS)
             verify(sessions, never()).save(any())
         }
@@ -549,55 +756,91 @@ class SessionServicesTest {
 
         @Test
         fun `a draft session is hidden from anonymous callers`() {
-            assertFailsWith<SessionNotFoundException> { service.getVisibleSession(sessionId, null) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.getVisibleSession(sessionId, null) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `a draft session is visible to its owner but not public`() {
-            assertEquals(VisibleSession(draftSession, isPublic = false), service.getVisibleSession(sessionId, owner))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = service.getVisibleSession(sessionId, owner)
+
+            // Assert
+            assertEquals(VisibleSession(draftSession, isPublic = false), actualValue)
         }
 
         @Test
         fun `a ready session of a published event is public and visible to anyone`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(readySession)
 
-            assertEquals(VisibleSession(readySession, isPublic = true), service.getVisibleSession(sessionId, null))
+            // Act
+            val actualValue = service.getVisibleSession(sessionId, null)
+
+            // Assert
+            assertEquals(VisibleSession(readySession, isPublic = true), actualValue)
         }
 
         @Test
         fun `a ready session of an event that is not published is visible to its owner but not public`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(readySession)
             whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.ARCHIVED)
 
-            assertFailsWith<SessionNotFoundException> { service.getVisibleSession(sessionId, null) }
+            // Act
+            val actionUnderTest: () -> Unit = { service.getVisibleSession(sessionId, null) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
             assertEquals(VisibleSession(readySession, isPublic = false), service.getVisibleSession(sessionId, owner))
         }
 
         @Test
         fun `the publication state of the event is read once per read`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(readySession)
 
+            // Act
             service.getVisibleSession(sessionId, null)
 
+            // Assert
             verify(events, times(1)).findPublicationState(eventId)
         }
 
         @Test
         fun `an unknown session is not found`() {
+            // Arrange
             whenever(sessions.findById(sessionId)).thenReturn(null)
 
-            assertFailsWith<SessionNotFoundException> { service.getVisibleSession(sessionId, owner) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.getVisibleSession(sessionId, owner) }
+
+            // Assert
+            assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `the sessions of an event that is not published are not listed`() {
+            // Arrange
             whenever(events.findPublicationState(eventId)).thenReturn(EventPublicationState.DRAFT)
 
-            assertFailsWith<EventNotFoundException> { service.listPublicSessions(eventId, key, 5) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.listPublicSessions(eventId, key, 5) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `a page of public sessions keeps the key of its last row when more rows exist`() {
+            // Arrange
             // The service reads one row more than the page to know whether another page exists
             whenever(sessions.findByEventAndStateAfter(eventId, SessionStatus.READY, key, 3)).thenReturn(
                 listOf(
@@ -607,8 +850,10 @@ class SessionServicesTest {
                 ),
             )
 
+            // Act
             val page = service.listPublicSessions(eventId, key, 2)
 
+            // Assert
             assertEquals(2, page.items.size)
             assertEquals(SessionPageKey(readySession.startsAt, SessionId("session-2")), page.nextKey)
         }

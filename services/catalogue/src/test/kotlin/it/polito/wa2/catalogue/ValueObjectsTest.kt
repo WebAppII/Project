@@ -42,8 +42,12 @@ class ValueObjectsTest {
     @ParameterizedTest(name = "{0} EUR")
     @CsvSource("12.00", "0.50", "0.00")
     fun `an amount with two decimals is parsed exactly and formatted back`(amount: String) {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val money = Money.parseEur(amount)
 
+        // Assert
         assertEquals(BigDecimal(amount), money.amount)
         assertEquals(amount, money.formattedAmount())
     }
@@ -51,28 +55,58 @@ class ValueObjectsTest {
     @ParameterizedTest(name = "''{0}''")
     @ValueSource(strings = ["", "01.00", "1.0", "1.000", "-1.00", "1,00", "1.00x"])
     fun `an amount that is not a decimal with two digits is refused`(amount: String) {
-        assertFailsWith<DomainValidationException> { Money.parseEur(amount) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Money.parseEur(amount) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `money cannot be negative`() {
-        assertFailsWith<DomainValidationException> { Money(BigDecimal("-0.01")) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Money(BigDecimal("-0.01")) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `money is in euros only`() {
-        assertFailsWith<DomainValidationException> { Money(BigDecimal("1.00"), Currency("USD")) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Money(BigDecimal("1.00"), Currency("USD")) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `an amount with more than two decimals cannot be formatted without rounding`() {
-        assertFailsWith<ArithmeticException> { Money(BigDecimal("1.001")).formattedAmount() }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Money(BigDecimal("1.001")).formattedAmount() }
+
+        // Assert
+        assertFailsWith<ArithmeticException>(block = actionUnderTest)
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("pricingWithABlankField")
     fun `price tiers and seat prices need every identifier and name`(pricing: () -> Any) {
-        assertFailsWith<DomainValidationException> { pricing() }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { pricing() }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     // ---------------------------------------------------------------- identifiers
@@ -80,7 +114,13 @@ class ValueObjectsTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("blankIdentifiers")
     fun `an identifier cannot be blank`(identifier: () -> Any) {
-        assertFailsWith<IllegalArgumentException> { identifier() }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { identifier() }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
     }
 
     // ---------------------------------------------------------------- pages
@@ -88,7 +128,13 @@ class ValueObjectsTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("lookaheads")
     fun `a page keeps the key of its last row only when the lookahead row exists`(rows: List<String>, expected: Page<String, String>) {
-        assertEquals(expected, Page.fromLookahead<String, String>(rows, 2) { it })
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = Page.fromLookahead<String, String>(rows, 2) { it }
+
+        // Assert
+        assertEquals(expected, actualValue)
     }
 
     // ---------------------------------------------------------------- failures
@@ -96,7 +142,13 @@ class ValueObjectsTest {
     @ParameterizedTest(name = "{1}")
     @MethodSource("notFoundFailures")
     fun `a not-found failure names its resource and identifier`(failure: ResourceNotFoundException, resource: String, id: String) {
-        assertEquals(resource, failure.resource)
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = failure.resource
+
+        // Assert
+        assertEquals(resource, actualValue)
         assertTrue(failure.message.orEmpty().contains(id))
     }
 

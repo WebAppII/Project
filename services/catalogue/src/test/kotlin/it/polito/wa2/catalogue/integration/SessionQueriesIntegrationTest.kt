@@ -24,6 +24,7 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `walking the session pages of an event returns every session once in start order`() {
+        // Arrange
         val venue = aVenue()
         val plan = aPlan(venue)
         val event = anEvent()
@@ -39,10 +40,12 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
             aSession(event, venue, plan, SessionId(id), OffsetDateTime.parse(startsAt))
         }
 
+        // Act
         val pages = generateSequence(readPage(event.eventId, after = null)) { previous ->
             if (previous.size < PAGE_SIZE) null else readPage(event.eventId, previous.last().pageKey())
         }.toList()
 
+        // Assert
         assertEquals(
             listOf("$prefix-d", "$prefix-a", "$prefix-b", "$prefix-c", "$prefix-e"),
             pages.flatten().map { it.sessionId.value }
@@ -51,10 +54,12 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `replacing the pricing of a session rewrites its tier and seat price rows`() {
+        // Arrange
         val venue = aVenue()
         val plan = aPlan(venue)
         val session = aSession(anEvent(), venue, plan)
 
+        // Act
         inTx {
             sessionPort.save(
                 session.restoredWith(
@@ -67,6 +72,7 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
             )
         }
 
+        // Assert
         assertEquals(
             listOf(
                 mapOf("price_tier_id" to "premium", "amount" to "18.00"),
@@ -91,36 +97,46 @@ class SessionQueriesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `loading a page of sessions costs three statements whatever the page size`() {
+        // Arrange
         val venue = aVenue()
         val plan = aPlan(venue, seats("a1", "a2", "a3"))
         val event = anEvent()
         repeat(4) { aSession(event, venue, plan) }
 
         val smallPage = statementsPreparedBy { readPage(event.eventId, after = null, size = 2) }
+
+        // Act
         val largePage = statementsPreparedBy { readPage(event.eventId, after = null, size = 4) }
 
+        // Assert
         assertEquals(3, smallPage)
         assertEquals(3, largePage)
     }
 
     @Test
     fun `loading the seating plans of a venue costs two statements whatever the number of plans`() {
+        // Arrange
         val venue = aVenue()
         repeat(3) { aPlan(venue) }
 
+        // Act
         val statements =
             statementsPreparedBy { inTx { seatingPlanPort.findByVenue(venue.venueId, afterVersion = null, limit = 10) } }
 
+        // Assert
         assertEquals(2, statements)
     }
 
     @Test
     fun `loading a session with its pricing costs two statements`() {
+        // Arrange
         val venue = aVenue()
         val session = aSession(anEvent(), venue, aPlan(venue, seats("a1", "a2", "a3")))
 
+        // Act
         val statements = statementsPreparedBy { inTx { sessionPort.findById(session.sessionId) } }
 
+        // Assert
         assertEquals(2, statements)
     }
 

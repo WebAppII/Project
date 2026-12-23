@@ -56,6 +56,7 @@ class JpaSessionRepositoryAdapterTest {
 
     @Test
     fun `create reports when the inserted session cannot be reloaded`() {
+        // Arrange
         val repository = mock<SpringDataSessionRepository>()
         whenever(repository.findWithPriceTiersById("session")).thenReturn(null)
         val adapter =
@@ -67,6 +68,10 @@ class JpaSessionRepositoryAdapterTest {
                 Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC),
             )
 
-        assertFailsWith<SessionNotFoundException> { adapter.create(session) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { adapter.create(session) }
+
+        // Assert
+        assertFailsWith<SessionNotFoundException>(block = actionUnderTest)
     }
 }

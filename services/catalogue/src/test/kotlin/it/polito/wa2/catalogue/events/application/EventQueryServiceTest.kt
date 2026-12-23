@@ -31,21 +31,27 @@ class EventQueryServiceTest {
 
     @Test
     fun `one row more than the limit is fetched and signals the next page`() {
+        // Arrange
         val second = published.copy(eventId = EventId("event-2"))
         whenever(eventPort.findPublishedAfter(null, 2)).thenReturn(listOf(published, second))
 
+        // Act
         val page = service.listPublishedEvents(after = null, limit = 1)
 
+        // Assert
         assertEquals(listOf(published), page.items)
         assertEquals(published.eventId, page.nextKey)
     }
 
     @Test
     fun `the last page has no next key`() {
+        // Arrange
         whenever(eventPort.findPublishedAfter(eventId, 51)).thenReturn(listOf(published))
 
+        // Act
         val page = service.listPublishedEvents(after = eventId, limit = 50)
 
+        // Assert
         assertEquals(listOf(published), page.items)
         assertNull(page.nextKey)
     }
@@ -54,20 +60,28 @@ class EventQueryServiceTest {
 
     @Test
     fun `a published event is public to anyone`() {
+        // Arrange
         whenever(eventPort.findById(eventId)).thenReturn(published)
 
+        // Act
         val visible = service.getVisibleEvent(eventId, caller = null)
 
+        // Assert
         assertEquals(published, visible.event)
         assertTrue(visible.isPublic)
     }
 
     @Test
     fun `a draft event is visible to its owner and an administrator but not public`() {
+        // Arrange
         whenever(eventPort.findById(eventId)).thenReturn(draft)
 
         listOf(owner, administrator).forEach { caller ->
+
+            // Act
             val visible = service.getVisibleEvent(eventId, caller)
+
+            // Assert
             assertEquals(draft, visible.event)
             assertFalse(visible.isPublic)
         }
@@ -75,18 +89,34 @@ class EventQueryServiceTest {
 
     @Test
     fun `a non-public event does not exist for anonymous callers and other organisers`() {
+        // Arrange (inline inputs or shared fixtures)
+
         listOf(draft, archived).forEach { hidden ->
             whenever(eventPort.findById(eventId)).thenReturn(hidden)
 
-            assertFailsWith<EventNotFoundException> { service.getVisibleEvent(eventId, caller = null) }
-            assertFailsWith<EventNotFoundException> { service.getVisibleEvent(eventId, stranger) }
+            // Act
+            val actionUnderTest: () -> Unit = { service.getVisibleEvent(eventId, caller = null) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
+
+            // Act
+            val actionUnderTest2: () -> Unit = { service.getVisibleEvent(eventId, stranger) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest2)
         }
     }
 
     @Test
     fun `a missing event is reported as not found`() {
+        // Arrange
         whenever(eventPort.findById(eventId)).thenReturn(null)
 
-        assertFailsWith<EventNotFoundException> { service.getVisibleEvent(eventId, owner) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { service.getVisibleEvent(eventId, owner) }
+
+        // Assert
+        assertFailsWith<EventNotFoundException>(block = actionUnderTest)
     }
 }

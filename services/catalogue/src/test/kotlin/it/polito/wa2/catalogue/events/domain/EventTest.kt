@@ -35,50 +35,107 @@ class EventTest {
         "ARCHIVED,  DRAFT,     false"
     )
     fun `the publication state moves only forward`(from: EventPublicationState, to: EventPublicationState, allowed: Boolean) {
-        assertEquals(allowed, from.canMoveTo(to))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = from.canMoveTo(to)
+
+        // Assert
+        assertEquals(allowed, actualValue)
     }
 
     @Test
     fun `a new event starts as a draft at version 1`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val created = Event.create(eventId, organiserId, NewEvent("Film", "Description"))
 
+        // Assert
         assertEquals(EventDetails("Film", "Description", DRAFT), created.details)
         assertEquals(1, created.version)
     }
 
     @Test
     fun `an event needs a title`() {
-        assertFailsWith<DomainValidationException> { details(DRAFT, title = " ") }
-        assertFailsWith<DomainValidationException> { NewEvent(" ", "Description") }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actionUnderTest: () -> Unit = { details(DRAFT, title = " ") }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
+
+        // Act
+        val actionUnderTest2: () -> Unit = { NewEvent(" ", "Description") }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest2)
     }
 
     @Test
     fun `an event version is at least 1`() {
-        assertFailsWith<IllegalArgumentException> { Event(eventId, organiserId, details(DRAFT), 0) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Event(eventId, organiserId, details(DRAFT), 0) }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
     }
 
     @Test
     fun `replacing the details with the same ones returns the same event`() {
-        assertSame(draft, draft.replaceDetails(draft.details))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = draft.replaceDetails(draft.details)
+
+        // Assert
+        assertSame(draft, actualValue)
     }
 
     @Test
     fun `a draft event can be published`() {
-        assertEquals(PUBLISHED, published.details.publicationState)
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = published.details.publicationState
+
+        // Assert
+        assertEquals(PUBLISHED, actualValue)
     }
 
     @Test
     fun `a published event cannot go back to draft`() {
-        assertFailsWith<InvalidEventStateTransitionException> { published.replaceDetails(details(DRAFT)) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { published.replaceDetails(details(DRAFT)) }
+
+        // Assert
+        assertFailsWith<InvalidEventStateTransitionException>(block = actionUnderTest)
     }
 
     @Test
     fun `an archived event accepts its own details unchanged`() {
-        assertSame(archived, archived.replaceDetails(archived.details))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = archived.replaceDetails(archived.details)
+
+        // Assert
+        assertSame(archived, actualValue)
     }
 
     @Test
     fun `an archived event cannot be changed`() {
-        assertFailsWith<EventArchivedException> { archived.replaceDetails(details(ARCHIVED, title = "Changed")) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { archived.replaceDetails(details(ARCHIVED, title = "Changed")) }
+
+        // Assert
+        assertFailsWith<EventArchivedException>(block = actionUnderTest)
     }
 }

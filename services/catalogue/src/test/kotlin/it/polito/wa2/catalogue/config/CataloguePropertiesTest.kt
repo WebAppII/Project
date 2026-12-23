@@ -13,6 +13,9 @@ class CataloguePropertiesTest {
 
     @Test
     fun `a lease equal to the combined outbound timeouts is rejected`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val error = assertFailsWith<IllegalArgumentException> {
             CatalogueProperties(
                 inventoryOrders = CatalogueProperties.InventoryOrders("http://inventory"),
@@ -22,14 +25,22 @@ class CataloguePropertiesTest {
             )
         }
 
+        // Assert
         assertTrue(error.message.orEmpty().contains("catalogue.provisioning-worker.lease"))
     }
     @Test
     fun `a purge statement timeout that would disable the timeout is rejected`() {
+        // Arrange (inline inputs or shared fixtures)
+
         listOf(Duration.ZERO, Duration.ofSeconds(-1)).forEach { timeout ->
-            val error = assertFailsWith<IllegalArgumentException> {
+
+            // Act
+            val actionUnderTest: () -> Unit = {
                 CatalogueProperties.Idempotency(purgeStatementTimeout = timeout)
             }
+
+            // Assert
+            val error = assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
 
             assertTrue(error.message.orEmpty().contains("catalogue.idempotency.purge-statement-timeout"))
         }
@@ -37,7 +48,12 @@ class CataloguePropertiesTest {
 
     @Test
     fun `configuration defaults are available and CORS is disabled for an empty origin list`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val properties = CatalogueProperties(CatalogueProperties.InventoryOrders("http://inventory"))
+
+        // Assert
         assertEquals("http://inventory", properties.inventoryOrders.baseUrl)
         assertEquals(Duration.ofSeconds(2), properties.inventoryOrders.connectTimeout)
         assertEquals(Duration.ofSeconds(5), properties.inventoryOrders.readTimeout)
@@ -59,6 +75,7 @@ class CataloguePropertiesTest {
 
     @Test
     fun `CORS exposes API headers and disables credentials for configured origins`() {
+        // Arrange
         val properties = CatalogueProperties(
             CatalogueProperties.InventoryOrders("http://inventory"),
             cors = CatalogueProperties.Cors(
@@ -69,7 +86,10 @@ class CataloguePropertiesTest {
         val registry = TestCorsRegistry()
         CorsConfig(properties).addCorsMappings(registry)
 
+        // Act
         val cors = registry.configurations().getValue("/**")
+
+        // Assert
         assertEquals(listOf("https://*.example.test"), cors.allowedOriginPatterns.orEmpty())
         assertEquals(listOf("GET", "POST", "PUT", "DELETE", "OPTIONS"), cors.allowedMethods.orEmpty())
         assertTrue(cors.allowedHeaders.orEmpty().containsAll(listOf(HttpHeaders.AUTHORIZATION, "X-API-Version", "Idempotency-Key")))

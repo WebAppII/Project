@@ -50,12 +50,16 @@ class InventoryOrdersClientConfigTest {
 
     @Test
     fun `a provisioning call carries the service token, the API version and the request id`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY))
         MDC.put("requestId", "catalogue-request-1")
 
+        // Act
         api.provisionSessionInventory("ses_test", REQUEST, null)
 
         val request = received.single()
+
+        // Assert
         assertEquals("PUT", request.method)
         assertEquals("/internal/sessions/ses_test/inventory", request.path)
         assertEquals("Bearer test-access-token", request.headers["Authorization"])
@@ -65,45 +69,67 @@ class InventoryOrdersClientConfigTest {
 
     @Test
     fun `the body sent on the wire matches the provisioning request of the inventory contract`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY))
 
+        // Act
         api.provisionSessionInventory("ses_test", REQUEST, null)
 
         val request = received.single()
+
+        // Assert
         Contracts.inventoryOrders.verifyRequestBody(request.method, request.path, request.headers["Content-type"], request.body)
     }
 
     @Test
     fun `without a service token the call fails before reaching Inventory`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY), tokens = { null })
 
-        assertFailsWith<IllegalStateException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+        // Act
+        val actionUnderTest: () -> Unit = { api.provisionSessionInventory("ses_test", REQUEST, null) }
+
+        // Assert
+        assertFailsWith<IllegalStateException>(block = actionUnderTest)
         assertTrue(received.isEmpty())
     }
 
     @Test
     fun `a server error of Inventory is reported to the caller as a failure`() {
+        // Arrange
         val api = client(stub(500, """{"type":"about:blank","title":"Internal Server Error","status":500}"""))
 
-        assertFailsWith<HttpServerErrorException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { api.provisionSessionInventory("ses_test", REQUEST, null) }
+
+        // Assert
+        assertFailsWith<HttpServerErrorException>(block = actionUnderTest)
     }
 
     @Test
     fun `a response slower than the read timeout is abandoned`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY, delay = Duration.ofSeconds(2)), readTimeout = Duration.ofMillis(200))
 
-        assertFailsWith<ResourceAccessException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { api.provisionSessionInventory("ses_test", REQUEST, null) }
+
+        // Assert
+        assertFailsWith<ResourceAccessException>(block = actionUnderTest)
     }
 
     // ---------------------------------------------------------------- call logging
 
     @Test
     fun `a call is logged before and after with its status and duration`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY))
         MDC.put("requestId", "catalogue-request-1")
 
+        // Act
         val records = callLogsOf { api.provisionSessionInventory("ses_test", REQUEST, null) }
 
+        // Assert
         assertEquals(2, records.size)
         assertEquals("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory", records[0].formattedMessage)
         assertMatches(Regex("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory answered 201 in \\d+ ms"), records[1])
@@ -112,30 +138,40 @@ class InventoryOrdersClientConfigTest {
 
     @Test
     fun `an error status is logged with the status`() {
+        // Arrange
         val api = client(stub(500, """{"type":"about:blank","title":"Internal Server Error","status":500}"""))
 
+        // Act
         val records = callLogsOf { runCatching { api.provisionSessionInventory("ses_test", REQUEST, null) } }
 
+        // Assert
         assertMatches(Regex(".* answered 500 in \\d+ ms"), records.last())
     }
 
     @Test
     fun `a timeout is logged at WARN with its duration`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY, delay = Duration.ofSeconds(2)), readTimeout = Duration.ofMillis(200))
 
         val records = callLogsOf { runCatching { api.provisionSessionInventory("ses_test", REQUEST, null) } }
 
+        // Act
         val failure = records.last()
+
+        // Assert
         assertEquals(Level.WARN, failure.level)
         assertMatches(Regex("Inventory & Orders call: PUT /internal/sessions/ses_test/inventory failed after \\d+ ms: .+"), failure)
     }
 
     @Test
     fun `the service token is never logged`() {
+        // Arrange
         val api = client(stub(201, CREATED_BODY))
 
+        // Act
         val records = callLogsOf { api.provisionSessionInventory("ses_test", REQUEST, null) }
 
+        // Assert
         assertTrue(records.none { it.formattedMessage.contains("test-access-token") })
     }
 

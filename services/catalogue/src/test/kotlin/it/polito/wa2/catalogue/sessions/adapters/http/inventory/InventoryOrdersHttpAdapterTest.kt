@@ -70,11 +70,15 @@ class InventoryOrdersHttpAdapterTest {
 
     @Test
     fun `adapter maps session pricing and seat location to the generated contract model`() {
+        // Arrange
         val api = mock<InternalApi>()
 
+        // Act
         InventoryOrdersHttpAdapter(api).provisionSessionInventory(session, listOf(seat))
 
         val request = argumentCaptor<ProvisionInventoryRequest>()
+
+        // Assert
         verify(api).provisionSessionInventory(eq("session-1"), request.capture(), isNull())
         assertEquals(1, request.firstValue.configurationVersion)
         assertEquals("event-1", request.firstValue.eventId)
@@ -89,31 +93,45 @@ class InventoryOrdersHttpAdapterTest {
 
     @Test
     fun `adapter rejects a seat or a price tier missing from the provisioning data`() {
+        // Arrange
         val api = mock<InternalApi>()
         val adapter = InventoryOrdersHttpAdapter(api)
-        assertFailsWith<IllegalStateException> {
+
+        // Act
+        val actionUnderTest: () -> Unit = {
             adapter.provisionSessionInventory(session, emptyList())
         }
+
+        // Assert
+        assertFailsWith<IllegalStateException>(block = actionUnderTest)
         val unknownTierSession =
             session.restoredWith(
                 seatPrices = listOf(SeatPrice(SeatId("seat-1"), PriceTierId("missing-tier"))),
             )
-        assertFailsWith<IllegalStateException> {
+
+        // Act
+        val actionUnderTest2: () -> Unit = {
             adapter.provisionSessionInventory(unknownTierSession, listOf(seat))
         }
+
+        // Assert
+        assertFailsWith<IllegalStateException>(block = actionUnderTest2)
     }
 
     @Test
     fun `adapter classifies HTTP 409 as a permanent rejection`() {
+        // Arrange
         val api = mock<InternalApi>()
         whenever(api.provisionSessionInventory(eq("session-1"), any(), isNull()))
             .thenThrow(HttpClientErrorException(HttpStatus.CONFLICT))
 
+        // Act
         val rejection =
             assertFailsWith<ProvisioningRejectedException> {
                 InventoryOrdersHttpAdapter(api).provisionSessionInventory(session, listOf(seat))
             }
 
+        // Assert
         assertEquals("Inventory & Orders rejected provisioning with HTTP 409", rejection.message)
     }
 }

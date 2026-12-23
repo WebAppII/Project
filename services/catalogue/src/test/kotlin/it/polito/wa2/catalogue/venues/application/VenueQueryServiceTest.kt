@@ -20,32 +20,51 @@ class VenueQueryServiceTest {
 
     @Test
     fun `a page of venues keeps the order of the port and ends without a next key`() {
+        // Arrange
         val other = venue.copy(venueId = VenueId("venue-2"))
         whenever(venuePort.findAfter(null, 3)).thenReturn(listOf(venue, other))
 
-        assertEquals(Page<Venue, VenueId>(listOf(venue, other), null), service.listVenues(after = null, limit = 2))
+        // Act
+        val actualValue = service.listVenues(after = null, limit = 2)
+
+        // Assert
+        assertEquals(Page<Venue, VenueId>(listOf(venue, other), null), actualValue)
     }
 
     @Test
     fun `the extra venue fetched past the limit becomes the key of the next page`() {
+        // Arrange
         val second = venue.copy(venueId = VenueId("venue-2"))
+
+        // Act
         val third = venue.copy(venueId = VenueId("venue-3"))
         whenever(venuePort.findAfter(venueId, 3)).thenReturn(listOf(venue, second, third))
 
+        // Assert
         assertEquals(Page(listOf(venue, second), second.venueId), service.listVenues(after = venueId, limit = 2))
     }
 
     @Test
     fun `an existing venue is returned`() {
+        // Arrange
         whenever(venuePort.findById(venueId)).thenReturn(venue)
 
-        assertEquals(venue, service.getVenue(venueId))
+        // Act
+        val actualValue = service.getVenue(venueId)
+
+        // Assert
+        assertEquals(venue, actualValue)
     }
 
     @Test
     fun `a missing venue is reported as not found`() {
+        // Arrange
         whenever(venuePort.findById(venueId)).thenReturn(null)
 
-        assertFailsWith<VenueNotFoundException> { service.getVenue(venueId) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { service.getVenue(venueId) }
+
+        // Assert
+        assertFailsWith<VenueNotFoundException>(block = actionUnderTest)
     }
 }

@@ -23,7 +23,12 @@ class PersistenceEntitiesTest {
 
     @Test
     fun `event and venue entity identity and properties are stable`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val event = EventEntity("event", "organiser", "title", "description", EventPublicationState.PUBLISHED, 2)
+
+        // Assert
         assertEquals("event", event.eventId)
         assertEquals("organiser", event.organiserId)
         assertEquals("title", event.title)
@@ -49,7 +54,12 @@ class PersistenceEntitiesTest {
 
     @Test
     fun `seating plan and seat entity keys implement value identity`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val plan = SeatingPlanEntity("plan", "venue", 2, "Main")
+
+        // Assert
         assertEquals(listOf("plan", "venue", 2L, "Main"), listOf(plan.planId, plan.venueId, plan.version, plan.name))
         assertEquals(plan, plan)
         assertEquals(plan, SeatingPlanEntity("plan", "other", 9, "other"))
@@ -67,10 +77,16 @@ class PersistenceEntitiesTest {
 
     @Test
     fun `session and pricing entities expose persistence fields and use composite identity`() {
-        assertEquals(1L, SessionEntity(
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val defaultVersion = SessionEntity(
             "default-version", "event", "organiser", "venue", "plan", SessionStatus.DRAFT,
             now, null, "Europe/Rome", "2026-01-01T01:00", now, now, createdAt = now, updatedAt = now
-        ).version)
+        ).version
+
+        // Assert
+        assertEquals(1L, defaultVersion)
         val session = SessionEntity(
             sessionId = "session",
             eventId = "event",
@@ -136,7 +152,12 @@ class PersistenceEntitiesTest {
 
     @Test
     fun `idempotency and outbox entities expose all fields`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val emptyKey = IdempotencyRecordId()
+
+        // Assert
         assertEquals(listOf("", "", ""), listOf(emptyKey.callerId, emptyKey.endpoint, emptyKey.idempotencyKey))
         val key = IdempotencyRecordId("caller", "operation", "key")
         val record = IdempotencyRecordEntity(key, "hash", "{}", now)

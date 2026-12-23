@@ -30,6 +30,7 @@ class ProblemDetailsHandlerTest {
 
     @Test
     fun `every bean validation constraint is reported with a stable code`() {
+        // Arrange
         val binding =
             BeanPropertyBindingResult(Any(), "body").apply {
                 addError(FieldError("body", "title", "", false, arrayOf("NotBlank"), null, null))
@@ -44,8 +45,10 @@ class ProblemDetailsHandlerTest {
                 binding,
             )
 
+        // Act
         val response = assertNotNull(handler.handleValidation(exception, HttpHeaders(), HttpStatus.UNPROCESSABLE_ENTITY, request))
 
+        // Assert
         assertEquals(
             listOf(
                 mapOf("field" to "title", "code" to "required", "detail" to "is invalid"),
@@ -60,16 +63,22 @@ class ProblemDetailsHandlerTest {
 
     @Test
     fun `an operation reached without an identity answers 401`() {
+        // Arrange
         val servletRequest = MockHttpServletRequest("POST", "/events")
 
+        // Act
         val response = handler.unauthenticated(AuthenticationRequiredException(), servletRequest)
 
+        // Assert
         assertEquals(401, response.statusCode.value())
         assertEquals("unauthorized", response.body?.properties?.get("code"))
     }
 
     @Test
     fun `a framework type mismatch is an invalid parameter`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val response =
             handler.handleInternal(
                 TypeMismatchException(PropertyChangeEvent(this, "limit", "old", "bad"), Int::class.java),
@@ -79,35 +88,46 @@ class ProblemDetailsHandlerTest {
                 request,
             )
 
+        // Assert
         assertEquals("invalid_parameter", response.code())
     }
 
     @Test
     fun `other framework failures get their code from the status`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val codes =
             listOf(HttpStatus.BAD_REQUEST, HttpStatus.PAYLOAD_TOO_LARGE, HttpStatusCode.valueOf(599)).map { status ->
                 handler.handleInternal(IllegalArgumentException("framework"), null, HttpHeaders(), status, request).code()
             }
 
+        // Assert
         assertEquals(listOf("malformed_request", "content_too_large", "http_599"), codes)
     }
 
     @Test
     fun `a code already present on a framework problem is preserved`() {
+        // Arrange
         val existing = ProblemDetail.forStatus(HttpStatus.I_AM_A_TEAPOT).apply { setProperty("code", "already_enriched") }
 
+        // Act
         val response = handler.handleInternal(IllegalArgumentException("x"), existing, HttpHeaders(), HttpStatus.I_AM_A_TEAPOT, request)
 
+        // Assert
         assertEquals("already_enriched", response.code())
     }
 
     @Test
     fun `a body cut by the size limit while being streamed answers 413`() {
+        // Arrange
         val input = MappingJacksonInputMessage(ByteArrayInputStream(byteArrayOf()), HttpHeaders())
         val cut = HttpMessageNotReadableException("oversized", RequestBodyTooLargeException(4), input)
 
+        // Act
         val response = assertNotNull(handler.handleNotReadable(cut, HttpHeaders(), HttpStatus.BAD_REQUEST, request))
 
+        // Assert
         assertEquals(413, response.statusCode.value())
         assertEquals("content_too_large", response.code())
     }

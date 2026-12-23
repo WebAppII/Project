@@ -35,10 +35,14 @@ class SessionTest {
 
     @Test
     fun `an unknown session status is rejected`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val error = assertFailsWith<IllegalArgumentException> {
             SessionStatus.fromName("UNKNOWN")
         }
 
+        // Assert
         assertEquals("Unknown session status 'UNKNOWN'", error.message)
     }
     private val twoSeatPlan = SeatingPlan.create(planId, venueId, 1, "Main", listOf(seat, PlanSeat(SeatId("seat-2"), "Main", "A", "2")))
@@ -48,49 +52,86 @@ class SessionTest {
 
     @Test
     fun `a complete configuration is valid for its venue and plan`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act + Assert
         configuration().validateAgainst(venue, plan)
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("invalidChanges")
     fun `an inconsistent configuration is refused`(change: SessionConfiguration.() -> SessionConfiguration) {
-        assertFailsWith<DomainValidationException> { configuration().change().validateAgainst(venue, plan) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { configuration().change().validateAgainst(venue, plan) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `a start whose offset differs from the venue time zone is refused`() {
+        // Arrange
         val wrongOffset = configuration(startsAt = OffsetDateTime.parse("2027-07-10T21:00:00+01:00"))
 
-        assertFailsWith<DomainValidationException> { wrongOffset.validateAgainst(venue, plan) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { wrongOffset.validateAgainst(venue, plan) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `every seat of the plan needs a price`() {
-        assertFailsWith<DomainValidationException> { configuration().validateAgainst(venue, twoSeatPlan) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { configuration().validateAgainst(venue, twoSeatPlan) }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `a plan of another venue is refused`() {
-        assertFailsWith<DomainValidationException> {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actionUnderTest: () -> Unit = {
             configuration().validateAgainst(venue, plan.copy(venueId = VenueId("other")))
         }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     @Test
     fun `a configuration naming a plan of another venue is refused`() {
+        // Arrange
         val otherVenue = Venue.create(VenueId("other-venue"), organiserId, venue.details)
         val foreignPlan = SeatingPlan.create(PlanId("foreign-plan"), otherVenue.venueId, 1, "Foreign", listOf(seat))
 
-        assertFailsWith<DomainValidationException> {
+        // Act
+        val actionUnderTest: () -> Unit = {
             configuration().copy(planId = foreignPlan.planId).validateAgainst(venue, foreignPlan)
         }
+
+        // Assert
+        assertFailsWith<DomainValidationException>(block = actionUnderTest)
     }
 
     // ---------------------------------------------------------------- creation and reconfiguration
 
     @Test
     fun `a new session is a draft at version 1 with its local start time`() {
-        assertEquals(SessionStatus.DRAFT, draft.state)
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = draft.state
+
+        // Assert
+        assertEquals(SessionStatus.DRAFT, actualValue)
         assertEquals(1, draft.version)
         assertEquals(1, draft.configurationVersion)
         assertEquals("2027-07-10T21:00:00", draft.startsLocal)
@@ -99,32 +140,51 @@ class SessionTest {
 
     @Test
     fun `a session may have no end time`() {
-        assertNull(draftSession(configuration(endsAt = null)).endsAt)
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = draftSession(configuration(endsAt = null)).endsAt
+
+        // Assert
+        assertNull(actualValue)
     }
 
     @Test
     fun `pricing is stored in identifier order whatever the order of the request`() {
+        // Arrange
         val unordered =
             configuration(
                 tiers = listOf(PriceTier(PriceTierId("z"), "Z", Money.parseEur("2.00")), PriceTier(PriceTierId("a"), "A", Money.parseEur("1.00"))),
                 prices = listOf(SeatPrice(SeatId("seat-2"), PriceTierId("z")), SeatPrice(SeatId("seat-1"), PriceTierId("a"))),
             )
 
+        // Act
         val session = Session.createDraft(SessionId("session-2"), eventId, organiserId, unordered, venue, twoSeatPlan)
 
+        // Assert
         assertEquals(listOf("a", "z"), session.priceTiers.map { it.priceTierId.value })
         assertEquals(listOf("seat-1", "seat-2"), session.seatPrices.map { it.seatId.value })
     }
 
     @Test
     fun `reconfiguring with the same configuration changes nothing`() {
-        assertEquals(draft, draft.reconfigure(configuration(), venue, plan))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = draft.reconfigure(configuration(), venue, plan)
+
+        // Assert
+        assertEquals(draft, actualValue)
     }
 
     @Test
     fun `a new configuration advances the configuration version only`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val changed = draft.reconfigure(configuration(salesCloseAt = Instant.parse("2027-07-10T18:00:00Z")), venue, plan)
 
+        // Assert
         assertEquals(Instant.parse("2027-07-10T18:00:00Z"), changed.salesCloseAt)
         assertEquals(2, changed.configurationVersion)
         assertEquals(draft.version, changed.version)
@@ -132,20 +192,38 @@ class SessionTest {
 
     @Test
     fun `reconfiguring without an end time removes it`() {
-        assertNull(draft.reconfigure(configuration(endsAt = null), venue, plan).endsAt)
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = draft.reconfigure(configuration(endsAt = null), venue, plan).endsAt
+
+        // Assert
+        assertNull(actualValue)
     }
 
     @Test
     fun `a session that left the draft state cannot be reconfigured`() {
-        assertFailsWith<SessionNotEditableException> {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actionUnderTest: () -> Unit = {
             draft.restoredWith(state = SessionStatus.READY).reconfigure(configuration(), venue, plan)
         }
+
+        // Assert
+        assertFailsWith<SessionNotEditableException>(block = actionUnderTest)
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("versionsBelowOne")
     fun `session versions are at least 1`(invalid: Session.() -> Session) {
-        assertFailsWith<IllegalArgumentException> { draft.invalid() }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { draft.invalid() }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
     }
 
     // ---------------------------------------------------------------- provisioning lifecycle
@@ -153,21 +231,36 @@ class SessionTest {
     @ParameterizedTest(name = "from {0}")
     @ValueSource(strings = ["DRAFT", "FAILED"])
     fun `provisioning starts from a draft or after a failure`(fromName: String) {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val from = SessionStatus.fromName(fromName)
+
+        // Assert
         assertEquals(SessionStatus.PROVISIONING, draft.restoredWith(state = from).startProvisioning().state)
     }
 
     @ParameterizedTest(name = "from {0}")
     @ValueSource(strings = ["PROVISIONING", "READY"])
     fun `provisioning cannot start from any other state`(fromName: String) {
+        // Arrange
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).startProvisioning() }
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { draft.restoredWith(state = from).startProvisioning() }
+
+        // Assert
+        assertFailsWith<InvalidSessionStateTransitionException>(block = actionUnderTest)
     }
 
     @Test
     fun `a provisioning session becomes ready or failed`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val provisioning = draft.startProvisioning()
 
+        // Assert
         assertEquals(SessionStatus.READY, provisioning.markReady().state)
         assertEquals(SessionStatus.FAILED, provisioning.markProvisioningFailed().state)
     }
@@ -175,9 +268,20 @@ class SessionTest {
     @ParameterizedTest(name = "from {0}")
     @ValueSource(strings = ["DRAFT", "READY", "FAILED"])
     fun `only a provisioning session becomes ready or failed`(fromName: String) {
+        // Arrange
         val from = SessionStatus.fromName(fromName)
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markReady() }
-        assertFailsWith<InvalidSessionStateTransitionException> { draft.restoredWith(state = from).markProvisioningFailed() }
+
+        // Act
+        val actionUnderTest: () -> Unit = { draft.restoredWith(state = from).markReady() }
+
+        // Assert
+        assertFailsWith<InvalidSessionStateTransitionException>(block = actionUnderTest)
+
+        // Act
+        val actionUnderTest2: () -> Unit = { draft.restoredWith(state = from).markProvisioningFailed() }
+
+        // Assert
+        assertFailsWith<InvalidSessionStateTransitionException>(block = actionUnderTest2)
     }
 
     companion object {
@@ -218,9 +322,14 @@ class SessionTest {
         sessionState: String,
         eventState: EventPublicationState?,
     ) {
+        // Arrange
         // Only one of the 16 combinations is public
         val expected = sessionState == "READY" && eventState == EventPublicationState.PUBLISHED
 
-        assertEquals(expected, draft.restoredWith(state = SessionStatus.fromName(sessionState)).isPublic(eventState))
+        // Act
+        val actualValue = draft.restoredWith(state = SessionStatus.fromName(sessionState)).isPublic(eventState)
+
+        // Assert
+        assertEquals(expected, actualValue)
     }
 }

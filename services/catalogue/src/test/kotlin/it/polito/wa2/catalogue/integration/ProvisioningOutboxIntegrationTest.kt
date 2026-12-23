@@ -35,11 +35,15 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a task locked by one worker is skipped by another worker instead of blocking it`() {
+        // Arrange
         val sessions = dueTasks(2)
         val firstClaimed = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
+
         try {
+
+            // Act
             val firstWorker = pool.submit(Callable {
                 inTx {
                     val task = outboxPort.claimNextPending()
@@ -55,6 +59,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
             releaseFirst.countDown()
             val first = firstWorker.get(10, TimeUnit.SECONDS)
 
+            // Assert
             assertEquals(sessions.toSet(), setOf(first?.sessionId, second?.sessionId))
         } finally {
             releaseFirst.countDown()
@@ -64,36 +69,46 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `concurrent workers draining the outbox claim every task exactly once`() {
+        // Arrange
         val sessions = dueTasks(20)
 
         val claimsPerWorker = runConcurrently(4) {
             generateSequence { inTx { outboxPort.claimNextPending() } }.map { it.sessionId }.toList()
         }
 
+        // Act
         val claims = claimsPerWorker.flatMap { it.getOrThrow() }
+
+        // Assert
         assertEquals(20, claims.size)
         assertEquals(sessions.toSet(), claims.toSet())
     }
 
     @Test
     fun `a claimed task is not handed out again while its lease is valid`() {
+        // Arrange
         dueTasks(1)
         inTx { outboxPort.claimNextPending() }
 
+        // Act
         val again = inTx { outboxPort.claimNextPending() }
 
+        // Assert
         assertNull(again)
     }
 
     @Test
     fun `a task whose lease expired is reclaimed and its lost attempt is counted`() {
+        // Arrange
         dueTasks(1)
         val firstClaim = assertNotNull(inTx { outboxPort.claimNextPending() })
         // The worker that claimed it crashed: its lease runs out
         makeDue(firstClaim)
 
+        // Act
         val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
 
+        // Assert
         assertEquals(firstClaim.outboxId, reclaimed.outboxId)
         assertEquals(1, reclaimed.attemptCount)
         assertEquals(
@@ -108,21 +123,29 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a task waiting for its retry time is not claimed`() {
+        // Arrange
         val session = dueTasks(1).single()
         jdbc.update(
             "update session_provisioning_outbox set next_attempt_at = now() + interval '1 hour' where session_id = ?",
             session.value
         )
 
+        // Act
         val claimed = inTx { outboxPort.claimNextPending() }
 
+        // Assert
         assertNull(claimed)
     }
 
     @Test
     fun `enqueueing a failed session again resets its single outbox row`() {
+        // Arrange
         val session = dueTasks(1).single()
+
+        // Act
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        // Assert
         assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) })
 
         inTx { outboxPort.enqueuePending(session, "req-retry") }
@@ -136,18 +159,26 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a claimed task carries the correlation id of the request that enqueued it`() {
+        // Arrange
         val session = dueTasks(1).single()
 
+        // Act
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
 
+        // Assert
         assertEquals("req-${session.value}", task.correlationId)
         assertEquals("req-${session.value}", correlationIdOf(session))
     }
 
     @Test
     fun `a task retried after a failure keeps its correlation id`() {
+        // Arrange
         val session = dueTasks(1).single()
+
+        // Act
         val first = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        // Assert
         assertEquals(OutboxStatus.PENDING, inTx { outboxPort.recordFailure(first.outboxId, "inventory down", 3) })
         makeDue(first)
 
@@ -159,43 +190,55 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a task reclaimed after its lease expired keeps its correlation id`() {
+        // Arrange
         val session = dueTasks(1).single()
         val first = assertNotNull(inTx { outboxPort.claimNextPending() })
         makeDue(first)
 
+        // Act
         val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
 
+        // Assert
         assertEquals("req-${session.value}", reclaimed.correlationId)
     }
 
     @Test
     fun `enqueueing a session again records the correlation id of the new request`() {
+        // Arrange
         val session = dueTasks(1).single()
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
         inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) }
 
+        // Act
         inTx { outboxPort.enqueuePending(session, "req-second-publication") }
 
+        // Assert
         assertEquals("req-second-publication", correlationIdOf(session))
     }
 
     @Test
     fun `a task written before correlation ids were recorded is claimed without one`() {
+        // Arrange
         val session = dueTasks(1).single()
         jdbc.update("update session_provisioning_outbox set correlation_id = null where session_id = ?", session.value)
 
+        // Act
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
 
+        // Assert
         assertNull(task.correlationId)
     }
 
     @Test
     fun `completing a claimed task marks it completed and clears its error`() {
+        // Arrange
         dueTasks(1)
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
 
+        // Act
         inTx { outboxPort.markCompleted(task.outboxId) }
 
+        // Assert
         assertEquals(
             mapOf("status" to "COMPLETED", "last_error" to null),
             jdbc.queryForMap(
@@ -207,12 +250,15 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a failed attempt below the limit is retried later with a bounded backoff and a truncated error`() {
+        // Arrange
         dueTasks(1)
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
         val failedAt = Instant.now()
 
+        // Act
         val status = inTx { outboxPort.recordFailure(task.outboxId, "x".repeat(1200), 3) }
 
+        // Assert
         assertEquals(OutboxStatus.PENDING, status)
         val row = jdbc.queryForMap(
             "select attempt_count, length(last_error) as error_length, next_attempt_at " +
@@ -228,11 +274,15 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `outcomes recorded for an unknown task change nothing and report it as failed`() {
+        // Arrange
         val unknown = uniqueId("out")
 
         inTx { outboxPort.markCompleted(unknown) }
+
+        // Act
         val status = inTx { outboxPort.recordFailure(unknown, "no row", 3) }
 
+        // Assert
         assertEquals(OutboxStatus.FAILED, status)
         assertEquals(
             0L,

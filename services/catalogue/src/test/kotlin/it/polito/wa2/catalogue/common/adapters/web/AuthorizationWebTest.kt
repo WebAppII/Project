@@ -38,6 +38,12 @@ class AuthorizationWebTest : WebSliceTest() {
 
     @Test
     fun `the route table contains the write endpoints of the contract`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = writeRoutes().map { (method, pattern) -> "$method $pattern" }.toSet()
+
+        // Assert
         assertEquals(
             setOf(
                 "POST /events",
@@ -49,7 +55,7 @@ class AuthorizationWebTest : WebSliceTest() {
                 "PUT /events/{eventId}",
                 "PUT /sessions/{sessionId}"
             ),
-            writeRoutes().map { (method, pattern) -> "$method $pattern" }.toSet()
+            actualValue
         )
     }
 
@@ -57,7 +63,12 @@ class AuthorizationWebTest : WebSliceTest() {
     fun `every write route refuses an anonymous caller with 401`(): List<DynamicTest> =
         writeRoutes().map { (method, pattern) ->
             dynamicTest("$method $pattern") {
+                // Arrange (inline inputs or shared fixtures)
+
+                // Act
                 mvc.perform(request(method.asHttpMethod(), concrete(pattern)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+
+                    // Assert
                     .andExpect(status().isUnauthorized)
                     .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, startsWith("Bearer")))
                     .andExpect(jsonPath("$.code").value("unauthorized"))
@@ -68,12 +79,17 @@ class AuthorizationWebTest : WebSliceTest() {
     fun `every write route refuses an invalid token with 401`(): List<DynamicTest> =
         writeRoutes().map { (method, pattern) ->
             dynamicTest("$method $pattern") {
+                // Arrange (inline inputs or shared fixtures)
+
+                // Act
                 mvc.perform(
                     request(method.asHttpMethod(), concrete(pattern))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-valid-token")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}")
                 )
+
+                    // Assert
                     .andExpect(status().isUnauthorized)
                     .andExpect(jsonPath("$.code").value("unauthorized"))
             }
@@ -83,12 +99,17 @@ class AuthorizationWebTest : WebSliceTest() {
     fun `every write route refuses a customer with 403`(): List<DynamicTest> =
         writeRoutes().map { (method, pattern) ->
             dynamicTest("$method $pattern") {
+                // Arrange (inline inputs or shared fixtures)
+
+                // Act
                 mvc.perform(
                     request(method.asHttpMethod(), concrete(pattern))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer $CUSTOMER_TOKEN")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}")
                 )
+
+                    // Assert
                     .andExpect(status().isForbidden)
                     .andExpect(jsonPath("$.code").value("forbidden"))
                 verifyNoInteractions(eventCommands, venueCommands, seatingPlanCommands, sessionCommands, sessionPublications)
@@ -101,14 +122,20 @@ class AuthorizationWebTest : WebSliceTest() {
         return allRoutes().map { (method, pattern) ->
             val isPublic = normalised("$method $pattern") in public
             dynamicTest("$method $pattern is ${if (isPublic) "public" else "protected"}") {
+                // Arrange (inline inputs or shared fixtures)
+
                 // Every handler checks X-API-Version before its use case: an unsupported version is a 400 once
                 // the security chain has let the anonymous request through, and the chain itself answers 401
+
+                // Act
                 mvc.perform(
                     request(method.asHttpMethod(), concrete(pattern))
                         .header("X-API-Version", "0.9")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}")
                 )
+
+                    // Assert
                     .andExpect(status().`is`(if (isPublic) 400 else 401))
             }
         }
@@ -121,10 +148,15 @@ class AuthorizationWebTest : WebSliceTest() {
             .filter { (method, pattern) -> normalised("$method $pattern") in public }
             .map { (method, pattern) ->
                 dynamicTest("$method $pattern") {
+                    // Arrange (inline inputs or shared fixtures)
+
+                    // Act
                     mvc.perform(
                         request(method.asHttpMethod(), concrete(pattern))
                             .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-valid-token")
                     )
+
+                        // Assert
                         .andExpect(status().isUnauthorized)
                         .andExpect(jsonPath("$.code").value("unauthorized"))
                 }
@@ -133,9 +165,16 @@ class AuthorizationWebTest : WebSliceTest() {
 
     @Test
     fun `a GET outside the public reads needs a token`() {
+        // Arrange (inline inputs or shared fixtures)
+
         // Deny by default: neither the operational endpoints nor an unknown path are open to anonymous callers
+
         for (path in listOf("/actuator/metrics", "/actuator/env", "/no-such-resource", "/events/x/y")) {
+
+            // Act
             mvc.perform(get(path))
+
+                // Assert
                 .andExpect(status().isUnauthorized)
                 .andExpect(jsonPath("$.code").value("unauthorized"))
         }
@@ -143,16 +182,24 @@ class AuthorizationWebTest : WebSliceTest() {
 
     @Test
     fun `every public operation of the contract documents 401 explicitly`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val undocumented =
             Contracts.catalogue.anonymousOperations.filterNot { "401" in Contracts.catalogue.documentedStatuses(it) }
 
+        // Assert
         assertEquals(emptyList(), undocumented)
     }
 
     @Test
     fun `the public operations of the contract are all reads`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val publicWrites = Contracts.catalogue.anonymousOperations.filterNot { it.startsWith("GET ") }
 
+        // Assert
         assertEquals(emptyList(), publicWrites)
     }
 

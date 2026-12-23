@@ -53,35 +53,74 @@ class ResourceCommandServicesTest {
 
     @Test
     fun `the owner of a resource can manage it`() {
-        assertTrue(owner.canManage(organiser))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = owner.canManage(organiser)
+
+        // Assert
+        assertTrue(actualValue)
     }
 
     @Test
     fun `an administrator can manage the resources of anyone`() {
-        assertTrue(administrator.canManage(organiser))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = administrator.canManage(organiser)
+
+        // Assert
+        assertTrue(actualValue)
     }
 
     @Test
     fun `another organiser is refused`() {
-        assertFalse(stranger.canManage(organiser))
-        assertFailsWith<ForbiddenOperationException> { stranger.ensureCanManage(organiser) { "event" } }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = stranger.canManage(organiser)
+
+        // Assert
+        assertFalse(actualValue)
+
+        // Act
+        val actionUnderTest: () -> Unit = { stranger.ensureCanManage(organiser) { "event" } }
+
+        // Assert
+        assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
     }
 
     @Test
     fun `the visibility of a resource is evaluated only for a caller who cannot manage it`() {
+        // Arrange
         owner.ensureCanManage(organiser, publiclyVisible = { error("must not be evaluated") }, notFound = { error("unused") }) { "event" }
 
-        assertFailsWith<EventNotFoundException> {
+        // Act
+        val actionUnderTest: () -> Unit = {
             stranger.ensureCanManage(organiser, publiclyVisible = { false }, notFound = { EventNotFoundException(eventId) }) { "event" }
         }
-        assertFailsWith<ForbiddenOperationException> {
+
+        // Assert
+        assertFailsWith<EventNotFoundException>(block = actionUnderTest)
+
+        // Act
+        val actionUnderTest2: () -> Unit = {
             stranger.ensureCanManage(organiser, publiclyVisible = { true }, notFound = { EventNotFoundException(eventId) }) { "event" }
         }
+
+        // Assert
+        assertFailsWith<ForbiddenOperationException>(block = actionUnderTest2)
     }
 
     @Test
     fun `a caller needs a non-blank identity`() {
-        assertFailsWith<IllegalArgumentException> { Caller(" ", false) }
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { Caller(" ", false) }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
     }
 
     @Nested
@@ -95,8 +134,12 @@ class ResourceCommandServicesTest {
 
         @Test
         fun `a created event gets a generated id, belongs to the caller and is a draft`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val created = inTransaction { service.createEvent(owner, KEY, NewEvent("Film", "Description")) }
 
+            // Assert
             assertEquals(EventId("evt-created"), created.value.eventId)
             assertEquals(organiser, created.value.organiserId)
             assertEquals(EventPublicationState.DRAFT, created.value.details.publicationState)
@@ -105,59 +148,99 @@ class ResourceCommandServicesTest {
 
         @Test
         fun `replacing an event with the same details does not write it`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val replaced = service.replaceEvent(owner, eventId, 1, eventDetails)
 
+            // Assert
             assertSame(event, replaced)
             verify(events, never()).save(any())
         }
 
         @Test
         fun `replacing an event with new details stores them`() {
+            // Arrange
             val archived = eventDetails.copy(publicationState = EventPublicationState.ARCHIVED)
 
+            // Act
             val replaced = service.replaceEvent(owner, eventId, 1, archived)
 
+            // Assert
             assertEquals(EventPublicationState.ARCHIVED, replaced.details.publicationState)
         }
 
         @Test
         fun `replacing an unknown event is not found`() {
-            assertFailsWith<EventNotFoundException> { service.replaceEvent(owner, EventId("missing"), 1, eventDetails) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceEvent(owner, EventId("missing"), 1, eventDetails) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `another organiser cannot replace a published event`() {
-            assertFailsWith<ForbiddenOperationException> { service.replaceEvent(stranger, eventId, 1, eventDetails) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceEvent(stranger, eventId, 1, eventDetails) }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `to another organiser an event that is not published does not exist`() {
+            // Arrange
             val draft = event.copy(details = eventDetails.copy(publicationState = EventPublicationState.DRAFT))
             whenever(events.findById(eventId)).thenReturn(draft)
 
             // Checked before the version: a 412 would reveal the private event as well
-            assertFailsWith<EventNotFoundException> { service.replaceEvent(stranger, eventId, 99, eventDetails) }
+
+            // Act
+            val actionUnderTest: () -> Unit = { service.replaceEvent(stranger, eventId, 99, eventDetails) }
+
+            // Assert
+            assertFailsWith<EventNotFoundException>(block = actionUnderTest)
             verify(events, never()).save(any())
         }
 
         @Test
         fun `an administrator can replace the draft event of anyone`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val draft = event.copy(details = eventDetails.copy(publicationState = EventPublicationState.DRAFT))
             whenever(events.findById(eventId)).thenReturn(draft)
 
+            // Assert
             assertEquals(EventPublicationState.PUBLISHED, service.replaceEvent(administrator, eventId, 1, eventDetails).details.publicationState)
         }
 
         @Test
         fun `a publication state move the domain forbids is refused`() {
+            // Arrange
             val backToDraft = eventDetails.copy(publicationState = EventPublicationState.DRAFT)
 
-            assertFailsWith<InvalidEventStateTransitionException> { service.replaceEvent(owner, eventId, 1, backToDraft) }
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceEvent(owner, eventId, 1, backToDraft) }
+
+            // Assert
+            assertFailsWith<InvalidEventStateTransitionException>(block = actionUnderTest)
         }
 
         @Test
         fun `replacing an event from a stale version is refused`() {
-            assertFailsWith<ConcurrentModificationException> { service.replaceEvent(owner, eventId, 2, eventDetails) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceEvent(owner, eventId, 2, eventDetails) }
+
+            // Assert
+            assertFailsWith<ConcurrentModificationException>(block = actionUnderTest)
         }
     }
 
@@ -173,34 +256,68 @@ class ResourceCommandServicesTest {
 
         @Test
         fun `a created venue gets a generated id`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val created = inTransaction { service.createVenue(owner, KEY, venue.details) }
 
+            // Assert
             assertEquals(VenueId("ven-created"), created.value.venueId)
         }
 
         @Test
         fun `replacing a venue with the same details returns it unchanged`() {
-            assertSame(venue, service.replaceVenue(owner, venueId, 1, venue.details))
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = service.replaceVenue(owner, venueId, 1, venue.details)
+
+            // Assert
+            assertSame(venue, actualValue)
         }
 
         @Test
         fun `replacing a venue with new details stores them`() {
-            assertEquals("New Hall", service.replaceVenue(owner, venueId, 1, renamed).details.name)
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actualValue = service.replaceVenue(owner, venueId, 1, renamed).details.name
+
+            // Assert
+            assertEquals("New Hall", actualValue)
         }
 
         @Test
         fun `replacing an unknown venue is not found`() {
-            assertFailsWith<VenueNotFoundException> { service.replaceVenue(owner, VenueId("missing"), 1, renamed) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceVenue(owner, VenueId("missing"), 1, renamed) }
+
+            // Assert
+            assertFailsWith<VenueNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `another organiser cannot replace a venue`() {
-            assertFailsWith<ForbiddenOperationException> { service.replaceVenue(stranger, venueId, 1, renamed) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceVenue(stranger, venueId, 1, renamed) }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
 
         @Test
         fun `replacing a venue from a stale version is refused`() {
-            assertFailsWith<ConcurrentModificationException> { service.replaceVenue(owner, venueId, 2, renamed) }
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act (invoked by assertFailsWith)
+            val actionUnderTest: () -> Unit = { service.replaceVenue(owner, venueId, 2, renamed) }
+
+            // Assert
+            assertFailsWith<ConcurrentModificationException>(block = actionUnderTest)
         }
     }
 
@@ -215,24 +332,40 @@ class ResourceCommandServicesTest {
 
         @Test
         fun `a created plan gets a generated id and the next version of its venue`() {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
             val created = inTransaction { service.createSeatingPlan(owner, venueId, KEY, "Main", listOf(seat)) }
 
+            // Assert
             assertEquals("plan-created", created.value.planId.value)
             assertEquals(2, created.value.version)
         }
 
         @Test
         fun `a plan for an unknown venue is not found`() {
-            assertFailsWith<VenueNotFoundException> {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actionUnderTest: () -> Unit = {
                 inTransaction { service.createSeatingPlan(owner, VenueId("missing"), KEY, "Main", listOf(seat)) }
             }
+
+            // Assert
+            assertFailsWith<VenueNotFoundException>(block = actionUnderTest)
         }
 
         @Test
         fun `another organiser cannot create a plan for a venue`() {
-            assertFailsWith<ForbiddenOperationException> {
+            // Arrange (inline inputs or shared fixtures)
+
+            // Act
+            val actionUnderTest: () -> Unit = {
                 inTransaction { service.createSeatingPlan(stranger, venueId, KEY, "Main", listOf(seat)) }
             }
+
+            // Assert
+            assertFailsWith<ForbiddenOperationException>(block = actionUnderTest)
         }
     }
 }

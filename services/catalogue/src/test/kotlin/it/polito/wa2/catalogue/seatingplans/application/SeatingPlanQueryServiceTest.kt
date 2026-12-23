@@ -25,49 +25,77 @@ class SeatingPlanQueryServiceTest {
 
     @Test
     fun `a page of plans keeps the order of the port and ends without a next key`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val second = plan.copy(version = 2)
         whenever(venuePort.findById(venueId)).thenReturn(venue)
         whenever(seatingPlanPort.findByVenue(venueId, null, 3)).thenReturn(listOf(plan, second))
 
+        // Assert
         assertEquals(Page<SeatingPlan, Long>(listOf(plan, second), null), service.listSeatingPlans(venueId, afterVersion = null, limit = 2))
     }
 
     @Test
     fun `the extra plan fetched past the limit makes the version of the last plan the next key`() {
+        // Arrange
         val second = plan.copy(version = 2)
+
+        // Act
         val third = plan.copy(version = 3)
         whenever(venuePort.findById(venueId)).thenReturn(venue)
         whenever(seatingPlanPort.findByVenue(venueId, 0, 3)).thenReturn(listOf(plan, second, third))
 
+        // Assert
         assertEquals(Page(listOf(plan, second), 2L), service.listSeatingPlans(venueId, afterVersion = 0, limit = 2))
     }
 
     @Test
     fun `an existing venue without plans has a page without items`() {
+        // Arrange
         whenever(venuePort.findById(venueId)).thenReturn(venue)
         whenever(seatingPlanPort.findByVenue(venueId, null, 51)).thenReturn(emptyList())
 
-        assertTrue(service.listSeatingPlans(venueId, afterVersion = null, limit = 50).items.isEmpty())
+        // Act
+        val actualValue = service.listSeatingPlans(venueId, afterVersion = null, limit = 50).items.isEmpty()
+
+        // Assert
+        assertTrue(actualValue)
     }
 
     @Test
     fun `the plans of a missing venue are reported as a missing venue`() {
+        // Arrange
         whenever(venuePort.findById(venueId)).thenReturn(null)
 
-        assertFailsWith<VenueNotFoundException> { service.listSeatingPlans(venueId, afterVersion = null, limit = 50) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { service.listSeatingPlans(venueId, afterVersion = null, limit = 50) }
+
+        // Assert
+        assertFailsWith<VenueNotFoundException>(block = actionUnderTest)
     }
 
     @Test
     fun `an existing plan is returned`() {
+        // Arrange
         whenever(seatingPlanPort.findById(planId)).thenReturn(plan)
 
-        assertEquals(plan, service.getSeatingPlan(planId))
+        // Act
+        val actualValue = service.getSeatingPlan(planId)
+
+        // Assert
+        assertEquals(plan, actualValue)
     }
 
     @Test
     fun `a missing plan is reported as not found`() {
+        // Arrange
         whenever(seatingPlanPort.findById(planId)).thenReturn(null)
 
-        assertFailsWith<SeatingPlanNotFoundException> { service.getSeatingPlan(planId) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { service.getSeatingPlan(planId) }
+
+        // Assert
+        assertFailsWith<SeatingPlanNotFoundException>(block = actionUnderTest)
     }
 }

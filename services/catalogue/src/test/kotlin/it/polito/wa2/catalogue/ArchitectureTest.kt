@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
 class ArchitectureTest {
     @Test
     fun `domain and application do not import transport or persistence adapters`() {
+        // Arrange
         val sourceRoot = Path.of("src/main/kotlin/it/polito/wa2/catalogue")
         val forbiddenImport =
             Regex(
@@ -32,6 +33,8 @@ class ArchitectureTest {
         val violations = mutableListOf<String>()
 
         // Keep dependencies pointing toward the application core (L15).
+
+        // Act
         for (file in coreFiles) {
             Files.readAllLines(file).forEachIndexed { index, line ->
                 if (forbiddenImport.containsMatchIn(line)) {
@@ -40,6 +43,7 @@ class ArchitectureTest {
             }
         }
 
+        // Assert
         assertTrue(coreFiles.isNotEmpty(), "No domain or application sources found under $sourceRoot")
         assertTrue(violations.isEmpty(), violations.joinToString("\n"))
     }

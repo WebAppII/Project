@@ -20,7 +20,13 @@ class KeycloakConfigurationTest {
 
     @Test
     fun `JWT decoder and client credentials manager are configured`() {
-        assertNotNull(keycloak.jwtDecoder())
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = keycloak.jwtDecoder()
+
+        // Assert
+        assertNotNull(actualValue)
         assertNotNull(
             keycloak.authorizedClientManager(
                 mock<ClientRegistrationRepository>(),
@@ -31,8 +37,13 @@ class KeycloakConfigurationTest {
 
     @Test
     fun `JWT converter maps string realm roles and ignores malformed role claims`() {
+        // Arrange
         val converter = keycloak.jwtAuthenticationConverter()
+
+        // Act
         val valid = converter.convert(jwt(mapOf("realm_access" to mapOf("roles" to listOf("ORGANIZER", 42, "ADMIN")))))
+
+        // Assert
         assertEquals(
             setOf("FACTOR_BEARER", "ROLE_ORGANIZER", "ROLE_ADMIN"),
             valid.authorities.map { it.authority }.toSet()
@@ -48,7 +59,10 @@ class KeycloakConfigurationTest {
 
     @Test
     fun `audience validator accepts the configured audience and rejects absent audience`() {
+        // Arrange
         val validator = AudienceValidator("catalogue")
+
+        // Act
         val accepted = validator.validate(jwt(emptyMap(), listOf("catalogue", "other")))
         val rejected = validator.validate(jwt(emptyMap(), listOf("other")))
         val noAudience = Jwt.withTokenValue("token-without-audience")
@@ -57,6 +71,8 @@ class KeycloakConfigurationTest {
             .issuedAt(Instant.parse("2026-01-01T00:00:00Z"))
             .expiresAt(Instant.parse("2027-01-01T00:00:00Z"))
             .build()
+
+        // Assert
         assertFalse(accepted.hasErrors())
         assertTrue(rejected.hasErrors())
         assertTrue(validator.validate(noAudience).hasErrors())

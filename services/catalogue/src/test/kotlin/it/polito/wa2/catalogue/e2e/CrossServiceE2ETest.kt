@@ -39,6 +39,7 @@ class CrossServiceE2ETest {
 
     @Test
     fun `inventory routes match the active OpenAPI operations`() {
+        // Arrange
         val contract = Contracts.inventoryOrders
         val active =
             contract.activeOperations.groupBy(
@@ -55,8 +56,11 @@ class CrossServiceE2ETest {
                     .timeout(Duration.ofSeconds(10))
                     .method("CONTRACT-CHECK", HttpRequest.BodyPublishers.noBody())
                     .build()
+
+            // Act
             val response = http.send(request, HttpResponse.BodyHandlers.discarding())
 
+            // Assert
             if (expected.isEmpty()) {
                 assertEquals(404, response.statusCode(), path)
                 continue
@@ -80,8 +84,13 @@ class CrossServiceE2ETest {
 
     @Test
     fun `Keycloak access tokens have the expected subject and roles`() {
+        // Arrange
         val organiser = claims(organiserToken)
+
+        // Act
         val customer = claims(customerToken)
+
+        // Assert
         assertTrue(text(organiser["sub"]).isNotBlank())
         assertTrue(text(customer["sub"]).isNotBlank())
         assertTrue(array(organiser["realm_access"]["roles"]).any { text(it) == "ORGANIZER" })
@@ -90,8 +99,13 @@ class CrossServiceE2ETest {
 
     @Test
     fun `inventory provisioning rejects missing and customer credentials`() {
+        // Arrange
         val path = "/internal/sessions/e2e-permission-test/inventory"
+
+        // Act
         val missing = send("PUT", inventoryUrl + path, null, emptyMap<String, Any>())
+
+        // Assert
         assertProblem(missing, 401, "unauthorized", path)
         assertEquals("Bearer", missing.headers().firstValue("www-authenticate").orElse(null))
 
@@ -101,9 +115,13 @@ class CrossServiceE2ETest {
 
     @Test
     fun `customer completes session provisioning hold and order workflow`() {
+        // Arrange
         val sessionId = createAndPublishSession(listOf("seat_a1", "seat_a2", "seat_a3"))
 
+        // Act
         val available = send("GET", "$inventoryUrl/sessions/$sessionId/seats", null, emptyMap<String, Any>())
+
+        // Assert
         assertEquals(200, available.statusCode())
         assertEquals(3, json(available)["items"].size())
         assertTrue(array(json(available)["items"]).all { text(it["status"]) == "FREE" })
@@ -158,11 +176,15 @@ class CrossServiceE2ETest {
      */
     @Test
     fun `the publication request id reaches Inventory with the provisioning call`() {
+        // Arrange
         val requestId = "e2e-correlation-${UUID.randomUUID()}"
 
+        // Act
         createAndPublishSession(listOf("seat_c1"), publicationRequestId = requestId)
 
         val completed = awaitInventoryRequestLog(requestId)
+
+        // Assert
         assertEquals("PUT", text(completed.path("span").path("method")))
         assertTrue(completed.path("fields").path("status").asInt() in 200..201, completed.toString())
     }
@@ -198,9 +220,11 @@ class CrossServiceE2ETest {
 
     @Test
     fun `concurrent holds for one seat produce exactly one order`() {
+        // Arrange
         val contestedSeat = "seat_01"
         val sessionId = createAndPublishSession(listOf(contestedSeat, "seat_02"))
         val pool = Executors.newFixedThreadPool(50)
+
         try {
             val attempts =
                 (0 until 50).map {
@@ -214,12 +238,16 @@ class CrossServiceE2ETest {
                         )
                     }
                 }
+
+            // Act
             val responses =
                 pool
                     .invokeAll(attempts, 30, TimeUnit.SECONDS)
                     .map { future -> future.get(35, TimeUnit.SECONDS) }
             val winners = responses.filter { it.statusCode() == 201 }
             val conflicts = responses.filter { it.statusCode() == 409 }
+
+            // Assert
             assertEquals(1, winners.size, "Expected exactly one successful hold")
             assertEquals(49, conflicts.size, "Expected 49 conflicting holds")
             assertTrue(responses.all { it.statusCode() == 201 || it.statusCode() == 409 })

@@ -19,11 +19,16 @@ import kotlin.test.assertFailsWith
 class JpaSeatingPlanAdapterTest {
     @Test
     fun `create reports when the inserted plan cannot be reloaded`() {
+        // Arrange
         val plans = mock<SpringDataSeatingPlanRepository>()
         whenever(plans.findById("plan")).thenReturn(Optional.empty())
         val adapter = JpaSeatingPlanAdapter(plans, mock<SpringDataPlanSeatRepository>(), mock<EntityManager>())
         val plan = SeatingPlan.create(PlanId("plan"), VenueId("venue"), 1, "Main", listOf(PlanSeat(SeatId("seat"), "Main", "A", "1")))
 
-        assertFailsWith<IllegalStateException> { adapter.create(plan) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { adapter.create(plan) }
+
+        // Assert
+        assertFailsWith<IllegalStateException>(block = actionUnderTest)
     }
 }

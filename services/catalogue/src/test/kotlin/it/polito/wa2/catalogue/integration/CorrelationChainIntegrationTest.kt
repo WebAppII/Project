@@ -51,11 +51,15 @@ class CorrelationChainIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `the publication request id reaches the call to Inventory through the outbox`() {
+        // Arrange
         val session = aPublishableSession()
 
         publish(session, "req-publish-chain")
+
+        // Act
         provisioning.processPendingTasks()
 
+        // Assert
         assertEquals(listOf<String?>("req-publish-chain"), idsSeenByInventory)
         assertEquals(SessionStatus.READY, inTx { sessionPort.findById(session) }?.state)
         // The worker does not leave the id on its thread
@@ -64,6 +68,7 @@ class CorrelationChainIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `every retry of the provisioning calls Inventory under the publication request id`() {
+        // Arrange
         val session = aPublishableSession()
         publish(session, "req-publish-retried")
         doThrow(IllegalStateException("inventory unavailable"))
@@ -76,8 +81,11 @@ class CorrelationChainIntegrationTest : PostgresIntegrationTest() {
             "update session_provisioning_outbox set next_attempt_at = now() - interval '1 second' where session_id = ?",
             session.value,
         )
+
+        // Act
         provisioning.processPendingTasks()
 
+        // Assert
         assertEquals(listOf<String?>("req-publish-retried"), idsSeenByInventory)
         assertEquals(SessionStatus.READY, inTx { sessionPort.findById(session) }?.state)
     }

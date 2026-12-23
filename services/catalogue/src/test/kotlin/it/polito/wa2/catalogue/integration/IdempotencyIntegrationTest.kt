@@ -37,11 +37,15 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `concurrent requests with one key create a single event`() {
+        // Arrange
         val key = UUID.randomUUID().toString()
 
         val outcomes = runConcurrently(8) { eventCommands.createEvent(caller, key, details) }
 
+        // Act
         val executed = outcomes.mapNotNull { it.getOrNull() }.filter { !it.replayed }
+
+        // Assert
         assertEquals(1, executed.size)
         val replays = outcomes.mapNotNull { it.getOrNull() }.filter { it.replayed }
         assertTrue(replays.all { it.value == executed.single().value })
@@ -53,11 +57,14 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a committed result is replayed to a later identical request`() {
+        // Arrange
         val key = UUID.randomUUID().toString()
         val first = eventCommands.createEvent(caller, key, details)
 
+        // Act
         val replay = eventCommands.createEvent(caller, key, details)
 
+        // Assert
         assertFalse(first.replayed)
         assertTrue(replay.replayed)
         assertEquals(first.value, replay.value)
@@ -66,20 +73,29 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a committed key reused for a different request is rejected`() {
+        // Arrange
         val key = UUID.randomUUID().toString()
         eventCommands.createEvent(caller, key, details)
 
-        assertFailsWith<IdempotencyKeyReusedException> {
+        // Act
+        val actionUnderTest: () -> Unit = {
             eventCommands.createEvent(caller, key, details.copy(title = "Another concert"))
         }
+
+        // Assert
+        assertFailsWith<IdempotencyKeyReusedException>(block = actionUnderTest)
     }
 
     @Test
     fun `an expired record is not replayed and is replaced by the new result`() {
+        // Arrange
         val scope = aScope()
         insertRecord(scope, requestHash = "old-request", ageDays = 2)
+
+        // Act
         val event = anUnsavedEvent()
 
+        // Assert
         assertNull(inTx { idempotencyPort.findResult(scope, "old-request", oneDayAgo(), Event::class) })
         inTx { idempotencyPort.saveResult(scope, "new-request", event, oneDayAgo()) }
 
@@ -92,13 +108,16 @@ class IdempotencyIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `purge deletes the records older than the cutoff and keeps the recent ones`() {
+        // Arrange
         val expired = aScope()
         val recent = aScope()
         insertRecord(expired, requestHash = "old-request", ageDays = 2)
         inTx { idempotencyPort.saveResult(recent, "new-request", anUnsavedEvent(), oneDayAgo()) }
 
+        // Act
         inTx { idempotencyPort.purgeExpired(oneDayAgo()) }
 
+        // Assert
         assertEquals(
             0,
             countRows("select count(*) from idempotency_records where idempotency_key = ?", expired.idempotencyKey),

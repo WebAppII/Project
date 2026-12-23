@@ -53,15 +53,20 @@ class ProblemDocumentWebTest : WebSliceTest() {
         status: Int,
         code: String,
     ) {
+        // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any())).thenThrow(failure)
 
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-use-case")
                 jsonBody("""{"title": "Film", "description": "Description"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isEqualTo(status) }
                 content { contentType(MediaType.APPLICATION_PROBLEM_JSON) }
                 jsonPath("$.status") { value(status) }
@@ -74,16 +79,21 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an unexpected failure answers 500 without revealing its message`() {
+        // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
             .thenThrow(IllegalStateException("connection to db-password-42 refused"))
 
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-500")
                 jsonBody("""{"title": "Film", "description": "Description"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isInternalServerError() }
                 jsonPath("$.code") { value("internal_error") }
                 jsonPath("$.detail") { value("An unexpected internal error occurred") }
@@ -95,6 +105,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a wrapped transient database connection failure answers 503`() {
+        // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
             .thenThrow(
                 IllegalStateException(
@@ -103,12 +114,16 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 ),
             )
 
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": "Film", "description": "Description"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_unavailable") }
                 jsonPath("$.detail") { value("A database connection is temporarily unavailable") }
@@ -117,6 +132,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a statement cancelled by the database timeout answers 503`() {
+        // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
             .thenThrow(
                 QueryTimeoutException(
@@ -125,12 +141,16 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 ),
             )
 
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": "Film", "description": "Description"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_timeout") }
                 jsonPath("$.detail") { value("A database statement took longer than its budget") }
@@ -141,12 +161,18 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a body that is not valid JSON is a malformed request`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": "Film",""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isBadRequest() }
                 content { contentType(MediaType.APPLICATION_PROBLEM_JSON) }
                 jsonPath("$.code") { value("malformed_request") }
@@ -155,12 +181,18 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a body with an unknown property is a malformed request`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": "Film", "description": "D", "price": 10}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isBadRequest() }
                 jsonPath("$.code") { value("malformed_request") }
             }
@@ -168,12 +200,18 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a numeric event title is a malformed request`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": 42, "description": "D"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isBadRequest() }
                 jsonPath("$.code") { value("malformed_request") }
             }
@@ -181,13 +219,19 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a body in another media type answers 415`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 contentType = MediaType.TEXT_PLAIN
                 content = "title=Film"
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isUnsupportedMediaType() }
                 jsonPath("$.code") { value("unsupported_media_type") }
             }
@@ -195,7 +239,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an unsupported method answers 405 with the allowed methods`() {
-        mvc.put("/events") { asOrganiser() }.andExpect {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.put("/events") { asOrganiser() }
+
+            // Assert
+            .andExpect {
             status { isMethodNotAllowed() }
             header { string(HttpHeaders.ALLOW, allOf(containsString("GET"), containsString("POST"))) }
             jsonPath("$.code") { value("method_not_allowed") }
@@ -204,7 +254,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an unknown route answers 404`() {
-        mvc.get("/no-such-resource") { asOrganiser() }.andExpect {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.get("/no-such-resource") { asOrganiser() }
+
+            // Assert
+            .andExpect {
             status { isNotFound() }
             jsonPath("$.code") { value("not_found") }
         }
@@ -212,7 +268,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a blank identifier in the path is an invalid parameter`() {
-        mvc.get("/sessions/{sessionId}", " ").andExpect {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.get("/sessions/{sessionId}", " ")
+
+            // Assert
+            .andExpect {
             status { isBadRequest() }
             jsonPath("$.code") { value("invalid_parameter") }
         }
@@ -222,12 +284,18 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a body larger than the configured limit answers 413 before reaching the controller`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isPayloadTooLarge() }
                 jsonPath("$.code") { value("content_too_large") }
             }
@@ -235,10 +303,16 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a safe request id is echoed back on the response`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc.get("/no-such-resource") {
             asOrganiser()
             requestId("req-42")
-        }.andExpect {
+        }
+
+            // Assert
+            .andExpect {
             header { string("X-Request-Id", "req-42") }
         }
     }
@@ -247,13 +321,19 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a failure detected by Spring MVC carries the request id`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-malformed")
                 jsonBody("""{"title": "Film",""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isBadRequest() }
                 jsonPath("$.requestId") { value("req-malformed") }
             }
@@ -268,13 +348,19 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `an invalid request body carries the request id next to its field errors`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-invalid-body")
                 jsonBody("""{"title": "", "description": "D"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isUnprocessableEntity() }
                 jsonPath("$.errors[0].field") { value("title") }
                 jsonPath("$.requestId") { value("req-invalid-body") }
@@ -283,7 +369,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a request refused by the security chain carries the request id`() {
-        mvc.post("/events") { requestId("req-anonymous") }.andExpect {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.post("/events") { requestId("req-anonymous") }
+
+            // Assert
+            .andExpect {
             status { isUnauthorized() }
             jsonPath("$.requestId") { value("req-anonymous") }
         }
@@ -304,13 +396,19 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `a body refused by the size limit carries the request id`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         mvc
             .post("/events") {
                 asOrganiser()
                 idempotencyKey()
                 requestId("req-too-large")
                 jsonBody("""{"title": "${"x".repeat(1024 * 1024)}", "description": "D"}""")
-            }.andExpect {
+            }
+
+            // Assert
+            .andExpect {
                 status { isPayloadTooLarge() }
                 jsonPath("$.requestId") { value("req-too-large") }
             }
@@ -318,20 +416,28 @@ class ProblemDocumentWebTest : WebSliceTest() {
 
     @Test
     fun `without a request id from the client the problem carries the generated one`() {
+        // Arrange
         val response = mvc.get("/no-such-resource").andReturn().response
+
+        // Act
         val generated = assertNotNull(response.getHeader("X-Request-Id"))
 
+        // Assert
         assertEquals(generated, JsonPath.read<String>(response.contentAsString, "$.requestId"))
     }
 
     @Test
     fun `an unsafe request id is replaced in the problem as in the header`() {
+        // Arrange
         val response = mvc.get("/no-such-resource") {
             asOrganiser()
             requestId("bad id;")
         }.andReturn().response
+
+        // Act
         val generated = assertNotNull(response.getHeader("X-Request-Id"))
 
+        // Assert
         assertNotEquals("bad id;", generated)
         assertEquals(generated, JsonPath.read<String>(response.contentAsString, "$.requestId"))
     }

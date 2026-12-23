@@ -17,7 +17,13 @@ class OpenApiStyleTest {
 
     @Test
     fun `every response body has an example`() {
-        assertEquals(emptyList(), responses.filter { it.example == null }.map { it.label })
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = responses.filter { it.example == null }.map { it.label }
+
+        // Assert
+        assertEquals(emptyList(), actualValue)
     }
 
     @TestFactory
@@ -26,6 +32,9 @@ class OpenApiStyleTest {
             .mapNotNull { response -> response.example?.let { response to it } }
             .map { (response, example) ->
                 dynamicTest(response.label) {
+                    // Arrange (inline inputs or shared fixtures)
+
+                    // Act + Assert
                     Contracts.catalogue.validate(response.schemaPointer, example.toString(), response.label)
                 }
             }

@@ -47,13 +47,25 @@ class UniqueViolationsTest {
 
     @Test
     fun `a unique violation of the named constraint is recognised, also wrapped and in another case`() {
-        assertTrue(violationOf("uq_seating_plans_venue_version").isUniqueViolationOf("uq_seating_plans_venue_version"))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = violationOf("uq_seating_plans_venue_version").isUniqueViolationOf("uq_seating_plans_venue_version")
+
+        // Assert
+        assertTrue(actualValue)
         assertTrue(violationOf("UQ_SEATING_PLANS_VENUE_VERSION").isUniqueViolationOf("uq_seating_plans_venue_version"))
     }
 
     @Test
     fun `another constraint, another SQLSTATE or a timeout is not that unique violation`() {
-        assertFalse(violationOf("plan_seats_pkey").isUniqueViolationOf("uq_seating_plans_venue_version"))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = violationOf("plan_seats_pkey").isUniqueViolationOf("uq_seating_plans_venue_version")
+
+        // Assert
+        assertFalse(actualValue)
         // 23503: foreign key violation
         assertFalse(violationOf("uq_seating_plans_venue_version", "23503").isUniqueViolationOf("uq_seating_plans_venue_version"))
         assertFalse(QueryTimeoutException("canceling statement due to statement timeout").isUniqueViolationOf("uq_seating_plans_venue_version"))
@@ -66,16 +78,25 @@ class UniqueViolationsTest {
 
     @Test
     fun `a plan colliding on the venue version is a conflict to retry`() {
+        // Arrange
         whenever(entityManager.flush()).doThrow(violationOf("uq_seating_plans_venue_version"))
 
-        assertFailsWith<ResourceConflictException> { plans.create(plan) }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { plans.create(plan) }
+
+        // Assert
+        assertFailsWith<ResourceConflictException>(block = actionUnderTest)
     }
 
     @Test
     fun `a plan whose insert times out is not reported as a conflict`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val timeout = QueryTimeoutException("canceling statement due to statement timeout")
         whenever(entityManager.flush()).doThrow(timeout)
 
+        // Assert
         assertSame(timeout, assertFailsWith<QueryTimeoutException> { plans.create(plan) })
     }
 
@@ -96,18 +117,27 @@ class UniqueViolationsTest {
 
     @Test
     fun `a key stored first by a concurrent request is in progress`() {
+        // Arrange
         whenever(records.findById(any())).thenReturn(Optional.empty())
         whenever(entityManager.flush()).doThrow(violationOf("idempotency_records_pkey"))
 
-        assertFailsWith<IdempotencyKeyInProgressException> { saveVenue() }
+        // Act (invoked by assertFailsWith)
+        val actionUnderTest: () -> Unit = { saveVenue() }
+
+        // Assert
+        assertFailsWith<IdempotencyKeyInProgressException>(block = actionUnderTest)
     }
 
     @Test
     fun `a record whose insert times out is not reported as a key in progress`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val timeout = QueryTimeoutException("canceling statement due to statement timeout")
         whenever(records.findById(any())).thenReturn(Optional.empty())
         whenever(entityManager.flush()).doThrow(timeout)
 
+        // Assert
         assertSame(timeout, assertFailsWith<QueryTimeoutException> { saveVenue() })
     }
 }

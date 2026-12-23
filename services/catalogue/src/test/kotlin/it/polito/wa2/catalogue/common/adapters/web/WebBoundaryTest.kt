@@ -29,8 +29,11 @@ import tools.jackson.databind.json.JsonMapper
 class WebBoundaryTest {
     @Test
     fun `API version and conditional header helpers validate all supported forms`() {
+        // Arrange
         ApiHeaders.validateVersion(null)
         ApiHeaders.validateVersion("1.0")
+
+        // Act + Assert
         assertFailsWith<UnsupportedApiVersionException> { ApiHeaders.validateVersion("2.0") }
 
         assertEquals("\"3\"", HttpPreconditions.etagOf(3))
@@ -49,6 +52,9 @@ class WebBoundaryTest {
 
     @Test
     fun `request parsing helpers distinguish parameter field and timestamp errors`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act + Assert
         assertEquals("value", parseParameter("key") { "value" })
         assertFailsWith<InvalidRequestParameterException> {
             parseParameter("key") { throw IllegalArgumentException("bad key") }
@@ -84,7 +90,13 @@ class WebBoundaryTest {
 
     @Test
     fun `caller mapping requires an authenticated identity and recognizes owner and administrator`() {
-        assertEquals(null, optionalCallerOf(null))
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actualValue = optionalCallerOf(null)
+
+        // Assert
+        assertEquals(null, actualValue)
         assertEquals(null, optionalCallerOf(java.security.Principal { "principal-only" }))
         assertEquals(null, optionalCallerOf(UsernamePasswordAuthenticationToken("", "n/a", emptyList())))
         assertFailsWith<AuthenticationRequiredException> { callerOf(null) }
@@ -107,15 +119,20 @@ class WebBoundaryTest {
 
     @Test
     fun `correlation filter preserves only safe ids and always clears MDC`() {
+        // Arrange
         val filter = CorrelationIdFilter()
         val request = MockHttpServletRequest().apply {
             addHeader(CorrelationIdFilter.REQUEST_ID_HEADER, "  client-id_1.2  ")
         }
         val response = MockHttpServletResponse()
         var idSeenInChain: String? = null
+
+        // Act
         filter.doFilter(request, response) { _, _ ->
             idSeenInChain = MDC.get(CorrelationIdFilter.REQUEST_ID_MDC_KEY)
         }
+
+        // Assert
         assertEquals("client-id_1.2", response.getHeader(CorrelationIdFilter.REQUEST_ID_HEADER))
         assertEquals("client-id_1.2", idSeenInChain)
         assertEquals(null, MDC.get(CorrelationIdFilter.REQUEST_ID_MDC_KEY))
@@ -148,6 +165,7 @@ class WebBoundaryTest {
 
     @Test
     fun `body limit filter rejects declared and streamed oversize bodies`() {
+        // Arrange
         val properties = CatalogueProperties(
             inventoryOrders = CatalogueProperties.InventoryOrders("http://inventory"),
             http = CatalogueProperties.Http(DataSize.ofBytes(3))
@@ -160,7 +178,11 @@ class WebBoundaryTest {
         }
         val oversizedResponse = MockHttpServletResponse()
         var chainCalled = false
+
+        // Act
         filter.doFilter(oversized, oversizedResponse) { _, _ -> chainCalled = true }
+
+        // Assert
         assertEquals(413, oversizedResponse.status)
         assertFalse(chainCalled)
 

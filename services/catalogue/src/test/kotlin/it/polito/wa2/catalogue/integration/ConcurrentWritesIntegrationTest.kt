@@ -17,9 +17,13 @@ class ConcurrentWritesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a session saved concurrently from the same version keeps the first write and refuses the second`() {
+        // Arrange
         val venue = aVenue()
+
+        // Act
         val session = aSession(anEvent(), venue, aPlan(venue))
 
+        // Assert
         assertSecondWriterIsRefused(
             firstWrite = { sessionPort.save(session.startProvisioning()) },
             secondWrite = { sessionPort.save(session.startProvisioning()) }
@@ -31,8 +35,12 @@ class ConcurrentWritesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `an event saved concurrently from the same version keeps the first write and refuses the second`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val event = anEvent(title = "Original")
 
+        // Assert
         assertSecondWriterIsRefused(
             firstWrite = { eventPort.save(event.copy(details = event.details.copy(title = "First"))) },
             secondWrite = { eventPort.save(event.copy(details = event.details.copy(title = "Second"))) }
@@ -44,8 +52,12 @@ class ConcurrentWritesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `a venue saved concurrently from the same version keeps the first write and refuses the second`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val venue = aVenue()
 
+        // Assert
         assertSecondWriterIsRefused(
             firstWrite = { venuePort.save(venue.copy(details = venue.details.copy(name = "First"))) },
             secondWrite = { venuePort.save(venue.copy(details = venue.details.copy(name = "Second"))) }
@@ -57,9 +69,11 @@ class ConcurrentWritesIntegrationTest : PostgresIntegrationTest() {
 
     @Test
     fun `two plans created concurrently for one venue cannot take the same version`() {
+        // Arrange
         val venue = aVenue()
         val bothReadTheNextVersion = CyclicBarrier(2)
 
+        // Act
         val outcomes = runConcurrently(2) { index ->
             inTx {
                 val version = seatingPlanPort.nextVersion(venue.venueId)
@@ -70,6 +84,7 @@ class ConcurrentWritesIntegrationTest : PostgresIntegrationTest() {
             }
         }
 
+        // Assert
         assertEquals(listOf(1L), outcomes.mapNotNull { it.getOrNull() }.map { it.version })
         assertIs<ResourceConflictException>(outcomes.mapNotNull { it.exceptionOrNull() }.single())
         assertEquals(

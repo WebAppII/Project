@@ -24,15 +24,23 @@ class OperationsContractWebTest : WebSliceTest() {
 
     @Test
     fun `every implemented operation is described in the OpenAPI document`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val undocumented = implementedOperations() - Contracts.catalogue.operations.map(::normalised).toSet()
 
+        // Assert
         assertTrue(undocumented.isEmpty(), "Implemented but not in catalogue-api.yaml: $undocumented")
     }
 
     @Test
     fun `the documented operations not implemented yet are exactly the known ones`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val notImplemented = Contracts.catalogue.operations.map(::normalised).toSet() - implementedOperations()
 
+        // Assert
         assertEquals(NOT_YET_IMPLEMENTED.map(::normalised).toSet(), notImplemented)
     }
 

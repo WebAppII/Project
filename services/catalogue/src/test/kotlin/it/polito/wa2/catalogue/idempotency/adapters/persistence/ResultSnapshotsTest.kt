@@ -60,6 +60,9 @@ class ResultSnapshotsTest {
 
     @Test
     fun `idempotent result snapshots round trip every supported aggregate`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act + Assert
         assertRoundTrip(session)
         assertRoundTrip(venue)
         assertRoundTrip(event)
@@ -68,14 +71,28 @@ class ResultSnapshotsTest {
 
     @Test
     fun `idempotent result snapshots reject unsupported values and types`() {
-        assertFailsWith<IllegalArgumentException> { ResultSnapshots.toJson(mapper, "unsupported") }
-        assertFailsWith<IllegalArgumentException> {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        val actionUnderTest: () -> Unit = { ResultSnapshots.toJson(mapper, "unsupported") }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest)
+
+        // Act
+        val actionUnderTest2: () -> Unit = {
             ResultSnapshots.fromJson(mapper, "{}", String::class)
         }
+
+        // Assert
+        assertFailsWith<IllegalArgumentException>(block = actionUnderTest2)
     }
 
     @Test
     fun `a session snapshot defaults its configuration version to 1`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         val snapshot =
             SessionSnapshot(
                 sessionId = session.sessionId.value,
@@ -105,6 +122,8 @@ class ResultSnapshotsTest {
                     },
                 version = session.version,
             )
+
+        // Assert
         assertEquals(1L, snapshot.configurationVersion)
         assertEquals(session, snapshot.toDomain())
     }
