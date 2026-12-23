@@ -2,7 +2,7 @@
 scale max 2000 width
 hide footbox
 autonumber
-title Payment session\n<color:#004DFF>M4a proposal in blue</color>  /  M2 in black
+title Payment session\n<color:#004DFF>M4a changes in blue</color>  /  M2 in black
 
 skinparam backgroundColor #FFFFFF
 skinparam shadowing false
