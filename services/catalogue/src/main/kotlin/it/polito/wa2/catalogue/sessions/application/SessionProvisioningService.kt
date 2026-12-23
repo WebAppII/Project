@@ -73,14 +73,21 @@ class SessionProvisioningService(
             calledInventory = true
             inventoryProvisioningPort.provisionSessionInventory(session, seats)
 
-            writeTx.executeWithoutResult {
-                val current =
-                    sessionPort.findById(sessionId)
-                        ?: error("Session '${sessionId.value}' not found when marking READY")
-                sessionPort.save(current.markReady())
-                outboxPort.markCompleted(task.outboxId)
+            val completed =
+                writeTx.execute {
+                    // Ownership first: a worker whose claim was taken over must not touch the session either
+                    if (!outboxPort.markCompleted(task)) return@execute false
+                    val current =
+                        sessionPort.findById(sessionId)
+                            ?: error("Session '${sessionId.value}' not found when marking READY")
+                    sessionPort.save(current.markReady())
+                    true
+                }
+            if (completed == true) {
+                logger.info("Provisioning completed for session '{}', state is now READY", sessionId.value)
+            } else {
+                logClaimLost(task)
             }
-            logger.info("Provisioning completed for session '{}', state is now READY", sessionId.value)
         } catch (ex: Exception) {
             if (calledInventory) {
                 logger.warn(
@@ -101,7 +108,7 @@ class SessionProvisioningService(
                 )
             }
             val attemptLimit = if (ex is ProvisioningRejectedException) 1 else maxAttempts
-            handleFailedAttempt(task.outboxId, sessionId, ex.message ?: ex.javaClass.simpleName, attemptLimit)
+            handleFailedAttempt(task, ex.message ?: ex.javaClass.simpleName, attemptLimit)
         } finally {
             MDC.remove(REQUEST_ID_MDC_KEY)
         }
@@ -115,19 +122,36 @@ class SessionProvisioningService(
     }
 
     private fun handleFailedAttempt(
-        outboxId: String,
-        sessionId: SessionId,
+        task: ProvisioningOutboxTask,
         errorMessage: String,
         attemptLimit: Int,
     ) {
+        val sessionId = task.sessionId
         writeTx.executeWithoutResult {
-            val outboxStatus = outboxPort.recordFailure(outboxId, errorMessage, attemptLimit)
-            if (outboxStatus == OutboxStatus.FAILED) {
-                logger.error("Provisioning of session '{}' failed permanently", sessionId.value)
-                val current = sessionPort.findById(sessionId) ?: return@executeWithoutResult
-                sessionPort.save(current.markProvisioningFailed())
+            when (outboxPort.recordFailure(task, errorMessage, attemptLimit)) {
+                // Another worker owns the task now: its outcome, not this one, decides the task and the session
+                null -> logClaimLost(task)
+                OutboxStatus.FAILED -> {
+                    logger.error("Provisioning of session '{}' failed permanently", sessionId.value)
+                    val current = sessionPort.findById(sessionId) ?: return@executeWithoutResult
+                    sessionPort.save(current.markProvisioningFailed())
+                }
+                else -> Unit
             }
         }
+    }
+
+    /**
+     * The lease of [task] expired and another worker claimed it again (or the task is gone): the outcome of
+     * this attempt is discarded. Provisioning is idempotent, so a duplicate call to Inventory is harmless.
+     */
+    private fun logClaimLost(task: ProvisioningOutboxTask) {
+        logger.warn(
+            "Claim {} of outbox '{}' for session '{}' is no longer held: the outcome of this attempt is discarded",
+            task.claimGeneration,
+            task.outboxId,
+            task.sessionId.value,
+        )
     }
 
     private companion object {

@@ -529,7 +529,7 @@ class SessionServicesTest {
                 whenever(it.save(any())).thenAnswer { call -> call.getArgument(0) }
             }
         private val plans = mock<SeatingPlanPort>().also { whenever(it.findSeats(planId)).thenReturn(listOf(seat)) }
-        private val outbox = mock<ProvisioningOutboxPort>()
+        private val outbox = mock<ProvisioningOutboxPort>().also { whenever(it.markCompleted(any())).thenReturn(true) }
         private val inventory = mock<InventoryProvisioningPort>()
         private val transactions =
             mock<PlatformTransactionManager>().also {
@@ -547,7 +547,7 @@ class SessionServicesTest {
                     provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS),
                 ),
             )
-        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1, REQUEST_ID)
+        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1, REQUEST_ID, claimGeneration = 2)
 
         private fun inventoryFails(error: Exception) = doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
 
@@ -567,7 +567,7 @@ class SessionServicesTest {
 
             // Assert
             verify(inventory).provisionSessionInventory(provisioningSession, listOf(seat))
-            verify(outbox).markCompleted(task.outboxId)
+            verify(outbox).markCompleted(task)
             assertEquals(SessionStatus.READY, savedState())
         }
 
@@ -661,13 +661,13 @@ class SessionServicesTest {
         fun `a failed attempt below the limit is recorded and the session stays provisioning`() {
             // Arrange
             inventoryFails(IllegalStateException("inventory unavailable"))
-            whenever(outbox.recordFailure(task.outboxId, "inventory unavailable", MAX_ATTEMPTS)).thenReturn(OutboxStatus.PENDING)
+            whenever(outbox.recordFailure(task, "inventory unavailable", MAX_ATTEMPTS)).thenReturn(OutboxStatus.PENDING)
 
             // Act
             service.processSingleTask(task)
 
             // Assert
-            verify(outbox).recordFailure(task.outboxId, "inventory unavailable", MAX_ATTEMPTS)
+            verify(outbox).recordFailure(task, "inventory unavailable", MAX_ATTEMPTS)
             verify(sessions, never()).save(any())
         }
 
@@ -677,14 +677,14 @@ class SessionServicesTest {
             val rejection = ProvisioningRejectedException(409, IllegalStateException("Conflict"))
             val message = "Inventory & Orders rejected provisioning with HTTP 409"
             inventoryFails(rejection)
-            whenever(outbox.recordFailure(task.outboxId, message, 1))
+            whenever(outbox.recordFailure(task, message, 1))
                 .thenReturn(OutboxStatus.FAILED)
 
             // Act
             service.processSingleTask(task)
 
             // Assert
-            verify(outbox).recordFailure(task.outboxId, message, 1)
+            verify(outbox).recordFailure(task, message, 1)
             assertEquals(SessionStatus.FAILED, savedState())
         }
 
@@ -710,7 +710,7 @@ class SessionServicesTest {
             service.processSingleTask(task)
 
             // Assert
-            verify(outbox).recordFailure(task.outboxId, "IllegalStateException", MAX_ATTEMPTS)
+            verify(outbox).recordFailure(task, "IllegalStateException", MAX_ATTEMPTS)
         }
 
         @Test
@@ -736,8 +736,40 @@ class SessionServicesTest {
             service.processSingleTask(task)
 
             // Assert
-            verify(outbox).recordFailure(task.outboxId, "Session '${sessionId.value}' not found when marking READY", MAX_ATTEMPTS)
+            verify(outbox).recordFailure(task, "Session '${sessionId.value}' not found when marking READY", MAX_ATTEMPTS)
             verify(sessions, never()).save(any())
+        }
+
+        @Test
+        fun `a successful attempt whose claim was taken over leaves the session and the task to the new owner`() {
+            // Arrange: the lease expired during the call and another worker claimed the task again
+            whenever(outbox.markCompleted(task)).thenReturn(false)
+
+            // Act
+            val warning = logsOf { service.processSingleTask(task) }.single { it.level == Level.WARN }
+
+            // Assert
+            verify(sessions, never()).save(any())
+            verify(outbox, never()).recordFailure(any(), any(), any())
+            assertEquals(
+                "Claim 2 of outbox 'outbox-1' for session 'session-1' is no longer held: " +
+                    "the outcome of this attempt is discarded",
+                warning.formattedMessage,
+            )
+        }
+
+        @Test
+        fun `a failed attempt whose claim was taken over does not mark the session failed`() {
+            // Arrange
+            inventoryFails(IllegalStateException("inventory unavailable"))
+            whenever(outbox.recordFailure(task, "inventory unavailable", MAX_ATTEMPTS)).thenReturn(null)
+
+            // Act
+            val warnings = logsOf { service.processSingleTask(task) }.filter { it.level == Level.WARN }
+
+            // Assert
+            verify(sessions, never()).save(any())
+            assertTrue(warnings.any { it.formattedMessage.contains("is no longer held") })
         }
     }
 

@@ -66,27 +66,31 @@ class JpaProvisioningOutboxAdapter(
         record.status = OutboxStatus.IN_PROGRESS
         // While IN_PROGRESS, next_attempt_at is the lease expiry after which the task can be reclaimed
         record.nextAttemptAt = now.plus(leaseDuration)
+        // A new fencing token: any worker still holding an earlier claim can no longer record an outcome
+        record.claimGeneration += 1
         record.updatedAt = now
         val saved = outboxRepository.saveAndFlush(record)
         return ProvisioningOutboxTask(
             outboxId = saved.outboxId,
             sessionId = SessionId(saved.sessionId),
             attemptCount = saved.attemptCount,
-            correlationId = saved.correlationId
+            correlationId = saved.correlationId,
+            claimGeneration = saved.claimGeneration
         )
     }
 
-    override fun markCompleted(outboxId: String) {
-        val record = outboxRepository.findById(outboxId).orElse(null) ?: return
+    override fun markCompleted(task: ProvisioningOutboxTask): Boolean {
+        val record = lockIfStillClaimed(task) ?: return false
         record.status = OutboxStatus.COMPLETED
         record.lastError = null
         record.updatedAt = clock.instant()
         outboxRepository.saveAndFlush(record)
+        return true
     }
 
-    override fun recordFailure(outboxId: String, errorMessage: String, maxAttempts: Int): OutboxStatus {
+    override fun recordFailure(task: ProvisioningOutboxTask, errorMessage: String, maxAttempts: Int): OutboxStatus? {
         val now = clock.instant()
-        val record = outboxRepository.findById(outboxId).orElse(null) ?: return OutboxStatus.FAILED
+        val record = lockIfStillClaimed(task) ?: return null
         val nextAttempt = record.attemptCount + 1
         record.attemptCount = nextAttempt
         record.lastError = errorMessage.take(1000)
@@ -103,6 +107,16 @@ class JpaProvisioningOutboxAdapter(
         outboxRepository.saveAndFlush(record)
         return resultingStatus
     }
+
+    /**
+     * Locks the row of [task] and returns it only if the claim of [task] is still the current one: the task
+     * is `IN_PROGRESS` with the same generation. The check and the following update run under the row lock,
+     * so a concurrent reclaim cannot slip in between (no check-then-act, L19).
+     */
+    private fun lockIfStillClaimed(task: ProvisioningOutboxTask): SessionProvisioningOutboxEntity? =
+        outboxRepository.findByIdForUpdate(task.outboxId)?.takeIf {
+            it.status == OutboxStatus.IN_PROGRESS && it.claimGeneration == task.claimGeneration
+        }
 
     /**
      * Exponential backoff with full jitter (L13): the delay is drawn uniformly in [0, min(cap, 1s * 2^attempt)],

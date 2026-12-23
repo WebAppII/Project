@@ -132,6 +132,10 @@ CREATE TABLE session_provisioning_outbox (
     -- of every attempt and the call to Inventory & Orders carry the id of the publication request.
     -- Null when the task was enqueued without one: the worker then falls back to the outbox id.
     correlation_id    TEXT NULL,
+    -- Fencing token (L19): every claim increments it, and it is never reset. A worker may record the
+    -- outcome of its attempt only while the row is still IN_PROGRESS with the generation it claimed, so a
+    -- worker whose lease expired cannot overwrite the outcome of the worker that took the task over.
+    claim_generation  BIGINT NOT NULL DEFAULT 0 CHECK (claim_generation >= 0),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );

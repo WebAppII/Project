@@ -1,6 +1,8 @@
 package it.polito.wa2.catalogue.sessions.adapters.persistence.outbox
 
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 
 /**
@@ -28,4 +30,12 @@ interface SpringDataOutboxRepository : JpaRepository<SessionProvisioningOutboxEn
         nativeQuery = true,
     )
     fun findNextPendingForUpdateSkipLocked(): SessionProvisioningOutboxEntity?
+
+    /**
+     * Selects and locks the task [outboxId] with `FOR UPDATE`, so that checking who owns it and recording
+     * an outcome are one atomic step: a concurrent claim skips the locked row instead of taking it over.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from SessionProvisioningOutboxEntity o where o.outboxId = :outboxId")
+    fun findByIdForUpdate(outboxId: String): SessionProvisioningOutboxEntity?
 }

@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -146,7 +147,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
 
         // Assert
-        assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) })
+        assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task, "inventory down", 1) })
 
         inTx { outboxPort.enqueuePending(session, "req-retry") }
 
@@ -179,7 +180,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val first = assertNotNull(inTx { outboxPort.claimNextPending() })
 
         // Assert
-        assertEquals(OutboxStatus.PENDING, inTx { outboxPort.recordFailure(first.outboxId, "inventory down", 3) })
+        assertEquals(OutboxStatus.PENDING, inTx { outboxPort.recordFailure(first, "inventory down", 3) })
         makeDue(first)
 
         val retried = assertNotNull(inTx { outboxPort.claimNextPending() })
@@ -207,7 +208,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         // Arrange
         val session = dueTasks(1).single()
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
-        inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) }
+        inTx { outboxPort.recordFailure(task, "inventory down", 1) }
 
         // Act
         inTx { outboxPort.enqueuePending(session, "req-second-publication") }
@@ -236,7 +237,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
 
         // Act
-        inTx { outboxPort.markCompleted(task.outboxId) }
+        inTx { outboxPort.markCompleted(task) }
 
         // Assert
         assertEquals(
@@ -256,7 +257,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val failedAt = Instant.now()
 
         // Act
-        val status = inTx { outboxPort.recordFailure(task.outboxId, "x".repeat(1200), 3) }
+        val status = inTx { outboxPort.recordFailure(task, "x".repeat(1200), 3) }
 
         // Assert
         assertEquals(OutboxStatus.PENDING, status)
@@ -273,17 +274,18 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
     }
 
     @Test
-    fun `outcomes recorded for an unknown task change nothing and report it as failed`() {
+    fun `outcomes recorded for an unknown task change nothing and report the claim as lost`() {
         // Arrange
         val unknown = uniqueId("out")
-
-        inTx { outboxPort.markCompleted(unknown) }
+        val task = ProvisioningOutboxTask(unknown, SessionId("ses-unknown"), 0, null, claimGeneration = 1)
 
         // Act
-        val status = inTx { outboxPort.recordFailure(unknown, "no row", 3) }
+        val completed = inTx { outboxPort.markCompleted(task) }
+        val status = inTx { outboxPort.recordFailure(task, "no row", 3) }
 
         // Assert
-        assertEquals(OutboxStatus.FAILED, status)
+        assertFalse(completed)
+        assertNull(status)
         assertEquals(
             0L,
             jdbc.queryForObject(
@@ -293,6 +295,68 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
             )
         )
     }
+
+    @Test
+    fun `every claim of a task gets a new generation`() {
+        // Arrange
+        dueTasks(1)
+        val first = assertNotNull(inTx { outboxPort.claimNextPending() })
+        makeDue(first)
+
+        // Act
+        val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        // Assert
+        assertEquals(first.claimGeneration + 1, reclaimed.claimGeneration)
+        assertEquals(reclaimed.claimGeneration, rowOf(reclaimed)["claim_generation"])
+    }
+
+    @Test
+    fun `a worker whose lease expired cannot overwrite the outcome of the worker that took the task over`() {
+        // Arrange: worker A claims the task, its lease expires during the call, worker B claims it and succeeds
+        dueTasks(1)
+        val workerA = assertNotNull(inTx { outboxPort.claimNextPending() })
+        makeDue(workerA)
+        val workerB = assertNotNull(inTx { outboxPort.claimNextPending() })
+        assertTrue(inTx { outboxPort.markCompleted(workerB) })
+        val completedRow = rowOf(workerB)
+
+        // Act: worker A finally gets its answer and tries to record a failure, then a success
+        val failure = inTx { outboxPort.recordFailure(workerA, "inventory timed out", 1) }
+        val success = inTx { outboxPort.markCompleted(workerA) }
+
+        // Assert
+        assertNull(failure)
+        assertFalse(success)
+        assertEquals("COMPLETED", completedRow["status"])
+        assertEquals(completedRow, rowOf(workerB))
+    }
+
+    @Test
+    fun `a worker whose lease expired cannot complete a task the new owner is still processing`() {
+        // Arrange
+        dueTasks(1)
+        val workerA = assertNotNull(inTx { outboxPort.claimNextPending() })
+        makeDue(workerA)
+        val workerB = assertNotNull(inTx { outboxPort.claimNextPending() })
+
+        // Act
+        val staleCompletion = inTx { outboxPort.markCompleted(workerA) }
+
+        // Assert: the task still belongs to worker B, which can record its own outcome
+        assertFalse(staleCompletion)
+        assertEquals("IN_PROGRESS", rowOf(workerB)["status"])
+        assertEquals(OutboxStatus.PENDING, inTx { outboxPort.recordFailure(workerB, "inventory down", 3) })
+        assertEquals(2, rowOf(workerB)["attempt_count"])
+    }
+
+    /** The columns of the outbox row of [task] that an outcome changes. */
+    private fun rowOf(task: ProvisioningOutboxTask): Map<String, Any?> =
+        jdbc.queryForMap(
+            "select status, attempt_count, last_error, claim_generation, next_attempt_at " +
+                "from session_provisioning_outbox where outbox_id = ?",
+            task.outboxId
+        )
 
     /** Creates [count] sessions, each with a due provisioning task, and returns their ids. */
     private fun dueTasks(count: Int): List<SessionId> {

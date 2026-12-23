@@ -42,5 +42,9 @@ class SessionProvisioningOutboxEntity(
     var updatedAt: Instant,
 
     @Column(name = "correlation_id")
-    var correlationId: String? = null
+    var correlationId: String? = null,
+
+    /** Fencing token: incremented by every claim and never reset, see [JpaProvisioningOutboxAdapter]. */
+    @Column(name = "claim_generation", nullable = false)
+    var claimGeneration: Long = 0
 )
