@@ -54,7 +54,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     // Load and validate configuration at startup to fail fast (L06, L10).
     let config = Config::from_env()?;
 
-    // Initialize structured logging before starting application services (L25).
+    // Initialize structured logging before starting application services.
     logging::init(config.log_format, config.log_filter)?;
 
     // Configure pool capacity, acquisition timeout and connection lifetime (L17).
@@ -71,19 +71,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let verifier = JwtVerifier::new(&config.keycloak)?;
 
     // Clone the pool handle so handlers share the pool that main closes at shutdown (L08, L10).
-    let leases = match std::env::var("HOLD_REDIS_URL") {
-        Ok(url) => Some(
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                holds::leases::Leases::connect(&url),
-            )
-            .await??,
-        ),
-        Err(std::env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
     let state = App {
-        leases: leases.clone(),
         db: db.clone(),
         verifier,
     };
@@ -104,7 +92,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let server_shutdown = shutdown.clone();
 
-    let sync = leases.map(|r| tokio::spawn(r.run(db.clone(), shutdown.clone())));
     let cleanup = cleanup::spawn(db.clone(), shutdown.clone());
 
     let mut server = axum::serve(listener, app)
@@ -134,18 +121,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     // Wait for cleanup to finish before closing the connection pool (L09).
     let cleanup_result = cleanup.await;
-    let sync_result = if let Some(task) = sync {
-        task.await
-    } else {
-        Ok(())
-    };
     db.close().await;
 
     // Propagate errors after releasing application resources (L08, L09).
     signal_result?;
     server_result?;
     cleanup_result?;
-    sync_result?;
     Ok(())
 }
 

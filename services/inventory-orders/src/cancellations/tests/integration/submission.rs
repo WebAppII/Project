@@ -79,7 +79,6 @@ async fn fixture(db: &PgPool, outcome: Option<Outcome>) -> (Router, String, Arc<
     let app = crate::state::App {
         db: db.clone(),
         verifier,
-        leases: None,
     };
     let router = crate::router::router_with_ticketing(
         app,

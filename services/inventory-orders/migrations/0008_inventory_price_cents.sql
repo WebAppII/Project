@@ -1,4 +1,4 @@
--- Expand the seat projection without rewriting existing rows (L20, L30).
+-- Expand the seat projection without rewriting existing rows (L20).
 -- The original price remains readable by older service versions.
 ALTER TABLE inventory_seats ADD COLUMN price_cents bigint;
 

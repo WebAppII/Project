@@ -283,7 +283,7 @@ async fn history_migration_indexes_preexisting_orders() {
     use crate::test_support::{empty_database, held_seat, order_of};
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
-    migrations.run_to(10, &db).await.unwrap();
+    migrations.run_to(9, &db).await.unwrap();
     let hold = held_seat(&db).await;
     order_of(&db, &hold, "legacy-order").await.unwrap();
     migrations.run(&db).await.unwrap();

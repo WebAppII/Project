@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-redis = { version = "0.32.7", default-features = false, features = ["tokio-comp", "connection-manager"] }
 figment = { version = "0.10.19", features = ["toml"] }
 async-trait = "0.1.92"
 axum = "0.8.9"

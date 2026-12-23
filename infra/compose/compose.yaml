@@ -63,29 +63,17 @@ services:
       retries: 20
       start_period: 30s
 
-  hold-redis:
-    image: redis:7.4-alpine
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--save", "", "--appendonly", "no"]
-    restart: unless-stopped
-    networks: [hold-coordination]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
-      timeout: 2s
-      retries: 20
-
   inventory-orders:
     build:
       context: ../../services/inventory-orders
       dockerfile: Dockerfile
-    # The service only needs outbound connections and an unprivileged HTTP port (L26).
+    # The service only needs outbound connections and an unprivileged HTTP port.
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
     environment:
-      HOLD_REDIS_URL: redis://hold-redis:6379/0
       PORT: 8082
       LOG_FORMAT: "${INVENTORY_LOG_FORMAT:-json}"
       DB_MAX_LIFETIME_SECS: "${INVENTORY_DB_MAX_LIFETIME_SECS:-1800}"
@@ -97,16 +85,13 @@ services:
       KEYCLOAK_JWKS_TIMEOUT_MS: "${INVENTORY_JWKS_TIMEOUT_MS:-1000}"
       CORS_ALLOWED_ORIGINS: "${INVENTORY_CORS_ALLOWED_ORIGINS-http://localhost:3000,http://127.0.0.1:3000}"
     depends_on:
-      hold-redis:
-        condition: service_healthy
       inventory-db:
         condition: service_healthy
       keycloak:
         condition: service_healthy
     networks:
       - ticketing-network
-      - hold-coordination
-    # Inherit the image health check so Compose and standalone runs use the same probe (L26).
+    # Inherit the image health check so Compose and standalone runs use the same probe.
 
   catalogue:
     build:
@@ -165,7 +150,5 @@ volumes:
   inventory_pg18_data:
 
 networks:
-  hold-coordination:
-    internal: true
   ticketing-network:
     driver: bridge

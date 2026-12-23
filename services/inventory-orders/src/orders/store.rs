@@ -248,12 +248,12 @@ impl OrderTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         .execute(&mut **self)
         .await?;
 
-        // A stale or incomplete basket must roll back the entire checkout (L29).
+        // A stale or incomplete basket must roll back the entire checkout.
         if promoted.rows_affected() != order.items.len() as u64 {
             return Err(ServiceError::HoldInactive);
         }
 
-        // Persist the original request ID with the payment task in this transaction (L19, L25).
+        // Persist the original request ID with the payment task in this transaction (L19).
         sqlx::query!(
             "INSERT INTO start_payment_tasks (order_id, correlation_id) VALUES ($1, $2)",
             order_id,
