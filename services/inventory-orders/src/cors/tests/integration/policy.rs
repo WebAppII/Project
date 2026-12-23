@@ -192,7 +192,7 @@ async fn preflight_lists_only_the_configured_methods() {
     // Assert
     assert_eq!(
         tokens(&response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS]),
-        BTreeSet::from(["GET", "POST", "PUT"])
+        BTreeSet::from(["DELETE", "GET", "POST", "PUT"])
     );
 }
 

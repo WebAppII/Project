@@ -27,7 +27,7 @@ pub(crate) fn layer(config: &CorsConfig) -> Option<CorsLayer> {
         CorsLayer::new()
             .allow_origin(origins)
             // Tower handles OPTIONS preflights for these methods (L13).
-            .allow_methods([Method::GET, Method::POST, Method::PUT])
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
             .allow_headers([
                 header::ACCEPT,
                 header::CONTENT_TYPE,
