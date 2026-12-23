@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${CATALOGUE_DB_NAME:-catalogue_db}
       POSTGRES_USER: ${CATALOGUE_DB_USER:-catalogue}
-      POSTGRES_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${CATALOGUE_DB_PASSWORD:?missing, copy .env.example to infra/compose/.env (README, section 2)}
     ports:
       - "127.0.0.1:${CATALOGUE_DB_HOST_PORT:-5433}:5432"
     volumes:
@@ -27,7 +27,7 @@ services:
     environment:
       POSTGRES_DB: ${INVENTORY_DB_NAME:-inventory_db}
       POSTGRES_USER: ${INVENTORY_DB_USER:-inventory}
-      POSTGRES_PASSWORD: ${INVENTORY_DB_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${INVENTORY_DB_PASSWORD:?missing, copy .env.example to infra/compose/.env (README, section 2)}
     ports:
       - "127.0.0.1:${INVENTORY_DB_HOST_PORT:-5434}:5432"
     volumes:
@@ -47,9 +47,13 @@ services:
     command: ["start-dev", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-password}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?missing, copy .env.example to infra/compose/.env (README, section 2)}
       KC_HEALTH_ENABLED: "true"
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}
+      # Client secrets of the realm: keycloak/ticketing-realm.json reads them as ${...} placeholders at import,
+      # so that no secret is written in the repository (L24)
+      CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:?missing, copy .env.example to infra/compose/.env (README, section 2)}
+      INVENTORY_READONLY_TEST_CLIENT_SECRET: ${INVENTORY_READONLY_TEST_CLIENT_SECRET:?missing, copy .env.example to infra/compose/.env (README, section 2)}
     ports:
       - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
     volumes:
@@ -78,7 +82,7 @@ services:
       LOG_FORMAT: "${INVENTORY_LOG_FORMAT:-json}"
       DB_MAX_LIFETIME_SECS: "${INVENTORY_DB_MAX_LIFETIME_SECS:-1800}"
       RUST_LOG: "${INVENTORY_RUST_LOG:-info}"
-      DATABASE_URL: postgres://${INVENTORY_DB_USER:-inventory}:${INVENTORY_DB_PASSWORD:-password}@inventory-db:5432/${INVENTORY_DB_NAME:-inventory_db}
+      DATABASE_URL: postgres://${INVENTORY_DB_USER:-inventory}:${INVENTORY_DB_PASSWORD:?missing, copy .env.example to infra/compose/.env (README, section 2)}@inventory-db:5432/${INVENTORY_DB_NAME:-inventory_db}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
       KEYCLOAK_AUDIENCE: inventory-orders
@@ -106,13 +110,13 @@ services:
       CATALOGUE_SERVER_PORT: 8081
       CATALOGUE_DB_URL: jdbc:postgresql://catalogue-db:5432/${CATALOGUE_DB_NAME:-catalogue_db}
       CATALOGUE_DB_USERNAME: ${CATALOGUE_DB_USER:-catalogue}
-      CATALOGUE_DB_PASSWORD: ${CATALOGUE_DB_PASSWORD:-password}
+      CATALOGUE_DB_PASSWORD: ${CATALOGUE_DB_PASSWORD:?missing, copy .env.example to infra/compose/.env (README, section 2)}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/ticketing
       KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/certs
       KEYCLOAK_TOKEN_URI: http://keycloak:8080/realms/ticketing/protocol/openid-connect/token
       KEYCLOAK_CATALOGUE_AUDIENCE: catalogue-api
       CATALOGUE_CLIENT_ID: catalogue-service
-      CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:-password}
+      CATALOGUE_CLIENT_SECRET: ${CATALOGUE_CLIENT_SECRET:?missing, copy .env.example to infra/compose/.env (README, section 2)}
       INVENTORY_ORDERS_BASE_URL: http://inventory-orders:8082
       # Flyway applies the schema, then the demo data mounted below as a repeatable migration (L20)
       CATALOGUE_FLYWAY_LOCATIONS: classpath:db/migration,filesystem:/catalogue-fixtures
@@ -136,6 +140,11 @@ services:
 
   http-edge:
     image: haproxy:3.2-alpine
+    environment:
+      # Per-client rate limits of Catalogue over 10 seconds (infra/compose/haproxy.cfg, L24); the load test
+      # raises them, since k6 sends all its traffic from one address
+      CATALOGUE_EDGE_READ_LIMIT: ${CATALOGUE_EDGE_READ_LIMIT:-200}
+      CATALOGUE_EDGE_WRITE_LIMIT: ${CATALOGUE_EDGE_WRITE_LIMIT:-30}
     ports:
       - "127.0.0.1:${CATALOGUE_HOST_PORT:-8081}:8081"
       - "127.0.0.1:${INVENTORY_ORDERS_HOST_PORT:-8082}:8082"

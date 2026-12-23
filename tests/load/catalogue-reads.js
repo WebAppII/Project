@@ -174,6 +174,9 @@ function phaseTag() {
 
 function getJson(url) {
   const response = http.get(url, { headers: HEADERS, tags: { name: 'setup' } });
+  if (response.status === 429) {
+    fail('The HTTP edge rate-limited the test: run it through tests/load/run-load.sh, which raises the limits (README, 5.5)');
+  }
   if (response.status !== 200) fail(`GET ${url} answered ${response.status} during setup`);
   return response.json();
 }

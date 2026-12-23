@@ -57,17 +57,29 @@ Ports 8080, 8081, 8082, 5433 and 5434 must be free.
 ## 2. Start the backend
 
 Start Docker Desktop and wait until it reports that the engine is running (on Linux, start the Docker
-daemon). Then build and start the whole backend with one command:
+daemon). The first time only, create the settings of the local stack from the example file:
 
 ```bash
-docker compose --env-file .env.example -f infra/compose/compose.yaml up -d --build --wait
+cp .env.example infra/compose/.env
+```
+
+Then build and start the whole backend with one command:
+
+```bash
+docker compose -f infra/compose/compose.yaml up -d --build --wait
 ```
 
 The command builds the two service images and starts the backend. It waits for
 containers with health checks to become healthy and for `http-edge` to be running. The first run downloads the base images and compiles both services, so it
 takes several minutes; later runs take seconds.
 
-`.env.example` contains the credentials of the local stack. They are for local development only.
+`infra/compose/.env` holds the credentials of the local stack: throwaway values, for local development and the
+CI runner only, and git ignores the file. Compose reads it by itself, since it sits next to `compose.yaml`, so
+no command needs `--env-file`. `compose.yaml` has no default for the secrets (database passwords, Keycloak
+admin password, client secrets), and the Keycloak realm reads the client secrets from the environment at
+import, so no secret is written in the compose file or in the realm (L24): without the `.env` file Compose
+stops with `missing, copy .env.example to infra/compose/.env`. Any other environment supplies the same
+variables from its own secret store.
 
 ## 3. Check that everything is up
 
@@ -127,6 +139,11 @@ request with the same key within 24 hours returns the original result. Reusing
 the key with different request data is rejected. API errors use RFC 9457 problem
 documents (`application/problem+json`).
 
+The HTTP edge in front of Catalogue limits the requests of each client address over 10 seconds: 200 reads
+(`GET`, `HEAD`, `OPTIONS`) and 30 writes by default, with separate budgets. A client over its budget gets
+`429` with `Retry-After: 10` and the problem code `rate_limited`, without reaching Catalogue. The limits are
+set with `CATALOGUE_EDGE_READ_LIMIT` and `CATALOGUE_EDGE_WRITE_LIMIT` when the stack starts.
+
 ## 5. Run the automated tests
 
 The database tests of both services start their own PostgreSQL 18 in Docker with Testcontainers, so
@@ -170,7 +187,7 @@ Run these commands from the repository root with Bash and Python 3:
 ```bash
 export KEYCLOAK_REALM_IMPORT_DIR="$(mktemp -d)"
 python3 tests/prepare-keycloak-e2e.py "$KEYCLOAK_REALM_IMPORT_DIR"
-docker compose --env-file .env.example -p m3-e2e -f infra/compose/compose.yaml up -d --build --wait
+docker compose -p m3-e2e -f infra/compose/compose.yaml up -d --build --wait
 bash tests/run-e2e.sh --rerun-tasks
 ```
 
@@ -198,6 +215,8 @@ for configured branches and for pull requests targeting `main`. Its steps are:
 4. **Catalogue tests**: the tests of 5.1.
 5. **Inventory & Orders tests**: the tests of 5.2.
 6. **End-to-end suite** — Runs the automated tests described in section 5.3.
+   Then [edge-rate-limit.sh](tests/edge-rate-limit.sh) checks the rate limit of the HTTP edge (section 4):
+   writes over the budget get a `429` problem document with `Retry-After`, while reads still pass.
 7. **Container security** — Checks that Inventory & Orders runs as a non-root user with a
    read-only filesystem and dropped capabilities, then scans the exact image with Grype.
    Findings at negligible severity or higher fail the run.
@@ -238,6 +257,12 @@ With the stack of section 2 running, from the repository root:
 bash tests/load/run-load.sh              # spike
 MODE=stress bash tests/load/run-load.sh  # stress
 ```
+
+k6 sends all its traffic from one address, so the per-client limits of the HTTP edge (section 4) would refuse
+it. The script therefore recreates only the `http-edge` container with the limits raised, and puts back the
+limits it found when it ends, also after a failure or a Ctrl+C: the other containers and the data are left as
+they are, and the test measures Catalogue, not the rate limiter. For a stack started under another project
+name, as in section 5.3, set `COMPOSE_PROJECT_NAME` (e.g. `COMPOSE_PROJECT_NAME=m3-e2e`).
 
 The rates and targets can be changed through the same variables, e.g. `PEAK_RATE=300 TARGET_P99_MS=250`. The k6 summary is written to
 `tests/load/results/`.

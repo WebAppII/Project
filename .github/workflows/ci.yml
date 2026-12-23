@@ -76,6 +76,11 @@ jobs:
             exit 1
           fi
 
+      # compose.yaml has no default for the secrets: the throwaway values of .env.example serve the ephemeral
+      # stack of this runner, as in README, section 2 (L24)
+      - name: Create the env file of the local stack
+        run: cp .env.example infra/compose/.env
+
       - name: Prepare Keycloak realm for E2E tests
         run: |
           realm_dir="$RUNNER_TEMP/ticketing-keycloak-e2e"
@@ -108,6 +113,10 @@ jobs:
 
       - name: Run Kotlin cross-service end-to-end tests
         run: bash tests/run-e2e.sh
+
+      # Last, since it exhausts the write budget of the runner address for 10 seconds
+      - name: Check the rate limit of the HTTP edge
+        run: bash tests/edge-rate-limit.sh
 
       - name: Collect Docker Compose logs on failure
         if: failure()
@@ -149,6 +158,11 @@ jobs:
             | tar -xz --strip-components=1 -C "$RUNNER_TEMP" "k6-v${K6_VERSION}-linux-amd64/k6"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/k6" version
+
+      # compose.yaml has no default for the secrets: the throwaway values of .env.example serve the ephemeral
+      # stack of this runner, as in README, section 2 (L24)
+      - name: Create the env file of the local stack
+        run: cp .env.example infra/compose/.env
 
       - name: Start stack with Docker Compose
         run: docker compose -f infra/compose/compose.yaml up -d --build --wait
