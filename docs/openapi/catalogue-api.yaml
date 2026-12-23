@@ -1045,9 +1045,10 @@ components:
       in: header
       required: true
       description: >-
-        Strong ETag from a previous GET response.
-        A missing header returns 428. An ETag that does not match the
-        current representation returns 412.
+        A single strong ETag from a previous GET response, compared strongly.
+        A missing header returns 428. Any other value returns 412 unless it is exactly
+        the current ETag: weak ETags, other spellings of the version, unquoted values,
+        `*` and lists of ETags never match.
         For operations using an idempotency key, a matching completed request
         returns its stored response before the ETag check.
       schema: { type: string }
@@ -1057,8 +1058,9 @@ components:
       in: header
       required: false
       description: >-
-        ETag from a previous GET response.
-        If the current ETag matches, the service returns 304 without a body.
+        A single ETag from a previous GET response, compared weakly (W/"4" matches "4").
+        If it matches the current ETag, the service returns 304 without a body;
+        any other value, including `*` and lists of ETags, returns the full representation.
       schema: { type: string }
 
     VenueId:

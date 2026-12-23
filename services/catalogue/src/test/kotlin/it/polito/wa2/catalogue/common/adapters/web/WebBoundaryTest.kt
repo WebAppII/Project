@@ -28,22 +28,33 @@ import tools.jackson.databind.json.JsonMapper
 
 class WebBoundaryTest {
     @Test
-    fun `conditional header helpers validate all supported forms`() {
-        // Arrange (inline inputs or shared fixtures)
+    fun `If-Match accepts only the strong ETag of the version`() {
+        // Arrange
+        val stale = it.polito.wa2.catalogue.common.domain.ConcurrentModificationException::class
 
         // Act + Assert
-        assertEquals("\"3\"", HttpPreconditions.etagOf(3))
-        assertEquals(3L, HttpPreconditions.expectedVersion("\"3\""))
-        assertEquals(4L, HttpPreconditions.expectedVersion("W/\"4\""))
-        assertFailsWith<MissingPreconditionException> { HttpPreconditions.expectedVersion(null) }
-        assertFailsWith<it.polito.wa2.catalogue.common.domain.ConcurrentModificationException> {
-            HttpPreconditions.expectedVersion("invalid")
+        assertEquals("\"4\"", HttpPreconditions.etagOf(4))
+        assertEquals(4L, HttpPreconditions.expectedVersion("\"4\""))
+        assertEquals(4L, HttpPreconditions.expectedVersion(" \"4\" "))
+        listOf("W/\"4\"", "\"04\"", "4", "*", "\"3\", \"4\"", "invalid").forEach { ifMatch ->
+            assertFailsWith(stale, "If-Match: $ifMatch") { HttpPreconditions.expectedVersion(ifMatch) }
         }
-        assertFalse(HttpPreconditions.matchesIfNoneMatch(null, "\"3\""))
-        assertTrue(HttpPreconditions.matchesIfNoneMatch(" W/\"2\", \"3\" ", "\"3\""))
-        assertTrue(HttpPreconditions.matchesIfNoneMatch("*", "\"3\""))
-        assertFalse(HttpPreconditions.matchesIfNoneMatch("\"2\"", "\"3\""))
+        assertFailsWith<MissingPreconditionException> { HttpPreconditions.expectedVersion(null) }
+        assertFailsWith<MissingPreconditionException> { HttpPreconditions.expectedVersion("  ") }
         assertTrue(MissingPreconditionException().message.orEmpty().contains(HttpHeaders.IF_MATCH))
+    }
+
+    @Test
+    fun `If-None-Match compares a single ETag weakly`() {
+        // Arrange
+        val current = HttpPreconditions.etagOf(4)
+
+        // Act + Assert
+        assertTrue(HttpPreconditions.matchesIfNoneMatch("\"4\"", current))
+        assertTrue(HttpPreconditions.matchesIfNoneMatch(" W/\"4\" ", current))
+        listOf(null, "", "\"3\"", "\"04\"", "4", "*", "\"3\", \"4\"").forEach { ifNoneMatch ->
+            assertFalse(HttpPreconditions.matchesIfNoneMatch(ifNoneMatch, current), "If-None-Match: $ifNoneMatch")
+        }
     }
 
     @Test

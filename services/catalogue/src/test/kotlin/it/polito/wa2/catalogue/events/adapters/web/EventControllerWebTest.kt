@@ -480,6 +480,25 @@ class EventControllerWebTest : WebSliceTest() {
     }
 
     @Test
+    fun `replacing an event with a weak If-Match answers 412 before reaching the use case`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.put("/events/{eventId}", "evt-1") {
+            asOrganiser()
+            header(HttpHeaders.IF_MATCH, "W/\"1\"")
+            jsonBody(archivedBody)
+        }
+
+            // Assert
+            .andExpect {
+            status { isPreconditionFailed() }
+            jsonPath("$.code") { value("precondition_failed") }
+        }
+        verifyNoInteractions(eventCommands)
+    }
+
+    @Test
     fun `replacing an event without If-Match answers 428`() {
         // Arrange (inline inputs or shared fixtures)
 
