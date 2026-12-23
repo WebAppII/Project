@@ -106,7 +106,7 @@ mkdir -p "${RESULTS_DIR}"
 
 # Settings of the script read from the environment, forwarded explicitly to k6
 k6_env=(-e "MODE=${MODE}" -e "BASE_URL=${BASE_URL}")
-for name in BASELINE_RATE PEAK_RATE PEAK_DURATION_S TARGET_P95_MS TARGET_P99_MS \
+for name in BASELINE_RATE BASELINE_DURATION_S PEAK_RATE PEAK_DURATION_S TARGET_P95_MS TARGET_P99_MS \
             STRESS_START_RATE STRESS_STEP_RATE STRESS_MAX_RATE STRESS_STEP_S; do
   if [[ -n "${!name:-}" ]]; then k6_env+=(-e "${name}=${!name}"); fi
 done

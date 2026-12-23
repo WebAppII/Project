@@ -23,7 +23,7 @@ const MODE = __ENV.MODE || 'spike';
 // ---- spike: the release-day step function ------------------------------------------------------------
 const BASELINE_RATE = int('BASELINE_RATE', 2);
 const PEAK_RATE = int('PEAK_RATE', 200);
-const BASELINE_DURATION_S = 60;
+const BASELINE_DURATION_S = int('BASELINE_DURATION_S', 60);
 const STEP_S = 10;
 const PEAK_DURATION_S = int('PEAK_DURATION_S', 600);
 
@@ -52,7 +52,8 @@ function spikeOptions() {
         executor: 'ramping-arrival-rate',
         startRate: BASELINE_RATE,
         timeUnit: '1s',
-        preAllocatedVUs: 50,
+        // Enough for responses of 1 s at 200 req/s: k6 drops iterations while it creates missing VUs
+        preAllocatedVUs: 200,
         maxVUs: 500,
         stages: [
           { target: BASELINE_RATE, duration: `${BASELINE_DURATION_S}s` },
@@ -175,7 +176,7 @@ function phaseTag() {
 function getJson(url) {
   const response = http.get(url, { headers: HEADERS, tags: { name: 'setup' } });
   if (response.status === 429) {
-    fail('The HTTP edge rate-limited the test: run it through tests/load/run-load.sh, which raises the limits (README, 5.5)');
+    fail('The HTTP edge rate-limited the test: run it through tests/load/run-load.sh, which raises the limits (README, 6.5)');
   }
   if (response.status !== 200) fail(`GET ${url} answered ${response.status} during setup`);
   return response.json();
