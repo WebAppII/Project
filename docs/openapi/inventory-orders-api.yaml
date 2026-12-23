@@ -686,7 +686,6 @@ paths:
     get:
       tags: [Internal]
       operationId: getTicketOrderContext
-      x-status: planned
       summary: Get order context for Ticketing
       description: >-
         Ticketing verifies the customer's JWT and extracts the customerId.

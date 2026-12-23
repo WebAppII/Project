@@ -1,8 +1,11 @@
 //! Use cases for creating and reading orders (L06, L15).
 
 use super::ports::{OrderReader, OrderTransaction, OrderTransactions};
-use crate::domain::{CustomerId, HoldId, Order, OrderId, ReadScope, RequestKey};
+use crate::domain::{
+    CustomerId, HoldId, Order, OrderId, OrderState, ReadScope, RequestKey, SessionId,
+};
 use crate::service::ServiceError;
+use serde::Serialize;
 
 // -----------------------------------------------------------------------------
 // Order creation (L15, L19)
@@ -109,4 +112,43 @@ pub(crate) async fn list_orders(
         None
     };
     Ok(Some(OrderPage { items, next }))
+}
+
+// -----------------------------------------------------------------------------
+// Ticketing order context (L15, L24)
+// -----------------------------------------------------------------------------
+
+/// Minimal order information required by the Ticketing service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TicketOrderContext {
+    pub order_id: OrderId,
+    pub customer_id: CustomerId,
+    pub session_id: SessionId,
+    pub state: OrderState,
+    pub expected_ticket_count: usize,
+}
+
+/// Returns the order context only when the supplied customer owns the order.
+///
+/// Ticketing uses the order state and item count to determine ticket eligibility.
+/// Missing orders and ownership mismatches are indistinguishable (L24).
+pub(crate) async fn get_ticket_order_context(
+    orders: &impl OrderReader,
+    order_id: OrderId,
+    customer: &CustomerId,
+) -> Result<Option<TicketOrderContext>, ServiceError> {
+    let scope = ReadScope::Own(customer.clone());
+
+    let Some(order) = orders.find_order(order_id, &scope).await? else {
+        return Ok(None);
+    };
+
+    Ok(Some(TicketOrderContext {
+        order_id: order.order_id,
+        customer_id: order.customer_id,
+        session_id: order.session_id,
+        state: order.state,
+        expected_ticket_count: order.items.len(),
+    }))
 }

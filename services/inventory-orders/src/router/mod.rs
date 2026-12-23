@@ -101,6 +101,17 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
             auth::require_organiser_or_admin,
         ));
 
+    // Restrict order context lookup to the Ticketing service (L24).
+    let ticketing_routes = Router::new()
+        .route(
+            "/internal/orders/{order_id}/ticket-context",
+            get(orders::http::ticket_context),
+        )
+        .route_layer(from_fn_with_state(
+            verifier.clone(),
+            auth::require_ticketing_service,
+        ));
+
     // Apply the provisioner role check only to the internal inventory route.
     let internal_routes = Router::new()
         .route(
@@ -119,6 +130,7 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .merge(customer_routes)
         .merge(read_routes)
         .merge(sales_routes)
+        .merge(ticketing_routes)
         .merge(internal_routes)
         .fallback(error::route_not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

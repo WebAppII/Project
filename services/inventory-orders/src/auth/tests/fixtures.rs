@@ -105,6 +105,17 @@ pub(super) fn token(
     algorithm: Algorithm,
     key_id: Option<&str>,
 ) -> String {
+    token_with_client(roles, subject, algorithm, key_id, None)
+}
+
+/// Builds a signed test token with an optional authorised client (L23, L24).
+fn token_with_client(
+    roles: &[&str],
+    subject: Option<&str>,
+    algorithm: Algorithm,
+    key_id: Option<&str>,
+    client_id: Option<&str>,
+) -> String {
     let mut header = Header::new(algorithm);
     header.kid = key_id.map(str::to_owned);
     let signing_key = match algorithm {
@@ -120,6 +131,7 @@ pub(super) fn token(
             "aud": "inventory-orders",
             "exp": 2_000_000_000_u64,
             "sub": subject,
+            "azp": client_id,
             "realm_access": {"roles": roles}
         }),
         &signing_key,
@@ -182,5 +194,16 @@ pub(crate) fn admin_token() -> String {
         Some("admin-1"),
         Algorithm::RS256,
         Some("test-key"),
+    )
+}
+
+/// A signed service token for Ticketing order context requests (L23, L24).
+pub(crate) fn ticketing_token() -> String {
+    token_with_client(
+        &["TICKET_CONTEXT_READER"],
+        Some("ticketing-service-account-id"),
+        Algorithm::RS256,
+        Some("test-key"),
+        Some("ticketing-service"),
     )
 }

@@ -12,14 +12,14 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::AuthenticatedCustomer;
-use crate::domain::{HoldId, OrderId, ReadScope};
+use crate::domain::{CustomerId, HoldId, OrderId, ReadScope};
 use crate::error::{self, Problem, Result};
 use crate::http::extract::body;
 use crate::http::headers::{conditional_json, idempotency_key};
 use crate::request_id::RequestContext;
 use crate::state::App;
 
-use super::service::{create_order, get_visible_order};
+use super::service::{create_order, get_ticket_order_context, get_visible_order};
 
 // -----------------------------------------------------------------------------
 // Order creation (L11, L12)
@@ -143,4 +143,65 @@ pub(crate) async fn list(
         })),
     )
         .into_response())
+}
+
+// -----------------------------------------------------------------------------
+// GET /internal/orders/{order_id}/ticket-context (L12, L24)
+// -----------------------------------------------------------------------------
+
+/// Customer identity supplied by the authenticated Ticketing service.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TicketContextQuery {
+    customer_id: String,
+}
+
+/// Returns the order context required by Ticketing after checking ownership.
+///
+/// The service JWT authenticates Ticketing. The customerId query parameter
+/// identifies the customer whose order is being requested (L24).
+pub(crate) async fn ticket_context(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    query: std::result::Result<
+        axum::extract::Query<TicketContextQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
+) -> Result<Response> {
+    use crate::service::FieldViolation;
+
+    let axum::extract::Query(query) = query.map_err(|_| {
+        Problem::new(
+            &error::INVALID_PARAMETER,
+            "A customerId query parameter is required",
+        )
+    })?;
+
+    // Enforce the identifier format declared in OpenAPI (L14, L16).
+    let customer = CustomerId::new(query.customer_id.as_str())
+        .filter(|_| {
+            query
+                .customer_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+        .ok_or_else(|| {
+            Problem::new(&error::VALIDATION_FAILED, "Invalid customer identifier").with_errors(
+                vec![FieldViolation::new(
+                    "customerId",
+                    "invalid_value",
+                    "must contain only letters, digits, underscores or hyphens",
+                )],
+            )
+        })?;
+
+    let missing = || Problem::new(&error::ORDER_NOT_FOUND, "Order not found");
+
+    let order_id = OrderId::parse(&id).ok_or_else(missing)?;
+
+    let context = get_ticket_order_context(&app.db, order_id, &customer)
+        .await?
+        .ok_or_else(missing)?;
+
+    Ok(([("cache-control", "no-store")], Json(context)).into_response())
 }

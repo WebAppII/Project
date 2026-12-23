@@ -30,6 +30,11 @@ fn protected_routes(client: &Client) -> Vec<(&'static str, &'static str, String)
             "/organiser/sessions/s1/sales-summary",
             client.customer.clone(),
         ),
+        (
+            "GET",
+            "/internal/orders/ord_1/ticket-context?customerId=customer-1",
+            client.customer.clone(),
+        ),
     ]
 }
 

@@ -24,6 +24,9 @@ pub(super) struct AccessTokenClaims {
     pub(super) realm_access: RealmAccess,
     #[serde(default)]
     pub(super) sub: Option<String>,
+    /// Identifies the client to which Keycloak issued the token (L23, L24).
+    #[serde(default)]
+    pub(super) azp: Option<String>,
 }
 
 #[derive(Deserialize, Default)]

@@ -11,6 +11,8 @@ use axum::{
 };
 
 const PROVISIONER_ROLE: &str = "INVENTORY_PROVISIONER";
+const TICKETING_CLIENT: &str = "ticketing-service";
+const TICKET_CONTEXT_ROLE: &str = "TICKET_CONTEXT_READER";
 
 #[derive(Clone)]
 pub(crate) struct AuthenticatedCustomer(pub(crate) CustomerId);
@@ -144,4 +146,44 @@ pub(super) fn has_inventory_provisioner_role(claims: &AccessTokenClaims) -> bool
         .roles
         .iter()
         .any(|role| role == PROVISIONER_ROLE)
+}
+
+// -----------------------------------------------------------------------------
+// Ticketing service authorisation (L23, L24)
+// -----------------------------------------------------------------------------
+
+/// Restricts order context lookup to the authorised Ticketing client.
+pub(crate) async fn require_ticketing_service(
+    State(verifier): State<JwtVerifier>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if let Err(problem) = crate::http::headers::version(request.headers()) {
+        return problem.into_response();
+    }
+
+    let Some(token) = bearer_token(request.headers()) else {
+        return AuthError::MissingToken.into_response();
+    };
+
+    let claims = match verifier.verify(token).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_response(),
+    };
+
+    if !is_ticketing_service(&claims) {
+        return AuthError::Forbidden("Ticketing service access required").into_response();
+    }
+
+    next.run(request).await
+}
+
+/// Checks both the authorised client and its dedicated service role.
+pub(super) fn is_ticketing_service(claims: &AccessTokenClaims) -> bool {
+    claims.azp.as_deref() == Some(TICKETING_CLIENT)
+        && claims
+            .realm_access
+            .roles
+            .iter()
+            .any(|role| role == TICKET_CONTEXT_ROLE)
 }

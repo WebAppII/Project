@@ -437,3 +437,176 @@ async fn history_pages_are_stable_and_scoped_to_the_customer() {
     assert_eq!(last["items"][0]["orderId"], first["orderId"]);
     assert!(last["nextCursor"].is_null());
 }
+
+// -----------------------------------------------------------------------------
+// Ticketing order context (L21, L22, L24)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn ticketing_receives_the_order_context_for_the_correct_customer() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    provision(&client).await;
+
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+    let order = create_order(&client, &hold_id).await;
+    let order_id = order["orderId"].as_str().unwrap();
+
+    let token = crate::auth::tests::ticketing_token();
+
+    let uri = format!("/internal/orders/{order_id}/ticket-context?customerId=customer-1");
+
+    let response = client.get(&uri, Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+
+    let body = json_of(response).await;
+
+    // Return only the information required by Ticketing (L24).
+    assert_eq!(
+        body,
+        json!({
+            "orderId": order_id,
+            "customerId": "customer-1",
+            "sessionId": "s1",
+            "state": "PENDING_PAYMENT",
+            "expectedTicketCount": 1
+        })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn ticketing_receives_one_expected_ticket_per_order_item() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    provision(&client).await;
+
+    let response = client
+        .send(
+            "POST",
+            "/sessions/s1/holds",
+            Some(&client.customer),
+            Some(HOLD_KEY),
+            Some(json!({
+                "seatIds": [seat(1), seat(2)]
+            })),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let hold = json_of(response).await;
+    let hold_id = hold["holdId"].as_str().unwrap();
+
+    let order = create_order(&client, hold_id).await;
+    let order_id = order["orderId"].as_str().unwrap();
+
+    let token = crate::auth::tests::ticketing_token();
+
+    let uri = format!("/internal/orders/{order_id}/ticket-context?customerId=customer-1");
+
+    let response = client.get(&uri, Some(&token)).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = json_of(response).await;
+    assert_eq!(body["expectedTicketCount"], 2);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn ticketing_cannot_read_another_customers_order_context() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    provision(&client).await;
+
+    let hold_id = create_hold(&client, 1, HOLD_KEY).await;
+    let order = create_order(&client, &hold_id).await;
+    let order_id = order["orderId"].as_str().unwrap();
+
+    let token = crate::auth::tests::ticketing_token();
+
+    let uri = format!("/internal/orders/{order_id}/ticket-context?customerId=customer-2");
+
+    let response = client.get(&uri, Some(&token)).await;
+
+    assert_problem(response, StatusCode::NOT_FOUND, "order_not_found").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Docker"]
+async fn ticketing_receives_404_for_a_missing_order() {
+    let (_container, db) = database().await;
+    let client = client(db).await;
+
+    let token = crate::auth::tests::ticketing_token();
+
+    let response = client
+        .get(
+            "/internal/orders/ord_999/ticket-context?customerId=customer-1",
+            Some(&token),
+        )
+        .await;
+
+    assert_problem(response, StatusCode::NOT_FOUND, "order_not_found").await;
+}
+
+// -----------------------------------------------------------------------------
+// Ticketing request validation and authorisation (L16, L24)
+// -----------------------------------------------------------------------------
+
+#[tokio::test]
+async fn ticket_context_requires_a_customer_identifier() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::ticketing_token();
+
+    let response = client
+        .get("/internal/orders/ord_1/ticket-context", Some(&token))
+        .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn ticket_context_rejects_invalid_customer_identifiers() {
+    let client = client(unreachable_database()).await;
+    let token = crate::auth::tests::ticketing_token();
+
+    for customer_id in ["", "invalid%20id", "invalid!", "invalid.id"] {
+        let uri = format!("/internal/orders/ord_1/ticket-context?customerId={customer_id}");
+
+        let response = client.get(&uri, Some(&token)).await;
+
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let body = json_of(response).await;
+
+        assert_eq!(body["errors"][0]["field"], "customerId");
+        assert_eq!(body["errors"][0]["code"], "invalid_value");
+    }
+}
+
+#[tokio::test]
+async fn ticket_context_rejects_other_services_and_user_roles() {
+    let client = client(unreachable_database()).await;
+
+    let uri = "/internal/orders/ord_1/ticket-context?customerId=customer-1";
+
+    for token in [
+        client.customer.clone(),
+        client.provisioner.clone(),
+        crate::auth::tests::organiser_token(),
+        crate::auth::tests::admin_token(),
+    ] {
+        let response = client.get(uri, Some(&token)).await;
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+}

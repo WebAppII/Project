@@ -22,4 +22,4 @@ mod unit;
 
 pub(super) use fixtures::jwks;
 use fixtures::*;
-pub(crate) use fixtures::{admin_token, organiser_token, router_test_credentials};
+pub(crate) use fixtures::{admin_token, organiser_token, router_test_credentials, ticketing_token};
