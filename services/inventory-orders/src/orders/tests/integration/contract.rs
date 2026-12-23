@@ -189,7 +189,7 @@ async fn reusing_an_order_key_for_a_different_hold_answers_422() {
 }
 
 // -----------------------------------------------------------------------------
-// Request correlation and replay (L11, L25)
+// Request correlation and replay (L11)
 // -----------------------------------------------------------------------------
 
 #[tokio::test]
@@ -203,7 +203,7 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
     provision(&client).await;
     let hold_id = create_hold(&client, 1, HOLD_KEY).await;
 
-    // Two HTTP requests, one business operation (L11, L25).
+    // Two HTTP requests, one business operation (L11).
     let mut orders = Vec::new();
     for request_id in ["first-request", "retry-request"] {
         let request = Request::post("/orders")

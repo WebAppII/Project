@@ -1,4 +1,4 @@
-//! Payment task correlation, schema upgrades and retries against a local stub (L20, L22, L25, L30).
+//! Payment task correlation, schema upgrades and retries against a local stub (L20, L22).
 //! The retry test drives both attempts explicitly. Saga scheduling belongs to the worker.
 
 use crate::request_id::CorrelationId;
@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 // -----------------------------------------------------------------------------
-// Payment retries with a local stub (L22, L25, L30)
+// Payment retries with a local stub (L22)
 // -----------------------------------------------------------------------------
 
 type Capture = mpsc::UnboundedSender<(HeaderMap, Value)>;
@@ -85,7 +85,7 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
     // Fixture values only. A real worker supplies its service JWT and durable operation key.
     let key = "99999999-9999-4999-8999-999999999999";
     let mut attempts = Vec::new();
-    // Reload the durable context for each attempt, including the retry (L25, L30).
+    // Reload the durable context for each attempt, including the retry.
     for expected in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::CREATED] {
         let (stored_id, snapshot): (String, Value) = sqlx::query_as(
             "SELECT t.correlation_id, o.response FROM start_payment_tasks t
@@ -131,7 +131,7 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
 }
 
 // -----------------------------------------------------------------------------
-// Durable payment tasks and schema upgrades (L19, L20, L25)
+// Durable payment tasks and schema upgrades (L19, L20)
 // -----------------------------------------------------------------------------
 
 #[tokio::test]
@@ -142,7 +142,7 @@ async fn an_order_creates_exactly_one_payment_task() {
 
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
 
-    // order_of supplies the originating request ID to the order service (L25).
+    // order_of supplies the originating request ID to the order service.
     let tasks: Vec<(i64, Option<String>)> =
         sqlx::query_as("SELECT order_id, correlation_id FROM start_payment_tasks")
             .fetch_all(&db)

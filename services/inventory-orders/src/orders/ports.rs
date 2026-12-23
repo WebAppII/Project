@@ -79,7 +79,7 @@ pub(crate) trait OrderTransaction {
     ) -> Result<(OrderId, DateTime<Utc>), ServiceError>;
 
     /// Saves the order, converts the hold and preserves the seat claims (L19).
-    /// Records a durable StartPayment task with the original correlation ID (L25).
+    /// Records a durable StartPayment task with the original correlation ID.
     async fn save_order_and_convert_hold(
         &mut self,
         order: &Order,

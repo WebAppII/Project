@@ -56,7 +56,7 @@ struct SeatRow {
     held: bool,
 }
 
-/// Older rows still store only the decimal EUR price (L20, L30).
+/// Older rows still store only the decimal EUR price (L20).
 fn decode_price(cents: Option<i64>, amount: &str) -> Result<Money, ServiceError> {
     match cents {
         Some(value) => u64::try_from(value)

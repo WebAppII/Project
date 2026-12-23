@@ -51,7 +51,7 @@ pub(crate) enum ServiceError {
     PreconditionFailed,
     #[error("timed out waiting for a database connection")]
     DatabasePoolTimedOut,
-    // Keep the cause for diagnostics and omit its details from Display (L25).
+    // Keep the cause for diagnostics and omit its details from Display.
     #[error("database operation failed")]
     Database(#[source] Box<dyn std::error::Error + Send + Sync>),
 }

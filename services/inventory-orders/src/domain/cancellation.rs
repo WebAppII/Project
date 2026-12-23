@@ -1,4 +1,4 @@
-//! Full order cancellation and its lifecycle (L15, L16, L30).
+//! Full order cancellation and its lifecycle (L15, L16).
 
 use super::{CancellationId, OrderId};
 use chrono::{DateTime, Duration, Utc};
@@ -27,7 +27,7 @@ pub(crate) enum CancellationState {
 /// Customers and administrators must request cancellation at least
 /// 24 hours before the session starts.
 ///
-/// System compensation follows a separate policy (L30).
+/// System compensation follows a separate policy.
 pub(crate) fn within_cancellation_window(
     starts_at: DateTime<Utc>,
     requested_at: DateTime<Utc>,

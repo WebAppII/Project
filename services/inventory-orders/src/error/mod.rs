@@ -2,7 +2,7 @@
 //!
 //! Conversions classify failures. `IntoResponse` attaches a problem to the
 //! response. The middleware adds the request context and renders RFC 9457
-//! problem details (L12, L13, L25).
+//! problem details (L12, L13).
 
 mod classes;
 mod conversion;

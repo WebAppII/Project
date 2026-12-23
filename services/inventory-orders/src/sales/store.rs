@@ -12,7 +12,7 @@ use sqlx::PgPool;
 // Query result (L17)
 // -----------------------------------------------------------------------------
 
-/// Aggregated seat counts and gross sales in integer cents (L30).
+/// Aggregated seat counts and gross sales in integer cents.
 struct SalesRow {
     free_seats: i64,
     held_seats: i64,

@@ -1,4 +1,4 @@
-//! Scheduled cleanup of expired idempotency keys (L09, L25).
+//! Scheduled cleanup of expired idempotency keys (L09).
 
 use sqlx::PgPool;
 use std::time::Duration;
@@ -30,7 +30,7 @@ pub(crate) fn spawn(db: PgPool, shutdown: CancellationToken) -> JoinHandle<()> {
     })
 }
 
-/// Gives each scheduled run its own correlation ID (L25).
+/// Gives each scheduled run its own correlation ID.
 /// A database error is logged and the periodic loop continues (L09).
 pub(crate) async fn run_once(db: &PgPool) {
     let request_id = format!("cleanup-{:032x}", rand::random::<u128>());
@@ -45,7 +45,7 @@ pub(crate) async fn run_once(db: &PgPool) {
         match crate::store::purge_expired_idempotency_keys(db).await {
             Ok(()) => tracing::info!(event = "cleanup_completed", "Cleanup completed"),
             Err(error) => {
-                // Log the error category without exposing database details (L25).
+                // Log the error category without exposing database details.
                 let kind = match error {
                     sqlx::Error::PoolClosed => "pool_closed",
                     sqlx::Error::PoolTimedOut => "pool_timeout",

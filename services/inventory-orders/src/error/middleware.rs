@@ -50,7 +50,7 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
         "instance": instance,
         "code": class.code
     });
-    // Keep the request path in instance and expose the correlation ID separately (L13, L25).
+    // Keep the request path in instance and expose the correlation ID separately (L13).
     if let Some(context) = context {
         body["requestId"] = json!(context.request_id);
     }
@@ -86,7 +86,7 @@ pub(crate) async fn render_problems(request: axum::extract::Request, next: Next)
 
 /// Converts a handler panic into an opaque 500 response (L13).
 pub(crate) fn panic_to_problem(_panic: Box<dyn std::any::Any + Send + 'static>) -> Response {
-    // Never log a panic payload: it may contain request data (L25).
+    // Never log a panic payload: it may contain request data.
     tracing::error!(event = "handler_panicked", backtrace = %std::backtrace::Backtrace::force_capture(), "Handler panicked");
     Problem::new(&INTERNAL_ERROR, "An unexpected internal error occurred").into_response()
 }

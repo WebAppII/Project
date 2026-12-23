@@ -79,7 +79,7 @@ pub(crate) struct CorsConfig {
     pub max_age: Duration,
 }
 
-// Keep credentials out of diagnostic output, including Config's derived Debug (L25).
+// Keep credentials out of diagnostic output, including Config's derived Debug.
 impl fmt::Debug for DatabaseConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DatabaseConfig")

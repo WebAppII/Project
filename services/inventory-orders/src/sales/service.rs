@@ -18,7 +18,7 @@ pub(crate) enum SalesScope {
 }
 
 // -----------------------------------------------------------------------------
-// Sales summary (L15, L30)
+// Sales summary (L15)
 // -----------------------------------------------------------------------------
 
 /// Seat counts and gross sales calculated at the same instant.

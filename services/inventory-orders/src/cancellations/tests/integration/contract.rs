@@ -144,7 +144,7 @@ async fn an_invalid_order_identifier_returns_404() {
 }
 
 // -----------------------------------------------------------------------------
-// Cancellation progress (L30)
+// Cancellation progress
 // -----------------------------------------------------------------------------
 
 #[tokio::test]

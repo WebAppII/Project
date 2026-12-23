@@ -22,7 +22,7 @@ pub(crate) async fn get_visible_cancellation(
 }
 
 // -----------------------------------------------------------------------------
-// Cancellation eligibility (L16, L30)
+// Cancellation eligibility (L16)
 // -----------------------------------------------------------------------------
 
 /// Check the local eligibility rules for a new cancellation request.
@@ -74,7 +74,7 @@ pub(super) fn replay_cancellation(
 }
 
 // -----------------------------------------------------------------------------
-// Local acceptance of a cancellation (L11, L19, L24, L30)
+// Local acceptance of a cancellation (L11, L19, L24)
 // -----------------------------------------------------------------------------
 
 /// The authenticated subject scopes retries, including administrator requests.
@@ -172,7 +172,7 @@ pub(super) async fn accept_cancellation(
 }
 
 // -----------------------------------------------------------------------------
-// External verification without holding a database transaction (L19, L30)
+// External verification without holding a database transaction (L19)
 // -----------------------------------------------------------------------------
 
 pub(super) async fn request_cancellation(

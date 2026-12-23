@@ -1,4 +1,4 @@
-//! Orders created from holds and their payment states (L15, L30).
+//! Orders created from holds and their payment states (L15).
 
 use super::{CustomerId, Hold, HoldId, Money, OrderId, SeatId, SessionId};
 use chrono::{DateTime, Utc};
