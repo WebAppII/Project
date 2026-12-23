@@ -29,6 +29,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint
 import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
 
 @Configuration
 class Keycloak(
@@ -77,6 +78,15 @@ class Keycloak(
             // Applies CorsConfig to the security chain, so browser preflights are answered before authorization
             .cors { }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
+            // Security headers on every response, written once here (L24). The defaults stay: nosniff,
+            // X-Frame-Options DENY, no-store for responses that set no Cache-Control of their own.
+            // The API serves only JSON, so a browser opening a response may load and run nothing, and may not
+            // frame it; no URL of the API leaks in a Referer header.
+            .headers { headers ->
+                headers
+                    .contentSecurityPolicy { it.policyDirectives(CONTENT_SECURITY_POLICY) }
+                    .referrerPolicy { it.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER) }
+            }
             // Deny by default (L24): only the probes and the reads the contract declares public are open to
             // anonymous callers; any other route, a read added later included, needs a valid token
             .authorizeHttpRequests { authorize ->
@@ -145,6 +155,12 @@ internal class AudienceValidator(private val requiredAudience: String) : OAuth2T
 
 /** Realm role of the organisers, who manage their own venues, events and sessions. */
 private const val ORGANIZER_ROLE = "ORGANIZER"
+
+/**
+ * Policy of a JSON API (L24, "The hardened resource server"): no source of any kind may be loaded or run, and no
+ * page may embed a response in a frame (`frame-ancestors` is not covered by `default-src`).
+ */
+internal const val CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'"
 
 /**
  * The read operations that `docs/openapi/catalogue-api.yaml` declares public (`security: []` or `[{}, ...]`).

@@ -18,6 +18,9 @@ Thumbs.db
 *.log
 logs/
 
+# Load test summaries (tests/load/run-load.sh)
+tests/load/results/
+
 # Python / E2E tests
 .venv-e2e/
 .pytest_cache/

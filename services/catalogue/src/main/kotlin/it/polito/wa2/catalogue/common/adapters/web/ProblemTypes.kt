@@ -3,19 +3,24 @@ package it.polito.wa2.catalogue.common.adapters.web
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import java.net.URI
+import java.time.Duration
 import org.slf4j.event.Level
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 
-/** A failure class: its status, documented type, title, stable code and log level. */
+/**
+ * A failure class: its status, documented type, title, stable code and log level. [retryAfter], when set, is
+ * sent as the `Retry-After` header: the time after which the server expects a retry may succeed (L11, L13).
+ */
 data class ProblemClass(
     val status: HttpStatus,
     val type: String,
     val title: String,
     val code: String,
-    val level: Level
+    val level: Level,
+    val retryAfter: Duration? = null,
 )
 
 /**
@@ -135,6 +140,15 @@ object ProblemTypes {
 
     // ---- 5xx: our failures, logged at ERROR --------------------------------------------------
 
+    /**
+     * Recovery estimate of a 503 (L13: a dependency failure is retryable, and `Retry-After` tells the client
+     * when). It equals the default connection timeout of the pool (`CATALOGUE_DB_CONN_TIMEOUT_MS`), the time a
+     * request already waits for a connection before giving up. The contract documents the same value on its
+     * `ServiceUnavailable` response.
+     */
+    val SERVICE_UNAVAILABLE_RETRY_AFTER: Duration = Duration.ofSeconds(5)
+
+    /** A programming defect: no retry helps, so no `Retry-After`. */
     val INTERNAL_ERROR =
         ProblemClass(HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal server error", "internal_error", Level.ERROR)
     val DATABASE_TIMEOUT =
@@ -144,6 +158,7 @@ object ProblemTypes {
             "Database statement timed out",
             "database_timeout",
             Level.ERROR,
+            retryAfter = SERVICE_UNAVAILABLE_RETRY_AFTER,
         )
     val DATABASE_UNAVAILABLE =
         ProblemClass(
@@ -152,6 +167,7 @@ object ProblemTypes {
             "Database temporarily unavailable",
             "database_unavailable",
             Level.ERROR,
+            retryAfter = SERVICE_UNAVAILABLE_RETRY_AFTER,
         )
 }
 
