@@ -1,0 +1,486 @@
+openapi: 3.1.0
+info:
+  title: Payments API
+  version: 0.1.0
+  description: >-
+    Internal API for creating and reading payment attempts and reconciling
+    checkout closure and refunds. Inventory & Orders orchestrates the saga.
+    Provider authorisation and capture are separate operations; capture is
+    requested only after order confirmation. Capture, void, refund, and
+    verified outcome delivery use durable broker messages. All payment
+    outcomes are eventually consistent and only verified outcomes are final.
+    Errors use RFC 9457 Problem Details.
+servers:
+  - { url: "http://payments", description: Internal Payments service }
+security: [{ bearerAuth: [] }]
+tags:
+  - { name: Payments, description: Payment attempt and checkout lifecycle. }
+  - { name: Refunds, description: Refund progress. }
+  - { name: Provider Webhooks, description: Signed provider notifications. }
+
+paths:
+  /payments:
+    post:
+      tags: [Payments]
+      operationId: createPayment
+      x-status: planned
+      summary: Create or retrieve a payment attempt
+      description: >-
+        Called by Inventory & Orders for a persisted StartPayment task.
+        The request creates or retrieves the single payment attempt for the
+        order and durably schedules hosted-checkout creation. The provider
+        session authorises the requested EUR amount; capture is a later
+        operation after order confirmation. Repeating the same request with
+        the same Idempotency-Key returns the original response. Reusing the
+        key with different data returns 422. Provider work occurs outside the
+        local transaction and is recoverable after a timeout.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/RequestId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentCreateRequest" }
+            example:
+              {
+                orderId: ord_1,
+                customerId: usr_anna,
+                amountInCents: 1600,
+                currency: EUR,
+                checkoutDeadline: "2027-07-10T20:15:00Z",
+              }
+      responses:
+        "201":
+          description: Payment attempt created or retrieved.
+          headers:
+            Location:
+              {
+                description: Relative URI used to retrieve the payment,
+                required: true,
+                schema: { type: string },
+                example: /payments/pay_1,
+              }
+            Cache-Control:
+              {
+                description: Payment responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+              example:
+                {
+                  paymentId: pay_1,
+                  orderId: ord_1,
+                  state: SESSION_PENDING,
+                  amountInCents: 1600,
+                  currency: EUR,
+                  checkoutUrl: null,
+                  checkoutExpiresAt: null,
+                  createdAt: "2027-07-10T20:05:02Z",
+                  updatedAt: "2027-07-10T20:05:02Z",
+                }
+        "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+    get:
+      tags: [Payments]
+      operationId: getPaymentByOrder
+      x-status: planned
+      summary: Recover a payment attempt by order
+      description: >-
+        Used by Inventory & Orders when the response to payment creation was
+        lost. Returns the single payment attempt associated with orderId, if
+        one exists. A missing result does not prove that a timed-out provider
+        operation failed; retry creation with its original Idempotency-Key.
+      parameters:
+        - name: orderId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: The payment attempt associated with the order.
+          headers:
+            Cache-Control:
+              {
+                description: Payment responses use no-store.,
+                schema: { type: string },
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+  /payments/{paymentId}:
+    get:
+      tags: [Payments]
+      operationId: getPayment
+      x-status: planned
+      summary: Get the current payment state
+      description: >-
+        Returns the latest verified payment state and hosted-checkout details.
+        PENDING, AUTHORIZED, CAPTURE_PENDING, VOID_PENDING, CLOSURE_PENDING,
+        and REFUND_PENDING are non-terminal. A timeout or missing webhook is
+        not a failure; callers must reconcile an unknown outcome.
+      parameters:
+        - { $ref: "#/components/parameters/PaymentId" }
+      responses:
+        "200":
+          description: The current payment state.
+          headers:
+            Cache-Control:
+              {
+                description: Payment responses use no-store.,
+                schema: { type: string },
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+  /payments/{paymentId}/closure:
+    post:
+      tags: [Payments]
+      operationId: requestCheckoutClosure
+      x-status: planned
+      summary: Request closure of hosted checkout
+      description: >-
+        Requests that the provider close the hosted checkout after its
+        deadline or when an order is being cancelled. The operation is
+        asynchronous and idempotent. A 202 response means only that closure
+        work was accepted; it does not establish whether a charge occurred.
+        The caller must keep seat claims and reconcile the payment outcome.
+      parameters:
+        - { $ref: "#/components/parameters/PaymentId" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/RequestId" }
+      responses:
+        "202":
+          description: Checkout closure was durably requested.
+          headers:
+            Location:
+              {
+                description: Relative URI used to retrieve closure progress,
+                required: true,
+                schema: { type: string },
+                example: /payments/pay_1/closure,
+              }
+            Retry-After:
+              {
+                description: Suggested delay before checking closure progress.,
+                schema: { type: string },
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Closure" }
+              example:
+                {
+                  paymentId: pay_1,
+                  state: CLOSURE_PENDING,
+                  updatedAt: "2027-07-10T20:15:01Z",
+                }
+        "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+    get:
+      tags: [Payments]
+      operationId: getCheckoutClosure
+      x-status: planned
+      summary: Get checkout closure progress
+      parameters:
+        - { $ref: "#/components/parameters/PaymentId" }
+      responses:
+        "200":
+          description: The latest verified checkout closure state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Closure" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+  /refunds/{refundId}:
+    get:
+      tags: [Refunds]
+      operationId: getRefund
+      x-status: planned
+      summary: Get the current refund state
+      description: >-
+        Refund requests are created from durable RefundRequested broker
+        messages, not by this read operation. A refund is complete only after
+        the provider outcome is verified.
+      parameters:
+        - { $ref: "#/components/parameters/RefundId" }
+      responses:
+        "200":
+          description: The current refund state.
+          headers:
+            Cache-Control:
+              {
+                description: Refund responses use no-store.,
+                schema: { type: string },
+              }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Refund" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+  /webhooks/payment-provider:
+    post:
+      tags: [Provider Webhooks]
+      operationId: receivePaymentProviderWebhook
+      x-status: planned
+      security: []
+      summary: Receive a signed provider notification
+      description: >-
+        Verifies the provider signature over the original request bytes and
+        validates the signed timestamp before accepting the event. The
+        provider and Provider-Event-Id form the durable inbox key. A valid
+        event is acknowledged only after its receipt is committed; subsequent
+        processing verifies the payment association, amount, and currency.
+        Duplicate events are acknowledged without repeating effects.
+      parameters:
+        - name: Provider-Event-Id
+          in: header
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: Provider-Signature
+          in: header
+          required: true
+          description: Provider signature over the original request bytes.
+          schema: { type: string, minLength: 1 }
+        - name: Provider-Timestamp
+          in: header
+          required: true
+          description: Signed event timestamp used to reject stale replays.
+          schema: { type: string, format: date-time }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderWebhook" }
+      responses:
+        "200":
+          description: Valid event receipt durably recorded or already processed.
+        "400": { $ref: "#/components/responses/MalformedRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+        default: { $ref: "#/components/responses/UnexpectedError" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Service access token issued by Keycloak.
+
+  parameters:
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      description: Identifier of the payment attempt.
+      schema: { type: string, minLength: 1 }
+    RefundId:
+      name: refundId
+      in: path
+      required: true
+      description: Identifier of the refund.
+      schema: { type: string, minLength: 1 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Stable key for one operation, reused only when retrying that same
+        operation. A new capture, void, closure, or refund uses a distinct key.
+      schema: { type: string, format: uuid }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: true
+      description: Originating request ID propagated across asynchronous work.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+
+  schemas:
+    PaymentCreateRequest:
+      type: object
+      properties:
+        orderId: { type: string, minLength: 1 }
+        customerId: { type: string, minLength: 1 }
+        amountInCents: { type: integer, minimum: 1 }
+        currency: { type: string, const: EUR }
+        checkoutDeadline: { type: string, format: date-time }
+      required: [orderId, customerId, amountInCents, currency, checkoutDeadline]
+      additionalProperties: false
+
+    Payment:
+      type: object
+      properties:
+        paymentId: { type: string, minLength: 1 }
+        orderId: { type: string, minLength: 1 }
+        state:
+          type: string
+          enum:
+            [
+              SESSION_PENDING,
+              PENDING,
+              AUTHORIZED,
+              CAPTURE_PENDING,
+              SUCCEEDED,
+              FAILED,
+              CAPTURE_FAILED,
+              VOID_PENDING,
+              VOIDED,
+              CLOSURE_PENDING,
+              CLOSED,
+              CANCELLED,
+              REFUND_PENDING,
+              REFUNDED,
+              REFUND_FAILED,
+            ]
+        amountInCents: { type: integer, minimum: 1 }
+        currency: { type: string, const: EUR }
+        checkoutUrl: { type: [string, "null"], format: uri }
+        checkoutExpiresAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required:
+        [
+          paymentId,
+          orderId,
+          state,
+          amountInCents,
+          currency,
+          checkoutUrl,
+          checkoutExpiresAt,
+          createdAt,
+          updatedAt,
+        ]
+      additionalProperties: false
+
+    Closure:
+      type: object
+      properties:
+        paymentId: { type: string, minLength: 1 }
+        state:
+          type: string
+          enum: [CLOSURE_PENDING, CLOSED, FAILED]
+        updatedAt: { type: string, format: date-time }
+      required: [paymentId, state, updatedAt]
+      additionalProperties: false
+
+    Refund:
+      type: object
+      properties:
+        refundId: { type: string, minLength: 1 }
+        paymentId: { type: string, minLength: 1 }
+        orderId: { type: string, minLength: 1 }
+        state: { type: string, enum: [REFUND_PENDING, REFUNDED, REFUND_FAILED] }
+        amountInCents: { type: integer, minimum: 1 }
+        currency: { type: string, const: EUR }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required:
+        [
+          refundId,
+          paymentId,
+          orderId,
+          state,
+          amountInCents,
+          currency,
+          createdAt,
+          updatedAt,
+        ]
+      additionalProperties: false
+
+    ProviderWebhook:
+      type: object
+      description: Provider-specific signed event payload; validated by the adapter.
+      additionalProperties: true
+
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details.
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference }
+      required: [type, title, status]
+
+  responses:
+    MalformedRequest:
+      description: Malformed request, missing or invalid required headers.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthorized:
+      description: Missing or invalid service token or provider signature.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: The payment, closure, or refund does not exist.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: The operation conflicts with the current payment state.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ValidationFailed:
+      description: Request data is invalid or the idempotency key was reused with different data.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContentTooLarge:
+      description: Request body exceeds the configured size limit.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedMediaType:
+      description: Request media type is not supported.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ServiceUnavailable:
+      description: Service is temporarily unable to accept work.
+      headers:
+        Retry-After:
+          {
+            description: Suggested delay before retrying.,
+            schema: { type: string },
+          }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UnexpectedError:
+      description: Unexpected error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
