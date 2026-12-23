@@ -1,5 +1,5 @@
-# Cache the Rust toolchain and dependency build separately (L26).
-FROM rust:1.94-bookworm AS chef
+# Build the Inventory & Orders service.
+FROM rust:1.94-bookworm AS builder
 WORKDIR /app
 
 # Build static Linux binaries for the current container architecture.
@@ -13,23 +13,6 @@ RUN case "$(uname -m)" in \
         *) echo "Unsupported architecture" >&2; exit 1 ;; \
     esac > /musl-target \
     && rustup target add "$(cat /musl-target)"
-
-RUN cargo install cargo-chef --version 0.1.71 --locked
-
-# Prepare the dependency recipe (L26).
-FROM chef AS planner
-COPY Cargo.toml Cargo.lock ./
-COPY src ./src
-RUN cargo chef prepare --recipe-path recipe.json
-
-# Cache dependencies independently of application source changes (L26).
-FROM chef AS builder
-COPY --from=planner /app/recipe.json ./recipe.json
-
-RUN cargo chef cook \
-    --release \
-    --target "$(cat /musl-target)" \
-    --recipe-path recipe.json
 
 # Embed configuration and migrations.
 # Check SQL against committed metadata (L17, L20).
@@ -47,7 +30,7 @@ RUN cargo build --locked --release \
     && cp "target/$(cat /musl-target)/release/inventory-orders" \
           /app/inventory-orders
 
-# Compile a standalone HTTP probe for the shell-free runtime (L25, L26).
+# Compile a standalone HTTP probe for the shell-free runtime.
 COPY healthcheck.rs ./
 
 RUN rustc --edition=2024 \
@@ -66,7 +49,7 @@ RUN set -eu; \
         fi; \
     done
 
-# Minimal runtime without a shell or C runtime libraries (L26).
+# Minimal runtime without a shell or C runtime libraries.
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 
 WORKDIR /app
@@ -74,7 +57,7 @@ WORKDIR /app
 COPY --from=builder --chown=65532:65532 /app/inventory-orders /app/inventory-orders
 COPY --from=builder --chown=65532:65532 /app/healthcheck /app/healthcheck
 
-# Run the service as an unprivileged user (L26).
+# Run the service as an unprivileged user.
 USER 65532:65532
 
 ENV PORT=8082

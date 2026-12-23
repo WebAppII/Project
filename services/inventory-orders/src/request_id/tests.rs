@@ -1,5 +1,5 @@
 //! Exercise the HTTP contract in memory with Tower's oneshot (L21).
-//! The request header, handler context and response must share one ID (L25).
+//! The request header, handler context and response must share one ID.
 
 use super::{HEADER, RequestContext, with_correlation};
 use axum::{

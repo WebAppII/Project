@@ -47,7 +47,7 @@ fn created(order: OrderId) -> Response {
 }
 
 /// Creates an order from the authenticated customer's hold.
-/// Passes the request ID to the service for the durable payment task (L25).
+/// Passes the request ID to the service for the durable payment task.
 pub(crate) async fn create(
     State(app): State<Arc<App>>,
     Extension(context): Extension<RequestContext>,
@@ -60,9 +60,6 @@ pub(crate) async fn create(
     let hold = HoldId::parse(&request.hold_id)
         .ok_or(Problem::new(&error::HOLD_NOT_FOUND, "Hold not found"))?;
     let order = create_order(&app.db, &customer, &key, hold, &context.request_id).await?;
-    if let Some(redis) = &app.leases {
-        redis.flush(&app.db, hold.number()).await;
-    }
     Ok(created(order))
 }
 

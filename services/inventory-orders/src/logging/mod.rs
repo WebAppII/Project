@@ -1,6 +1,6 @@
-//! Structured application logging and per-module log levels (L25).
+//! Structured application logging and per-module log levels.
 //!
-//! Request spans carry the correlation ID across related log events (L25).
+//! Request spans carry the correlation ID across related log events.
 
 use tracing::Subscriber;
 use tracing_subscriber::{EnvFilter, filter::filter_fn, fmt::MakeWriter, layer::SubscriberExt};
@@ -10,7 +10,7 @@ use tracing_subscriber::{EnvFilter, filter::filter_fn, fmt::MakeWriter, layer::S
 // -----------------------------------------------------------------------------
 
 /// Human-readable logs for development and structured JSON logs
-/// for production (L25).
+/// for production.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogFormat {
     Pretty,
@@ -23,7 +23,7 @@ pub(crate) enum LogFormat {
 
 /// Accepts application events and spans only if every field name is allowed.
 /// This filter cannot inspect values. Keep messages static and exclude
-/// credentials, tokens, request bodies and raw errors from all fields (L25).
+/// credentials, tokens, request bodies and raw errors from all fields.
 fn approved(meta: &tracing::Metadata<'_>) -> bool {
     (meta.target() == "inventory_orders" || meta.target().starts_with("inventory_orders::"))
         && meta.fields().iter().all(|field| {
@@ -48,7 +48,7 @@ fn approved(meta: &tracing::Metadata<'_>) -> bool {
 // Log levels
 // -----------------------------------------------------------------------------
 
-/// Parses a global log level and optional application module overrides (L25).
+/// Parses a global log level and optional application module overrides.
 /// Rejects third-party targets and field matchers.
 pub(crate) fn levels(spec: &str) -> Option<EnvFilter> {
     for directive in spec.split(',') {
@@ -73,7 +73,7 @@ pub(crate) fn levels(spec: &str) -> Option<EnvFilter> {
     }
 
     // Keep correlation spans enabled for HTTP requests and background
-    // tasks even when INFO events are filtered out (L25).
+    // tasks even when INFO events are filtered out.
     let spec = format!("info,{spec},inventory_orders::context=info");
     EnvFilter::try_new(spec).ok()
 }
@@ -103,7 +103,7 @@ where
             Box::new(base.with(layer.pretty())) as Box<dyn Subscriber + Send + Sync>
         }
         LogFormat::Json => {
-            // Preserve the request correlation ID across nested spans (L25).
+            // Preserve the request correlation ID across nested spans.
             Box::new(base.with(layer.json().with_span_list(true)))
         }
     }
@@ -114,7 +114,7 @@ where
 // -----------------------------------------------------------------------------
 
 /// Installs the global subscriber and prevents the default panic hook
-/// from printing potentially sensitive panic payloads (L13, L25).
+/// from printing potentially sensitive panic payloads (L13).
 #[cfg(not(test))]
 pub(crate) fn init(
     format: LogFormat,

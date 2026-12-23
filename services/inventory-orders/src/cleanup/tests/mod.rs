@@ -1,4 +1,4 @@
-//! Scheduled cleanup, cancellation and per-run correlation (L09, L25).
+//! Scheduled cleanup, cancellation and per-run correlation (L09).
 //! Only the successful database operation needs PostgreSQL (L22).
 
 use super::{run_once, spawn};

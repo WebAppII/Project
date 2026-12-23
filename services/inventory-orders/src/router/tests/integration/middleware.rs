@@ -1,4 +1,4 @@
-//! Overload responses and panic correlation (L13, L25).
+//! Overload responses and panic correlation (L13).
 
 #[tokio::test]
 async fn overloaded_requests_return_503_with_retry_after() {

@@ -75,7 +75,7 @@ impl InventoryPrice {
         Money::parse(&self.amount, "EUR").is_some_and(|m| m.cents() <= MAX_UNIT_PRICE_CENTS)
     }
 
-    /// Convert an accepted EUR price to integer cents (L30).
+    /// Convert an accepted EUR price to integer cents.
     pub(crate) fn to_money(&self) -> Option<Money> {
         Money::parse(&self.amount, &self.currency).filter(|m| m.cents() <= MAX_UNIT_PRICE_CENTS)
     }

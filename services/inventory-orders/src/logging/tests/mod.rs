@@ -1,4 +1,4 @@
-//! Tests for structured logging, request correlation and sensitive data (L25).
+//! Tests for structured logging, request correlation and sensitive data.
 //!
 //! Each test captures logs in memory without changing the global subscriber (L21).
 

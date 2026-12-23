@@ -1,4 +1,4 @@
-//! Sales summary aggregation against PostgreSQL (L17, L22, L30).
+//! Sales summary aggregation against PostgreSQL (L17, L22).
 
 use crate::domain::SessionId;
 use crate::sales::service::{SalesScope, SalesSummary, get_sales_summary};
@@ -107,7 +107,7 @@ async fn expired_claims_are_counted_as_free_seats() {
 }
 
 // -----------------------------------------------------------------------------
-// Orders and gross sales (L30)
+// Orders and gross sales
 // -----------------------------------------------------------------------------
 
 #[tokio::test]

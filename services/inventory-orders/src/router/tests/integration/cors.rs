@@ -15,7 +15,6 @@ async fn preflight(origins: Vec<String>, path: &str) -> axum::response::Response
     };
     let state = crate::router::App {
         db: unreachable_database(),
-        leases: None,
         verifier,
     };
     let app = crate::router::router(state, crate::router::Duration::from_secs(5), &cors);

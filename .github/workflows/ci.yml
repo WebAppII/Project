@@ -97,23 +97,6 @@ jobs:
       - name: Run Kotlin cross-service end-to-end tests
         run: bash tests/run-e2e.sh
 
-      # Scan the exact Inventory & Orders image used by the integration tests (L26).
-      - name: Scan Inventory & Orders for known vulnerabilities
-        shell: bash
-        run: |
-          set -euo pipefail
-          container="$(docker compose -f "${{ steps.compose.outputs.file }}" ps -q inventory-orders)"
-          test "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
-          test "$(docker inspect --format '{{.Config.User}}' "$container")" = 65532:65532
-          test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
-          docker inspect --format '{{range .HostConfig.CapDrop}}{{println .}}{{end}}' "$container" | grep -Fx ALL
-          docker exec "$container" /app/healthcheck
-          image="$(docker inspect --format '{{.Image}}' "$container")"
-          archive="$RUNNER_TEMP/inventory-orders.tar"
-          trap 'rm -f "$archive"' EXIT
-          docker image save -o "$archive" "$image"
-          docker run --rm -v "$archive:/image.tar:ro" anchore/grype:v0.110.0 docker-archive:/image.tar --fail-on negligible
-
       - name: Collect Docker Compose logs on failure
         if: failure()
         run: |

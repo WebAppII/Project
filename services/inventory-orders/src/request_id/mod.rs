@@ -1,7 +1,7 @@
-//! HTTP request correlation for Inventory & Orders (L02, L25).
+//! HTTP request correlation for Inventory & Orders (L02).
 //!
 //! The middleware shares one request ID with handlers and the tracing
-//! span, then returns it in the `X-Request-Id` response header (L12, L25).
+//! span, then returns it in the `X-Request-Id` response header (L12).
 
 use axum::Router;
 use axum::{
@@ -32,7 +32,7 @@ pub(crate) struct RequestContext {
 // Correlation ID validation and propagation
 // -----------------------------------------------------------------------------
 
-/// A validated request ID that can be reused without copying other headers (L25).
+/// A validated request ID that can be reused without copying other headers.
 #[derive(Clone)]
 pub(crate) struct CorrelationId(HeaderValue);
 
@@ -114,7 +114,7 @@ async fn context(mut req: Request, next: Next) -> Response {
 }
 
 /// Axum runs the last layer first. Establish correlation before tracing,
-/// authentication and timeouts (L02, L25).
+/// authentication and timeouts (L02).
 pub(crate) fn with_correlation(router: Router) -> Router {
     let trace = TraceLayer::new_for_http()
         .make_span_with(|req: &Request| {

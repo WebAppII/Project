@@ -1,4 +1,4 @@
-//! Generated baskets exercise the production pricing and order conversion code (L21, L30).
+//! Generated baskets exercise the production pricing and order conversion code (L21).
 
 use crate::domain::{CustomerId, Hold, HoldId, HoldState, Order, OrderId, SeatId, SessionId};
 use crate::holds::service::build_hold_items;

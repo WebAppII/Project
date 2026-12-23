@@ -1,4 +1,4 @@
--- Persist full order cancellations and their progress (L19, L20, L30).
+-- Persist full order cancellations and their progress (L19, L20).
 -- Each order accepts at most one cancellation request.
 CREATE TABLE order_cancellations (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -1,4 +1,4 @@
-//! Seat and price preservation when creating an order (L15, L30).
+//! Seat and price preservation when creating an order (L15).
 
 use super::hold;
 use crate::domain::{Order, OrderId};

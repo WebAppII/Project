@@ -1,4 +1,4 @@
-//! EUR parsing and conversion to integer cents (L30).
+//! EUR parsing and conversion to integer cents.
 
 use crate::domain::{Money, money::price};
 

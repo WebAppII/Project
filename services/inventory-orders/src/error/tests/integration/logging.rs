@@ -1,4 +1,4 @@
-//! One correlated error event per rendered 503 response (L13, L25).
+//! One correlated error event per rendered 503 response (L13).
 
 use crate::error::*;
 use axum::{

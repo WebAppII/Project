@@ -28,7 +28,7 @@ pub(crate) async fn create_order(
     }
 
     // Replay the original order ID without creating another payment task
-    // or replacing its correlation ID (L11, L25).
+    // or replacing its correlation ID (L11).
     if let Some((order_id, recorded_hold)) = tx.find_previous_order(customer, key).await? {
         if recorded_hold != hold_id {
             return Err(ServiceError::OrderKeyReused);
@@ -65,7 +65,7 @@ pub(crate) async fn create_order(
         .await?;
     tx.commit().await?;
 
-    // Emit only for a committed creation, never for a replay (L11, L25).
+    // Emit only for a committed creation, never for a replay (L11).
     tracing::info!(event = "order_created", order_id = %order_id, "Creation committed");
     Ok(order_id)
 }

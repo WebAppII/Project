@@ -38,7 +38,7 @@ pub(crate) trait CancellationTransactions {
 /// Persistence operations performed within one PostgreSQL transaction.
 ///
 /// External payment and ticket operations are coordinated separately
-/// by the cancellation saga (L30).
+/// by the cancellation saga.
 pub(crate) trait CancellationTransaction {
     /// Reject concurrent requests using the same caller and key.
     async fn try_lock_request(
@@ -99,7 +99,7 @@ pub(crate) trait CancellationTransaction {
 }
 
 // -----------------------------------------------------------------------------
-// Ticketing coordination (L15, L30)
+// Ticketing coordination (L15)
 // -----------------------------------------------------------------------------
 
 /// A definitive result bound to the order that Ticketing checked.

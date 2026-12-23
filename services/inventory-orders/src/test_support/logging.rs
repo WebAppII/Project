@@ -1,4 +1,4 @@
-//! Captures logs in memory and isolates tracing across parallel tests (L21, L25).
+//! Captures logs in memory and isolates tracing across parallel tests (L21).
 
 use std::sync::{Arc, Mutex};
 

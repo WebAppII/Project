@@ -1,4 +1,4 @@
-//! Check the local HTTP endpoint from the distroless runtime (L25, L26).
+//! Check the local HTTP endpoint from the distroless runtime.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};

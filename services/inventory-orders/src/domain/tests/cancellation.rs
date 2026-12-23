@@ -1,4 +1,4 @@
-//! Cancellation eligibility and initial state (L16, L21, L30).
+//! Cancellation eligibility and initial state (L16, L21).
 
 use crate::domain::{
     Cancellation, CancellationId, CancellationState, OrderId, within_cancellation_window,

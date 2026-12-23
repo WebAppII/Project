@@ -1,9 +1,9 @@
-//! EUR amounts use decimal strings on the wire and integer cents for calculations (L30).
+//! EUR amounts use decimal strings on the wire and integer cents for calculations.
 
 use serde::{Deserialize, Serialize};
 
 /// Parses a EUR amount into integer cents with overflow checks.
-/// Using integer minor units avoids floating-point rounding errors (L30).
+/// Using integer minor units avoids floating-point rounding errors.
 pub(super) fn price(amount: &str, currency: &str) -> Option<u64> {
     if currency != "EUR" {
         return None;
@@ -25,7 +25,7 @@ pub(super) fn price(amount: &str, currency: &str) -> Option<u64> {
         .checked_add(cents.parse().ok()?)
 }
 
-/// The current API supports EUR only. Integer cents keep arithmetic exact (L30).
+/// The current API supports EUR only. Integer cents keep arithmetic exact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Currency {
     Eur,
