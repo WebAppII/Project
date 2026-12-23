@@ -3,6 +3,7 @@
 use super::Hold;
 use serde_json::json;
 
+mod cancellation;
 mod hold;
 mod identifiers;
 mod money;

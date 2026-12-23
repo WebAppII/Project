@@ -4,12 +4,14 @@
 //! `HoldState` controls whether a hold can be converted into an order.
 //! Holds and orders are serialized for API responses and stored snapshots.
 
+mod cancellation;
 mod hold;
 mod identifiers;
 mod money;
 mod order;
 mod transition;
 
+pub(crate) use cancellation::*;
 pub(crate) use hold::*;
 pub(crate) use identifiers::*;
 pub(crate) use money::Money;

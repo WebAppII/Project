@@ -1,6 +1,6 @@
 //! Public identifiers and idempotency key normalization (L11, L16).
 
-use crate::domain::{CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
+use crate::domain::{CancellationId, CustomerId, HoldId, OrderId, RequestKey, SeatId, SessionId};
 use serde_json::json;
 
 #[test]
@@ -12,6 +12,35 @@ fn numbered_identifiers_parse_and_print_their_public_form() {
         assert_eq!(HoldId::parse(invalid), None, "{invalid}");
     }
     assert!(serde_json::from_value::<HoldId>(json!("ord_1")).is_err());
+}
+
+#[test]
+fn cancellation_identifiers_preserve_their_public_form() {
+    let id = CancellationId::new(42).unwrap();
+
+    assert_eq!(id.number(), 42);
+    assert_eq!(id.to_string(), "can_42");
+    assert_eq!(CancellationId::parse("can_42"), Some(id));
+
+    assert_eq!(serde_json::to_value(id).unwrap(), json!("can_42"));
+    assert_eq!(
+        serde_json::from_value::<CancellationId>(json!("can_42")).unwrap(),
+        id
+    );
+}
+
+#[test]
+fn invalid_cancellation_identifiers_are_rejected() {
+    assert!(CancellationId::new(0).is_none());
+    assert!(CancellationId::new(-1).is_none());
+
+    for invalid in [
+        "", "42", "can_", "can_0", "can_01", "can_-1", "can_x", "CAN_1", "ord_1", "hold_1",
+    ] {
+        assert_eq!(CancellationId::parse(invalid), None, "{invalid}");
+
+        assert!(serde_json::from_value::<CancellationId>(json!(invalid)).is_err());
+    }
 }
 
 #[test]

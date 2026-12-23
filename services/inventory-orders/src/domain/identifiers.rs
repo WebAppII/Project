@@ -142,3 +142,8 @@ numbered_id!(
     OrderId,
     "ord"
 );
+numbered_id!(
+    /// A cancellation, published as `can_<n>`.
+    CancellationId,
+    "can"
+);
