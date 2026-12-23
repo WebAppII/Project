@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Payments API
-  version: 0.2.0
+  version: 0.1.0
   description: |-
     Inventory & Orders orchestrates the saga. Payments owns payment attempts, provider references and refunds.
     Hosted checkout authorises the amount. Only after order confirmation does Inventory & Orders request capture.
@@ -12,24 +12,24 @@ info:
     Unknown outcomes remain unresolved until reconciled with the provider. A deadline alone never releases seats.
     Errors use RFC 9457 Problem Details. X-API-Version defaults to 1.0 independently of the document version.
 servers:
-- url: http://localhost:8083
-  description: Spring
+  - url: http://localhost:8083
+    description: Spring
 security:
-- bearerAuth: []
+  - bearerAuth: []
 tags:
-- name: Payments
-  description: Creation and status checks for payment attempts.
-- name: Checkout Closure
-  description: Requests to close checkout sessions and checks for any resulting charge.
-- name: Refunds
-  description: Read the progress of full refunds requested through the broker.
-- name: Webhooks
-  description: Signed payment updates received from the payment provider.
+  - name: Payments
+    description: Creation and status checks for payment attempts.
+  - name: Checkout Closure
+    description: Requests to close checkout sessions and checks for any resulting charge.
+  - name: Refunds
+    description: Read the progress of full refunds requested through the broker.
+  - name: Webhooks
+    description: Signed payment updates received from the payment provider.
 paths:
   "/payments":
     post:
       tags:
-      - Payments
+        - Payments
       operationId: createPayment
       summary: Create a payment attempt
       description: >-
@@ -43,9 +43,9 @@ paths:
         marking the attempt as FAILED. Hosted checkout only authorises funds. Capture follows order
         confirmation via CaptureRequested. A timeout alone never establishes failure.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/IdempotencyKey"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/IdempotencyKey"
+        - "$ref": "#/components/parameters/RequestId"
       requestBody:
         required: true
         content:
@@ -55,11 +55,11 @@ paths:
             example:
               orderId: ord_1
               customerId: usr_anna
-              checkoutDeadline: '2027-07-10T20:20:00+02:00'
+              checkoutDeadline: "2027-07-10T20:20:00+02:00"
               amountInCents: 1600
               currency: EUR
       responses:
-        '201':
+        "201":
           description: Payment attempt created. Checkout setup is pending.
           headers:
             Location:
@@ -81,23 +81,23 @@ paths:
                 paymentId: pay_1
                 orderId: ord_1
                 customerId: usr_anna
-                checkoutDeadline: '2027-07-10T20:20:00+02:00'
+                checkoutDeadline: "2027-07-10T20:20:00+02:00"
                 state: SESSION_PENDING
                 providerSessionId: null
                 providerTransactionId: null
                 checkoutUrl: null
                 checkoutExpiresAt: null
-                createdAt: '2027-07-10T20:05:02+02:00'
-                updatedAt: '2027-07-10T20:05:02+02:00'
+                createdAt: "2027-07-10T20:05:02+02:00"
+                updatedAt: "2027-07-10T20:05:02+02:00"
                 amountInCents: 1600
                 currency: EUR
-        '400':
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '409':
+        "409":
           description: >-
             A payment already exists for the order, the resource state prevents the operation, or
             a request with the same key is still in progress.
@@ -112,15 +112,15 @@ paths:
             application/problem+json:
               schema:
                 "$ref": "#/components/schemas/Problem"
-        '415':
+        "415":
           "$ref": "#/components/responses/UnsupportedMediaType"
-        '422':
+        "422":
           "$ref": "#/components/responses/ValidationFailed"
         default:
           "$ref": "#/components/responses/UnexpectedError"
     get:
       tags:
-      - Payments
+        - Payments
       operationId: findPaymentByOrder
       summary: Find a payment by order
       description: >-
@@ -128,11 +128,11 @@ paths:
         404 if no payment exists for that order. This operation retrieves an existing payment for
         the specified order.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/OrderId"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/OrderId"
+        - "$ref": "#/components/parameters/RequestId"
       responses:
-        '200':
+        "200":
           description: The current payment details for the order.
           headers:
             Cache-Control:
@@ -149,32 +149,32 @@ paths:
                 paymentId: pay_1
                 orderId: ord_1
                 customerId: usr_anna
-                checkoutDeadline: '2027-07-10T20:20:00+02:00'
+                checkoutDeadline: "2027-07-10T20:20:00+02:00"
                 state: SESSION_PENDING
                 providerSessionId: null
                 providerTransactionId: null
                 checkoutUrl: null
                 checkoutExpiresAt: null
-                createdAt: '2027-07-10T20:05:02+02:00'
-                updatedAt: '2027-07-10T20:05:02+02:00'
+                createdAt: "2027-07-10T20:05:02+02:00"
+                updatedAt: "2027-07-10T20:05:02+02:00"
                 amountInCents: 1600
                 currency: EUR
-        '400':
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '404':
+        "404":
           "$ref": "#/components/responses/NotFound"
-        '422':
+        "422":
           "$ref": "#/components/responses/ValidationFailed"
         default:
           "$ref": "#/components/responses/UnexpectedError"
   "/payments/{paymentId}":
     get:
       tags:
-      - Payments
+        - Payments
       operationId: getPayment
       summary: Get payment and checkout status
       description: >-
@@ -184,11 +184,11 @@ paths:
         open. AUTHORIZED funds are not captured. SUCCEEDED requires verified capture. Reconcile unresolved
         provider operations with bounded retries.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/PaymentId"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/PaymentId"
+        - "$ref": "#/components/parameters/RequestId"
       responses:
-        '200':
+        "200":
           description: The current payment state and checkout details.
           headers:
             Cache-Control:
@@ -205,30 +205,30 @@ paths:
                 paymentId: pay_1
                 orderId: ord_1
                 customerId: usr_anna
-                checkoutDeadline: '2027-07-10T20:20:00+02:00'
+                checkoutDeadline: "2027-07-10T20:20:00+02:00"
                 state: PENDING
                 providerSessionId: ps_1
                 providerTransactionId: null
                 checkoutUrl: https://checkout.example.com/sessions/ps_1
-                checkoutExpiresAt: '2027-07-10T20:20:00+02:00'
-                createdAt: '2027-07-10T20:05:02+02:00'
-                updatedAt: '2027-07-10T20:05:10+02:00'
+                checkoutExpiresAt: "2027-07-10T20:20:00+02:00"
+                createdAt: "2027-07-10T20:05:02+02:00"
+                updatedAt: "2027-07-10T20:05:10+02:00"
                 amountInCents: 1600
                 currency: EUR
-        '400':
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '404':
+        "404":
           "$ref": "#/components/responses/NotFound"
         default:
           "$ref": "#/components/responses/UnexpectedError"
   "/payments/{paymentId}/closure":
     post:
       tags:
-      - Checkout Closure
+        - Checkout Closure
       operationId: requestCheckoutClosure
       summary: Request checkout closure
       description: >-
@@ -241,10 +241,10 @@ paths:
         no charge occurred. A live authorisation must be voided or verified expired before releasing
         seats.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/PaymentId"
-      - "$ref": "#/components/parameters/IdempotencyKey"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/PaymentId"
+        - "$ref": "#/components/parameters/IdempotencyKey"
+        - "$ref": "#/components/parameters/RequestId"
       requestBody:
         required: true
         content:
@@ -252,7 +252,7 @@ paths:
             schema:
               "$ref": "#/components/schemas/CheckoutCloseRequest"
       responses:
-        '202':
+        "202":
           description: Checkout closure accepted. Consult the URI in Location for progress.
           headers:
             Location:
@@ -274,26 +274,26 @@ paths:
                 closureId: clo_1
                 paymentId: pay_1
                 state: REQUESTED
-                createdAt: '2027-07-10T20:20:00+02:00'
-        '400':
+                createdAt: "2027-07-10T20:20:00+02:00"
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '404':
+        "404":
           "$ref": "#/components/responses/NotFound"
-        '409':
+        "409":
           "$ref": "#/components/responses/Conflict"
-        '415':
+        "415":
           "$ref": "#/components/responses/UnsupportedMediaType"
-        '422':
+        "422":
           "$ref": "#/components/responses/ValidationFailed"
         default:
           "$ref": "#/components/responses/UnexpectedError"
     get:
       tags:
-      - Checkout Closure
+        - Checkout Closure
       operationId: getCheckoutClosure
       summary: Get checkout closure status
       description: >-
@@ -304,11 +304,11 @@ paths:
         a charge has not been established by that result. Returns 404 if the payment or its closure
         request does not exist. CLOSED_WITHOUT_CHARGE requires that no live authorisation remains.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/PaymentId"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/PaymentId"
+        - "$ref": "#/components/parameters/RequestId"
       responses:
-        '200':
+        "200":
           description: The current checkout closure state.
           headers:
             Cache-Control:
@@ -325,21 +325,21 @@ paths:
                 closureId: clo_1
                 paymentId: pay_1
                 state: VERIFYING
-                createdAt: '2027-07-10T20:20:00+02:00'
-        '400':
+                createdAt: "2027-07-10T20:20:00+02:00"
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '404':
+        "404":
           "$ref": "#/components/responses/NotFound"
         default:
           "$ref": "#/components/responses/UnexpectedError"
   "/refunds/{refundId}":
     get:
       tags:
-      - Refunds
+        - Refunds
       operationId: getRefund
       summary: Get refund status
       description: >-
@@ -350,11 +350,11 @@ paths:
         the broker to notify Inventory & Orders. RefundRequested creates or recovers one full refund
         per captured payment. A timeout leaves the refund pending until reconciliation.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - "$ref": "#/components/parameters/RefundId"
-      - "$ref": "#/components/parameters/RequestId"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - "$ref": "#/components/parameters/RefundId"
+        - "$ref": "#/components/parameters/RequestId"
       responses:
-        '200':
+        "200":
           description: The current refund details.
           headers:
             Cache-Control:
@@ -374,24 +374,24 @@ paths:
                 reason: Order cancellation requested by the customer.
                 state: PENDING
                 providerRefundId: pr_1
-                createdAt: '2027-07-09T20:00:00+02:00'
-                updatedAt: '2027-07-09T20:01:00+02:00'
+                createdAt: "2027-07-09T20:00:00+02:00"
+                updatedAt: "2027-07-09T20:01:00+02:00"
                 amountInCents: 1600
                 currency: EUR
-        '400':
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '403':
+        "403":
           "$ref": "#/components/responses/Forbidden"
-        '404':
+        "404":
           "$ref": "#/components/responses/NotFound"
         default:
           "$ref": "#/components/responses/UnexpectedError"
   "/webhooks/payment-provider":
     post:
       tags:
-      - Webhooks
+        - Webhooks
       operationId: receivePaymentProviderWebhook
       summary: Receive a signed provider webhook
       description: >-
@@ -406,14 +406,14 @@ paths:
         and eventId. Retain unmatched or out-of-order facts for reconciliation. Recover the original
         correlation ID from the payment for downstream work.
       parameters:
-      - "$ref": "#/components/parameters/ApiVersion"
-      - name: X-Provider-Timestamp
-        in: header
-        required: true
-        description: Unix timestamp in seconds included in the webhook signature calculation.
-        schema:
-          type: string
-          pattern: "^[0-9]{10,}$"
+        - "$ref": "#/components/parameters/ApiVersion"
+        - name: X-Provider-Timestamp
+          in: header
+          required: true
+          description: Unix timestamp in seconds included in the webhook signature calculation.
+          schema:
+            type: string
+            pattern: "^[0-9]{10,}$"
       requestBody:
         required: true
         content:
@@ -421,7 +421,7 @@ paths:
             schema:
               "$ref": "#/components/schemas/ProviderWebhookRequest"
       responses:
-        '200':
+        "200":
           description: Webhook receipt recorded or already known.
           headers:
             Cache-Control:
@@ -436,20 +436,20 @@ paths:
                 "$ref": "#/components/schemas/WebhookAcknowledgement"
               example:
                 received: true
-        '400':
+        "400":
           "$ref": "#/components/responses/MalformedRequest"
-        '401':
+        "401":
           "$ref": "#/components/responses/Unauthorized"
-        '415':
+        "415":
           "$ref": "#/components/responses/UnsupportedMediaType"
-        '422':
+        "422":
           "$ref": "#/components/responses/ValidationFailed"
-        '503':
+        "503":
           "$ref": "#/components/responses/ServiceUnavailable"
         default:
           "$ref": "#/components/responses/UnexpectedError"
       security:
-      - providerSignature: []
+        - providerSignature: []
 components:
   securitySchemes:
     bearerAuth:
@@ -473,8 +473,8 @@ components:
       schema:
         type: string
         enum:
-        - '1.0'
-        default: '1.0'
+          - "1.0"
+        default: "1.0"
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -531,13 +531,13 @@ components:
           type: string
           pattern: "^(0|[1-9][0-9]*)\\.[0-9]{2}$"
           examples:
-          - '24.00'
+            - "24.00"
         currency:
           type: string
           const: EUR
       required:
-      - amount
-      - currency
+        - amount
+        - currency
       additionalProperties: false
     FieldError:
       type: object
@@ -550,9 +550,9 @@ components:
         detail:
           type: string
       required:
-      - field
-      - code
-      - detail
+        - field
+        - code
+        - detail
     Problem:
       type: object
       description: RFC 9457 Problem Details with a stable code and optional field errors.
@@ -584,11 +584,11 @@ components:
           pattern: "^[A-Za-z0-9._-]+$"
           description: Matches the response X-Request-Id when present.
       required:
-      - type
-      - title
-      - status
-      - code
-      - instance
+        - type
+        - title
+        - status
+        - code
+        - instance
     PaymentCreateRequest:
       type: object
       description: >-
@@ -611,13 +611,13 @@ components:
         currency:
           type: string
           enum:
-          - EUR
+            - EUR
       required:
-      - orderId
-      - customerId
-      - amountInCents
-      - currency
-      - checkoutDeadline
+        - orderId
+        - customerId
+        - amountInCents
+        - currency
+        - checkoutDeadline
       additionalProperties: false
     Payment:
       type: object
@@ -644,40 +644,40 @@ components:
         state:
           type: string
           enum:
-          - SESSION_PENDING
-          - PENDING
-          - SUCCEEDED
-          - FAILED
-          - CANCELLED
-          - REFUND_PENDING
-          - REFUNDED
-          - REFUND_FAILED
-          - AUTHORIZED
-          - CAPTURE_PENDING
-          - CAPTURE_FAILED
-          - VOID_PENDING
-          - VOIDED
-          - CLOSURE_PENDING
-          - CLOSED
+            - SESSION_PENDING
+            - PENDING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+            - REFUND_PENDING
+            - REFUNDED
+            - REFUND_FAILED
+            - AUTHORIZED
+            - CAPTURE_PENDING
+            - CAPTURE_FAILED
+            - VOID_PENDING
+            - VOIDED
+            - CLOSURE_PENDING
+            - CLOSED
         providerSessionId:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           minLength: 1
         providerTransactionId:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           minLength: 1
         checkoutUrl:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           format: uri
         checkoutExpiresAt:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           format: date-time
         createdAt:
           type: string
@@ -692,21 +692,21 @@ components:
         currency:
           type: string
           enum:
-          - EUR
+            - EUR
       required:
-      - paymentId
-      - orderId
-      - customerId
-      - amountInCents
-      - currency
-      - checkoutDeadline
-      - state
-      - providerSessionId
-      - providerTransactionId
-      - checkoutUrl
-      - checkoutExpiresAt
-      - createdAt
-      - updatedAt
+        - paymentId
+        - orderId
+        - customerId
+        - amountInCents
+        - currency
+        - checkoutDeadline
+        - state
+        - providerSessionId
+        - providerTransactionId
+        - checkoutUrl
+        - checkoutExpiresAt
+        - createdAt
+        - updatedAt
     CheckoutCloseRequest:
       type: object
       description: Reason for requesting closure of a checkout session.
@@ -714,10 +714,10 @@ components:
         reason:
           type: string
           enum:
-          - CHECKOUT_EXPIRED
-          - ORDER_CANCELLED
+            - CHECKOUT_EXPIRED
+            - ORDER_CANCELLED
       required:
-      - reason
+        - reason
       additionalProperties: false
     CheckoutClosure:
       type: object
@@ -736,19 +736,19 @@ components:
         state:
           type: string
           enum:
-          - REQUESTED
-          - VERIFYING
-          - CLOSED_WITHOUT_CHARGE
-          - PAYMENT_SUCCEEDED
-          - FAILED
+            - REQUESTED
+            - VERIFYING
+            - CLOSED_WITHOUT_CHARGE
+            - PAYMENT_SUCCEEDED
+            - FAILED
         createdAt:
           type: string
           format: date-time
       required:
-      - closureId
-      - paymentId
-      - state
-      - createdAt
+        - closureId
+        - paymentId
+        - state
+        - createdAt
     Refund:
       type: object
       description: >-
@@ -771,14 +771,14 @@ components:
         state:
           type: string
           enum:
-          - REQUESTED
-          - PENDING
-          - SUCCEEDED
-          - FAILED
+            - REQUESTED
+            - PENDING
+            - SUCCEEDED
+            - FAILED
         providerRefundId:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           minLength: 1
         createdAt:
           type: string
@@ -793,18 +793,18 @@ components:
         currency:
           type: string
           enum:
-          - EUR
+            - EUR
       required:
-      - refundId
-      - paymentId
-      - orderId
-      - amountInCents
-      - currency
-      - reason
-      - state
-      - providerRefundId
-      - createdAt
-      - updatedAt
+        - refundId
+        - paymentId
+        - orderId
+        - amountInCents
+        - currency
+        - reason
+        - state
+        - providerRefundId
+        - createdAt
+        - updatedAt
     ProviderWebhookRequest:
       type: object
       description: >-
@@ -818,17 +818,17 @@ components:
         eventType:
           type: string
           enum:
-          - PAYMENT_PENDING
-          - PAYMENT_SUCCEEDED
-          - PAYMENT_FAILED
-          - PAYMENT_CANCELLED
-          - REFUND_PENDING
-          - REFUND_SUCCEEDED
-          - REFUND_FAILED
-          - PAYMENT_AUTHORIZED
-          - PAYMENT_CAPTURED
-          - PAYMENT_CAPTURE_FAILED
-          - PAYMENT_VOIDED
+            - PAYMENT_PENDING
+            - PAYMENT_SUCCEEDED
+            - PAYMENT_FAILED
+            - PAYMENT_CANCELLED
+            - REFUND_PENDING
+            - REFUND_SUCCEEDED
+            - REFUND_FAILED
+            - PAYMENT_AUTHORIZED
+            - PAYMENT_CAPTURED
+            - PAYMENT_CAPTURE_FAILED
+            - PAYMENT_VOIDED
         occurredAt:
           type: string
           format: date-time
@@ -837,13 +837,13 @@ components:
           minLength: 1
         providerTransactionId:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           minLength: 1
         providerRefundId:
           type:
-          - string
-          - 'null'
+            - string
+            - "null"
           minLength: 1
         orderId:
           type: string
@@ -851,14 +851,14 @@ components:
         amount:
           "$ref": "#/components/schemas/Money"
       required:
-      - eventId
-      - eventType
-      - occurredAt
-      - providerSessionId
-      - providerTransactionId
-      - providerRefundId
-      - orderId
-      - amount
+        - eventId
+        - eventType
+        - occurredAt
+        - providerSessionId
+        - providerTransactionId
+        - providerRefundId
+        - orderId
+        - amount
       additionalProperties: false
     WebhookAcknowledgement:
       type: object
@@ -870,7 +870,7 @@ components:
           type: boolean
           const: true
       required:
-      - received
+        - received
   responses:
     MalformedRequest:
       description: The request cannot be read, a header is malformed or the API version is unsupported.
@@ -931,7 +931,8 @@ components:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
     ValidationFailed:
-      description: Request values or references are invalid, or an idempotency key was reused with
+      description:
+        Request values or references are invalid, or an idempotency key was reused with
         different data.
       content:
         application/problem+json:
