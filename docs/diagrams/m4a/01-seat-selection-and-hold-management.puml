@@ -1,0 +1,126 @@
+@startuml
+scale max 2000 width
+hide footbox
+autonumber
+title Hold and checkout\n<color:#004DFF>M4a proposal in blue</color>  /  M2 in black
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam maxMessageSize 95
+skinparam ParticipantBackgroundColor #EAF1F8
+skinparam ParticipantBorderColor #194678
+skinparam ParticipantFontColor #194678
+skinparam NoteBackgroundColor #F4F4F4
+skinparam NoteBorderColor #A0A0A0
+skinparam NoteFontColor #222222
+
+actor "Customer" as C #F0F0F0
+participant "Customer SPA" as SPA #F0F0F0
+participant "Catalogue" as CAT
+participant "Inventory & Orders" as IO
+
+note over SPA,IO
+<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
+<color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
+end note
+
+note over SPA,IO
+Creating a hold requires Keycloak authentication.
+Protected operations verify JWTs and permissions.
+end note
+
+note over CAT,IO
+Published session inventory and prices are synchronised.
+Holds require READY inventory and an open sales window.
+end note
+
+C->SPA: Browse events
+SPA->CAT: GET /events
+CAT-->SPA: Published events
+
+C->SPA: Select event
+SPA->CAT: GET /events/{eventId}/sessions
+CAT-->SPA: Paginated sessions (venueId, planId)
+
+C->SPA: Select session
+SPA->IO: GET /sessions/{sessionId}/seats
+IO-->SPA: Seat availability and prices
+
+C->SPA: Select seats
+SPA->IO: POST /sessions/{sessionId}/holds\nseatIds + Idempotency-Key
+IO->IO: Check request key, fingerprint and permissions
+
+alt Completed request with same key and fingerprint
+    IO-->SPA: Replay stored response
+else Key reused with different request data
+    IO-->SPA: 422 application/problem+json
+else Request with same key still in progress
+    IO-->SPA: 409 application/problem+json
+else New request
+    IO->IO: Begin transaction and lock seats in sorted order\nCheck sales window, availability and customer limits
+
+    alt Validation failure or seat conflict
+        IO->IO: Roll back transaction
+        IO-->SPA: 4xx application/problem+json\n409 for seat conflict
+    else Seats available
+        IO-[#004DFF]>IO: <color:#004DFF>Reserve all seats and create ACTIVE hold</color>\n<color:#004DFF>Set expiresAt to creation time plus 600 seconds</color>\n<color:#004DFF>Save replay response and HoldCreated outbox row atomically</color>
+        IO-->SPA: 201 Created + Location\nholdId, items, total, expiresAt
+    end
+end
+
+opt Customer has an active hold
+    SPA-->C: Show purchase summary and hold expiry
+
+    alt Hold expires before checkout
+        IO-[#004DFF]>IO: <color:#004DFF>Enforce TTL on access even before cleanup (L29)</color>\n<color:#004DFF>Expire only ACTIVE holds, never order claims</color>\n<color:#004DFF>Record expiry and outbox event atomically</color>
+        SPA->IO: GET /holds/{holdId}
+        IO-->SPA: 200 OK — hold state EXPIRED
+        SPA-->C: Request a new selection
+
+    else Customer releases the hold
+        C->SPA: Release reserved seats
+        SPA->IO: DELETE /holds/{holdId}
+        IO-[#004DFF]>IO: <color:#004DFF>Mark ACTIVE hold RELEASED and free seats with an outbox event atomically</color>
+        IO-->SPA: 204 No Content
+
+    else Customer requests checkout
+        C->SPA: Confirm purchase
+        SPA->IO: POST /orders\nholdId and Idempotency-Key
+        IO->IO: Check request key and fingerprint
+
+        alt Completed request with same key and fingerprint
+            IO-->SPA: Replay stored response with orderId
+        else Key reused with different request data
+            IO-->SPA: 422 application/problem+json
+        else Request with same key still in progress
+            IO-->SPA: 409 application/problem+json
+        else New checkout request
+            IO-[#004DFF]>IO: <color:#004DFF>Begin transaction and lock hold and seats</color>\n<color:#004DFF>Check hold ownership, expiry and state under lock</color>\n<color:#004DFF>Enforce unique seat claim per session and seat (L19)</color>
+
+            alt Hold cannot be checked out
+                IO->IO: Roll back transaction
+                IO-->SPA: 409 application/problem+json
+            else Hold valid
+                IO-[#004DFF]>IO: <color:#004DFF>Create PENDING_PAYMENT order and fixed-price items</color>\n<color:#004DFF>Mark hold CONVERTED and transfer seat claims to order</color>\n<color:#004DFF>Persist saga deadline, StartPayment outbox task and 201 response</color>\n<color:#004DFF>Store orderId, correlation ID and immutable total in EUR cents</color>\n<color:#004DFF>Commit transaction</color>
+                IO-->SPA: 201 Created and Location: /orders/{orderId}\norderId and initial PENDING_PAYMENT state
+            end
+        end
+    end
+end
+
+note right of IO
+Seat claims are unique per session and seat.
+Checkout and expiry use the same locking discipline.
+Once converted, the original hold expiry
+does not release order seats.
+end note
+
+note over SPA,IO
+If checkout succeeds, payment-session creation is next.
+The order and its seat claims are already saved.
+end note
+
+@enduml

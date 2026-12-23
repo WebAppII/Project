@@ -1,0 +1,104 @@
+@startuml
+scale max 2000 width
+hide footbox
+autonumber
+title Payment session\n<color:#004DFF>M4a proposal in blue</color>  /  M2 in black
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam maxMessageSize 95
+skinparam ParticipantBackgroundColor #EAF1F8
+skinparam ParticipantBorderColor #194678
+skinparam ParticipantFontColor #194678
+skinparam NoteBackgroundColor #F4F4F4
+skinparam NoteBorderColor #A0A0A0
+skinparam NoteFontColor #222222
+
+participant "Inventory & Orders" as IO
+participant "Payments" as PAY
+participant "Payment Provider" as PSP #F0F0F0
+
+note over IO,PSP
+<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
+<color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
+end note
+
+note over IO,PAY
+Order has been created with PENDING_PAYMENT status.
+<color:#004DFF>Inventory & Orders orchestrates the saga from persisted order state (L30).</color>
+<color:#004DFF>Each wait has a deadline. Recover expired leases after a crash.</color>
+No database transaction spans an external call.
+end note
+
+loop While session creation is pending and order is eligible
+    IO->IO: Claim StartPayment work with a recoverable lease\nCommit claim before calling Payments
+
+    IO-[#004DFF]>PAY: <color:#004DFF>POST /payments with timeout</color>\n<color:#004DFF>Body: orderId, customerId, amount in EUR cents, checkoutDeadline</color>\n<color:#004DFF>X-Request-Id from StartPayment</color>\n<color:#004DFF>Header: Idempotency-Key</color>
+
+    PAY-[#004DFF]>PAY: <color:#004DFF>Create or retrieve payment attempt</color>\n<color:#004DFF>Persist order link, correlation ID and provider work in the outbox</color>\n<color:#004DFF>Commit before contacting the provider</color>
+
+    alt Initial response received
+        PAY-->IO: 201 Created and Location: /payments/{paymentId}\npaymentId and initial SESSION_PENDING state
+    else Initial response lost
+        IO->IO: Reschedule durable work with the same key
+        opt Recover paymentId using the order reference
+            IO->PAY: GET /payments?orderId={orderId}
+            PAY-->IO: 200 OK — existing payment, if found
+        end
+    end
+
+    PAY-[#004DFF]>PSP: <color:#004DFF>Create or retrieve hosted checkout for authorisation only</color>\n<color:#004DFF>Manual capture after order confirmation (L30)</color>\n<color:#004DFF>Stable provider idempotency key and timeout</color>
+
+    alt Checkout session available
+        PSP-->PAY: Session reference, checkout URL and expiry
+
+        PAY-[#004DFF]>PAY: <color:#004DFF>Persist provider references and transition outbox event</color>\n<color:#004DFF>Set PENDING unless a newer verified state exists</color>
+
+        opt Inventory & Orders knows the paymentId
+            IO->PAY: GET /payments/{paymentId}\nPoll with timeout and bounded backoff
+            PAY-->IO: Current payment state and checkout URL
+
+            IO->IO: Save checkout information and complete work\nPreserve any newer order state
+        end
+
+    else Definitive creation failure without charge
+        PSP-->PAY: Definitive failure
+
+        PAY->PAY: Atomically set FAILED if transition is valid\nRecord terminal outcome in outbox
+
+        opt Inventory & Orders knows the paymentId
+            IO->PAY: GET /payments/{paymentId}
+            PAY-->IO: Current payment state
+
+            IO->IO: Complete session-creation work
+        end
+
+    else Timeout or interrupted operation
+        IO->IO: Reschedule durable work with the same key
+        PAY->PAY: Resume provider work and reconcile unknown outcomes
+    end
+end
+
+note over IO,PSP
+Unknown outcomes must not be interpreted as payment failures.
+<color:#004DFF>Reuse the same key for each retry of the same operation.</color>
+<color:#004DFF>At the deadline reconcile before releasing seats (diagram 4).</color>
+<color:#004DFF>Log provider references with the correlation ID, never card data.</color>
+Seats remain reserved while the payment outcome is unknown.
+end note
+
+note right of PAY
+Provider interaction is recoverable.
+Payment attempts and external references
+are persisted by the Payments service.
+end note
+
+note over IO,PAY
+The next stage is payment outcome processing.
+Verified payment outcomes are delivered asynchronously.
+end note
+
+@enduml

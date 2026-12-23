@@ -1,0 +1,173 @@
+@startuml
+scale max 2000 width
+hide footbox
+autonumber
+title Authorisation, capture and fulfilment\n<color:#004DFF>M4a proposal in blue</color>  /  M2 in black
+
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam maxMessageSize 95
+skinparam ParticipantBackgroundColor #EAF1F8
+skinparam ParticipantBorderColor #194678
+skinparam ParticipantFontColor #194678
+skinparam NoteBackgroundColor #F4F4F4
+skinparam NoteBorderColor #A0A0A0
+skinparam NoteFontColor #222222
+
+actor "Customer" as C #F0F0F0
+participant "Customer SPA" as SPA #F0F0F0
+participant "Payments" as PAY
+participant "Payment Provider" as PSP #F0F0F0
+participant "Message Broker" as B #F0F0F0
+participant "Inventory & Orders" as IO
+participant "Ticketing" as T
+participant "Notifications" as N
+
+note over PAY,IO
+<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
+<color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
+end note
+
+note over PAY,IO
+Payment attempt and order already exist.
+Payment outcome processing is asynchronous.
+Messages can be delivered more than once.
+end note
+
+par Payment outcome verification
+    loop <color:#004DFF>Until authorisation or definitive rejection is recorded</color>
+        alt Provider webhook received
+            PSP->PAY: POST /webhooks/payment-provider\nSigned payment webhook
+            PAY-[#004DFF]>PAY: <color:#004DFF>Verify signature over raw bytes and check timestamp</color>\n<color:#004DFF>Recover original correlation ID from the payment reference</color>
+
+            alt Invalid webhook
+                PAY-->PSP: Reject webhook without changing state
+            else Valid webhook
+                PAY-[#004DFF]>PAY: <color:#004DFF>Commit inbox receipt keyed by provider and eventId</color>\n<color:#004DFF>Acknowledge duplicates without repeating effects</color>
+                PAY-->PSP: 200 OK — receipt recorded
+                PAY-[#004DFF]>PAY: <color:#004DFF>Process stored webhook asynchronously</color>\n<color:#004DFF>Verify payment association, amount and currency</color>\n<color:#004DFF>Atomically deduplicate processing and apply valid transition</color>\n<color:#004DFF>Write outbox facts only for new transitions</color>\n<color:#004DFF>Park out-of-order facts for reconciliation</color>
+            end
+
+        else Scheduled reconciliation
+            PAY->PSP: Retrieve authoritative payment status with timeout
+            PSP-->PAY: Current status or temporary failure
+            PAY-[#004DFF]>PAY: <color:#004DFF>Apply verified state transition atomically</color>\n<color:#004DFF>Write outbox facts only for new transitions</color>\n<color:#004DFF>Park out-of-order facts for reconciliation</color>\n<color:#004DFF>Reschedule if outcome remains unknown</color>
+        end
+    end
+else Customer interaction
+    opt Customer is connected
+        loop While order is pending and checkout URL is unavailable
+            SPA->IO: GET /orders/{orderId}
+            IO-->SPA: Current order state and checkout URL if ready
+            SPA->SPA: Wait at least 2 seconds before the next poll
+        end
+
+        opt Order pending and checkout session ready
+            SPA-->C: Open provider checkout page
+            C->PSP: Submit payment
+        end
+
+        SPA-[#004DFF]>SPA: <color:#004DFF>Continue polling independently during capture and fulfilment</color>\n<color:#004DFF>GET /orders/{orderId} at most once every 2 seconds</color>
+    end
+end
+
+note right of PAY
+Duplicate updates do not repeat effects.
+A newly verified charge must be handled
+even if it arrives late.
+Late financial facts remain subject to reconciliation.
+end note
+
+group <color:#004DFF>Authorise before capture (L30)</color>
+PAY-[#004DFF]>>B: <color:#004DFF>Publish PaymentAuthorised or PaymentFailed from outbox</color>
+B-[#004DFF]>>IO: <color:#004DFF>Deliver verified result with orderId and correlation ID</color>
+IO-[#004DFF]>IO: <color:#004DFF>Deduplicate in inbox and lock order in one transaction</color>\n<color:#004DFF>Ignore duplicates and stale transitions</color>
+alt <color:#004DFF>New authorisation and eligible for confirmation</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Confirm order and retain claims</color>\n<color:#004DFF>Commit CAPTURE_PENDING, deadline and CaptureRequested outbox row</color>
+    IO-[#004DFF]>>B: <color:#004DFF>Relay CaptureRequested</color>
+    B-[#004DFF]>>PAY: <color:#004DFF>Deliver capture command</color>
+    PAY-[#004DFF]>PAY: <color:#004DFF>Commit inbox and capture work once</color>\n<color:#004DFF>Serialise capture against void</color>
+    PAY-[#004DFF]>PSP: <color:#004DFF>Capture authorised amount with stable capture key and timeout</color>
+    PSP-[#004DFF]->PAY: <color:#004DFF>Capture result or timeout</color>
+    PAY-[#004DFF]>PAY: <color:#004DFF>Verify via provider response, signed webhook or reconciliation</color>\n<color:#004DFF>Check order, amount and currency before applying any transition</color>
+    break <color:#004DFF>Capture outcome unknown</color>
+        PAY-[#004DFF]>PAY: <color:#004DFF>Keep work pending and reconcile (diagram 4)</color>
+    end
+    PAY-[#004DFF]>PAY: <color:#004DFF>Commit verified result and outbox event</color>\n<color:#004DFF>Successful provider capture is the pivot</color>
+else <color:#004DFF>New rejection or cannot confirm</color>
+    break <color:#004DFF>Stop before capture</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Persist recovery work atomically (diagram 4)</color>\n<color:#004DFF>Void any live authorisation before releasing claims</color>
+    end
+else <color:#004DFF>Duplicate or stale event</color>
+    break <color:#004DFF>No new command</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Acknowledge without repeating effects</color>
+    end
+end
+end
+
+PAY-[#004DFF]>>B: <color:#004DFF>Publish PaymentCaptured or CaptureFailed from outbox</color>
+B-[#004DFF]>>IO: <color:#004DFF>Deliver capture result at least once</color>
+
+IO->IO: Begin local transaction\nDeduplicate and validate payment association\nLock order and evaluate current state
+
+alt Message already processed
+    IO->IO: Do not repeat business effects\nCommit without changing business state
+
+else <color:#004DFF>Capture verified for confirmed order</color>
+    IO->IO: Atomically mark order PAID and seats SOLD\nRecord processed message and OrderPaid in outbox\nCommit transaction
+
+    IO->>B: Outbox relay publishes OrderPaid
+    B-[#004DFF]>>T: <color:#004DFF>Deliver OrderPaid with order items and ticket data</color>\n<color:#004DFF>Retry until acknowledged after commit</color>
+
+    T-[#004DFF]>T: <color:#004DFF>After capture retry forward or escalate (L30)</color>\n<color:#004DFF>Atomically deduplicate and issue one ticket per item</color>\n<color:#004DFF>Record TicketsIssued in outbox</color>
+
+    T->>B: Outbox relay publishes TicketsIssued
+    B->>N: Deliver TicketsIssued
+
+    N->N: Atomically deduplicate and create delivery work
+    N->N: Send notification outside the transaction\nRecord delivery outcome and retry transient failures
+
+    opt Customer is connected
+        loop While ticket issuance is pending
+            SPA->T: GET /tickets?orderId={orderId}
+            opt Local data cannot establish order ownership
+                T->IO: GET /internal/orders/{orderId}/ticket-context\ncustomerId from verified token
+                IO-->T: 200 OK — verified order context, or 404
+            end
+            T-->SPA: issuanceState and available tickets, or 404 if order is hidden or unknown
+            SPA->SPA: If issuance is PENDING, wait at least 2 seconds before the next poll
+        end
+
+        opt Tickets have been issued
+            SPA-->C: Display tickets and entry credentials
+        end
+    end
+
+else <color:#004DFF>Unmatched capture or order state not yet confirmed</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Persist unmatched fact and reconcile before deciding on refund</color>\n<color:#004DFF>See Diagram 4: Failure Handling and Compensation</color>
+
+else <color:#004DFF>Definitive capture failure</color>
+    IO->IO: Follow failure handling flow\nSee Diagram 4: Failure Handling and Compensation
+end
+
+note over IO,PAY
+Background work continues independently
+of customer connections and polling.
+Unknown outcomes keep seats reserved.
+end note
+
+note right of T
+A unique order-item reference prevents duplicate tickets.
+Cancellation of issued tickets requires a separate revocation flow.
+SOLD seats are released only after verified refund and revocation.
+end note
+
+note right of N
+Notification failure does not undo a purchase.
+External delivery idempotency depends on provider support.
+end note
+
+@enduml

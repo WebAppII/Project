@@ -1,4 +1,4 @@
-# ADR-006: API versioning
+# ADR-007: API versioning
 
 ## Context
 

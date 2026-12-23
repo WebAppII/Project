@@ -1,4 +1,4 @@
-# ADR-005: Authentication and authorization
+# ADR-006: Authentication and authorization
 
 ## Context
 
