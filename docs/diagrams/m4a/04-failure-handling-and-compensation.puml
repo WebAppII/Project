@@ -47,8 +47,20 @@ alt <color:#004DFF>Live authorisation and confirmation or capture definitively f
     PAY-[#004DFF]>PAY: <color:#004DFF>Reconcile provider state and persist result with outbox</color>
     PAY-[#004DFF]>>B: <color:#004DFF>Relay verified financial state</color>
     B-[#004DFF]>>IO: <color:#004DFF>Deliver state with original correlation ID</color>
-    alt <color:#004DFF>Void or expiry verified without capture</color>
-        IO-[#004DFF]>IO: <color:#004DFF>Commit inbox, cancellation, seat release and outbox together</color>
+    alt <color:#004DFF>Void or expiry verified, no charge and no pending capture</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Begin local transaction\nDeduplicate event and lock order</color>
+
+        alt <color:#004DFF>New event and customer cancellation pending</color>
+            IO-[#004DFF]>IO: <color:#004DFF>Mark order CANCELLED\nComplete cancellation and release seat claims</color>
+
+        else <color:#004DFF>New event and payment definitively failed for an eligible order</color>
+            IO-[#004DFF]>IO: <color:#004DFF>Mark order PAYMENT_FAILED\nRelease seat claims</color>
+
+        else <color:#004DFF>Duplicate event or order already progressed</color>
+            IO-[#004DFF]>IO: <color:#004DFF>Preserve current state without repeating effects</color>
+        end
+
+        IO-[#004DFF]>IO: <color:#004DFF>Record inbox entry if new and outbox facts only for new transitions\nCommit all changes atomically</color>
     else <color:#004DFF>Captured or uncertain</color>
         IO-[#004DFF]>IO: <color:#004DFF>Retain claims and reconcile</color>\n<color:#004DFF>Route verified capture to fulfilment or exceptional refund</color>
     end

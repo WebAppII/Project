@@ -54,13 +54,45 @@ progress is recorded separately:
 | `CLOSURE_PENDING` / `CLOSED` | Checkout closure is unresolved / verified complete. |
 | `REFUND_PENDING` / `REFUNDED` / `REFUND_FAILED` | Refund is outstanding / verified / definitively failed. |
 
-Order progress is `PENDING_PAYMENT` → `CAPTURE_PENDING` → `PAID` when
-capture succeeds. A verified no-charge outcome with no live authorisation
-or capture leads to `PAYMENT_FAILED` and releases the claims. If capture
-cannot proceed, the order enters `VOID_PENDING`; claims remain held until
-the provider verifies that no capture occurred and the authorisation is
-voided or expired. Voluntary cancellation has its own progress and
-deadline; it closes checkout and resolves payment before releasing seats.
+### Internal saga states and public order representation
+
+Inventory & Orders tracks payment progress internally to coordinate
+authorisation, capture and compensation. The public order representation
+exposes the business outcome of the purchase.
+
+`CAPTURE_PENDING` and `VOID_PENDING` are internal coordination states.
+They are part of the Payments contract and the saga workflow. The
+Inventory & Orders API maps them to its existing public order states.
+
+| Saga condition | Public order state |
+| --- | --- |
+| Awaiting payment or authorisation | `PENDING_PAYMENT` |
+| Capture pending after order confirmation | `PENDING_PAYMENT` |
+| Void pending without a customer cancellation | `PENDING_PAYMENT` |
+| Customer cancellation accepted and awaiting payment resolution | `CANCELLATION_PENDING` |
+| Capture verified for an eligible confirmed order | `PAID` |
+| Definitive payment failure without a customer cancellation or charge | `PAYMENT_FAILED` |
+| Customer cancellation completed without a charge | `CANCELLED` |
+
+A pending customer cancellation takes precedence over the public
+`PENDING_PAYMENT` state while the payment outcome is being resolved.
+
+If capture cannot proceed and a live authorisation exists, the saga
+enters `VOID_PENDING`. Seat claims remain held until the provider
+verifies that the authorisation has been voided or has expired,
+no capture occurred and no capture remains in flight.
+
+Once these conditions are verified, Inventory & Orders marks the order
+as `PAYMENT_FAILED` if payment processing failed, or `CANCELLED` if a
+customer cancellation is pending. The order transition, seat release,
+inbox processing and outbox records are committed atomically.
+
+An unknown payment outcome keeps the seats reserved and triggers
+reconciliation. A verified capture follows the fulfilment or refund
+flow as appropriate.
+
+Voluntary cancellation has its own progress and deadline. It closes
+checkout and resolves payment before releasing seats.
 
 ### Pivot and compensation
 
