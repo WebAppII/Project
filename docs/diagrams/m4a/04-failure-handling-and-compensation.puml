@@ -23,7 +23,7 @@ participant "Inventory & Orders" as IO
 participant "Ticketing" as T
 
 note over PAY,IO
-<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Propagate the originating X-Request-Id across internal calls.</color>
 <color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
 <color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
 end note
@@ -67,7 +67,7 @@ alt <color:#004DFF>Live authorisation and confirmation or capture definitively f
 else <color:#004DFF>Verified capture and valid confirmed order</color>
     IO-[#004DFF]>IO: <color:#004DFF>Recover missing PAID transition and OrderPaid if needed</color>\n<color:#004DFF>Retry ticket issuance or escalate, never void (diagram 3)</color>
 else <color:#004DFF>Verified capture cannot be fulfilled after reconciliation</color>
-    IO-[#004DFF]>IO: <color:#004DFF>Record charge and inbox entry, block fulfilment</color>\n<color:#004DFF>Commit separate refund request in outbox once (L30)</color>
+    IO-[#004DFF]>IO: <color:#004DFF>Record charge and inbox entry, block fulfilment</color>\n<color:#004DFF>Commit separate refund request in outbox once</color>
     IO-[#004DFF]>>B: <color:#004DFF>Relay RefundRequested with stable refund identity</color>
     B-[#004DFF]>>PAY: <color:#004DFF>Deliver RefundRequested</color>
     PAY->PAY: Deduplicate and create or retrieve refund work

@@ -22,7 +22,7 @@ participant "Catalogue" as CAT
 participant "Inventory & Orders" as IO
 
 note over SPA,IO
-<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Propagate the originating X-Request-Id across internal calls.</color>
 <color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
 <color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
 end note
@@ -75,7 +75,7 @@ opt Customer has an active hold
     SPA-->C: Show purchase summary and hold expiry
 
     alt Hold expires before checkout
-        IO-[#004DFF]>IO: <color:#004DFF>Enforce TTL on access even before cleanup (L29)</color>\n<color:#004DFF>Expire only ACTIVE holds, never order claims</color>\n<color:#004DFF>Record expiry and outbox event atomically</color>
+        IO-[#004DFF]>IO: <color:#004DFF>Enforce TTL on access even before cleanup</color>\n<color:#004DFF>Expire only ACTIVE holds, never order claims</color>\n<color:#004DFF>Record expiry and outbox event atomically</color>
         SPA->IO: GET /holds/{holdId}
         IO-->SPA: 200 OK — hold state EXPIRED
         SPA-->C: Request a new selection

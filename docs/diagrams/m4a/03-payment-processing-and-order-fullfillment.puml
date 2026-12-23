@@ -26,7 +26,7 @@ participant "Ticketing" as T
 participant "Notifications" as N
 
 note over PAY,IO
-<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Propagate the originating X-Request-Id across internal calls.</color>
 <color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
 <color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
 end note
@@ -81,7 +81,7 @@ even if it arrives late.
 Late financial facts remain subject to reconciliation.
 end note
 
-group <color:#004DFF>Authorise before capture (L30)</color>
+group <color:#004DFF>Authorise before capture</color>
 PAY-[#004DFF]>>B: <color:#004DFF>Publish PaymentAuthorised or PaymentFailed from outbox</color>
 B-[#004DFF]>>IO: <color:#004DFF>Deliver verified result with orderId and correlation ID</color>
 IO-[#004DFF]>IO: <color:#004DFF>Deduplicate in inbox and lock order in one transaction</color>\n<color:#004DFF>Ignore duplicates and stale transitions</color>
@@ -122,7 +122,7 @@ else <color:#004DFF>Capture verified for confirmed order</color>
     IO->>B: Outbox relay publishes OrderPaid
     B-[#004DFF]>>T: <color:#004DFF>Deliver OrderPaid with order items and ticket data</color>\n<color:#004DFF>Retry until acknowledged after commit</color>
 
-    T-[#004DFF]>T: <color:#004DFF>After capture retry forward or escalate (L30)</color>\n<color:#004DFF>Atomically deduplicate and issue one ticket per item</color>\n<color:#004DFF>Record TicketsIssued in outbox</color>
+    T-[#004DFF]>T: <color:#004DFF>After capture retry forward or escalate</color>\n<color:#004DFF>Atomically deduplicate and issue one ticket per item</color>\n<color:#004DFF>Record TicketsIssued in outbox</color>
 
     T->>B: Outbox relay publishes TicketsIssued
     B->>N: Deliver TicketsIssued

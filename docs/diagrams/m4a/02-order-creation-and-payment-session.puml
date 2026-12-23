@@ -21,14 +21,14 @@ participant "Payments" as PAY
 participant "Payment Provider" as PSP #F0F0F0
 
 note over IO,PSP
-<color:#004DFF>L25 | Propagate the originating X-Request-Id across internal calls.</color>
+<color:#004DFF>Propagate the originating X-Request-Id across internal calls.</color>
 <color:#004DFF>Persist it with work and outbox events. Restore it on retries and log it.</color>
 <color:#004DFF>Use separate message IDs and stable per-operation idempotency keys.</color>
 end note
 
 note over IO,PAY
 Order has been created with PENDING_PAYMENT status.
-<color:#004DFF>Inventory & Orders orchestrates the saga from persisted order state (L30).</color>
+<color:#004DFF>Inventory & Orders orchestrates the saga from persisted order state.</color>
 <color:#004DFF>Each wait has a deadline. Recover expired leases after a crash.</color>
 No database transaction spans an external call.
 end note
@@ -50,7 +50,7 @@ loop While session creation is pending and order is eligible
         end
     end
 
-    PAY-[#004DFF]>PSP: <color:#004DFF>Create or retrieve hosted checkout for authorisation only</color>\n<color:#004DFF>Manual capture after order confirmation (L30)</color>\n<color:#004DFF>Stable provider idempotency key and timeout</color>
+    PAY-[#004DFF]>PSP: <color:#004DFF>Create or retrieve hosted checkout for authorisation only</color>\n<color:#004DFF>Manual capture after order confirmation</color>\n<color:#004DFF>Stable provider idempotency key and timeout</color>
 
     alt Checkout session available
         PSP-->PAY: Session reference, checkout URL and expiry
