@@ -338,10 +338,13 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
                 setProperty(ProblemTypes.CODE, problemClass.code)
                 withRequestId()
             }
-        return ResponseEntity
-            .status(problemClass.status)
-            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-            .body(body)
+        val response =
+            ResponseEntity
+                .status(problemClass.status)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        // A retryable class tells the client when to try again, in delay-seconds
+        problemClass.retryAfter?.let { response.header(HttpHeaders.RETRY_AFTER, it.seconds.toString()) }
+        return response.body(body)
     }
 
     private fun problemType(slug: String) = ProblemTypes.typeUri(slug)

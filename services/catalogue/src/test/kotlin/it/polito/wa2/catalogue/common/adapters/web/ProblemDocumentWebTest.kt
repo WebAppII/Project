@@ -100,11 +100,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 // The class and the correlation id are all the client gets: the id finds the ERROR record (L13)
                 jsonPath("$.requestId") { value("req-500") }
                 content { string(not(containsString("db-password-42"))) }
+                // A defect is not retryable, so no recovery estimate is given (L13)
+                header { doesNotExist(HttpHeaders.RETRY_AFTER) }
             }
     }
 
     @Test
-    fun `a wrapped transient database connection failure answers 503`() {
+    fun `a wrapped transient database connection failure answers 503 with Retry-After`() {
         // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
             .thenThrow(
@@ -127,11 +129,13 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_unavailable") }
                 jsonPath("$.detail") { value("A database connection is temporarily unavailable") }
+                // The failure is transient: the client is told when a retry may succeed (L11, L13)
+                header { string(HttpHeaders.RETRY_AFTER, "5") }
             }
     }
 
     @Test
-    fun `a statement cancelled by the database timeout answers 503`() {
+    fun `a statement cancelled by the database timeout answers 503 with Retry-After`() {
         // Arrange
         whenever(eventCommands.createEvent(any(), anyOrNull(), any()))
             .thenThrow(
@@ -154,6 +158,7 @@ class ProblemDocumentWebTest : WebSliceTest() {
                 status { isServiceUnavailable() }
                 jsonPath("$.code") { value("database_timeout") }
                 jsonPath("$.detail") { value("A database statement took longer than its budget") }
+                header { string(HttpHeaders.RETRY_AFTER, "5") }
             }
     }
 
