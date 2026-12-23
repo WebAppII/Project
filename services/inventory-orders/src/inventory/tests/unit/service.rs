@@ -41,30 +41,37 @@ async fn provision(store: InventoryStub) -> Result<ProvisioningOutcome, ServiceE
 
 #[tokio::test]
 async fn creates_new_inventory_and_returns_its_version() {
+    // Arrange
     let store = InventoryStub {
         inserted: true,
         existing: None,
     };
 
+    // Act
     let result = provision(store).await;
 
+    // Assert
     assert!(matches!(result, Ok(ProvisioningOutcome::Created(1))));
 }
 
 #[tokio::test]
 async fn an_identical_retry_returns_the_unchanged_version() {
+    // Arrange
     let store = InventoryStub {
         inserted: false,
         existing: Some(parse(valid_configuration())),
     };
 
+    // Act
     let result = provision(store).await;
 
+    // Assert
     assert!(matches!(result, Ok(ProvisioningOutcome::Unchanged(1))));
 }
 
 #[tokio::test]
 async fn a_different_configuration_with_the_same_version_conflicts() {
+    // Arrange
     let mut existing = valid_configuration();
     existing["seats"][0]["number"] = "2".into();
     let store = InventoryStub {
@@ -72,19 +79,24 @@ async fn a_different_configuration_with_the_same_version_conflicts() {
         existing: Some(parse(existing)),
     };
 
+    // Act
     let result = provision(store).await;
 
+    // Assert
     assert!(matches!(result, Ok(ProvisioningOutcome::Conflict)));
 }
 
 #[tokio::test]
 async fn provisioning_reports_missing_inventory_when_the_existing_row_is_absent() {
+    // Arrange
     let store = InventoryStub {
         inserted: false,
         existing: None,
     };
 
+    // Act
     let result = provision(store).await;
 
+    // Assert
     assert!(matches!(result, Err(ServiceError::InventoryNotFound)));
 }

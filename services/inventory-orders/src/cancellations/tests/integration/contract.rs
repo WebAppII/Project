@@ -12,6 +12,7 @@ use axum::http::{StatusCode, header};
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn the_order_owner_can_retrieve_cancellation_progress() {
+    // Arrange
     let (_container, db) = database().await;
 
     let order = create_order(&db).await;
@@ -20,8 +21,10 @@ async fn the_order_owner_can_retrieve_cancellation_progress() {
 
     let uri = format!("/orders/{order}/cancellation");
 
+    // Act
     let response = client.get(&uri, Some(&client.customer)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
@@ -47,6 +50,7 @@ async fn the_order_owner_can_retrieve_cancellation_progress() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_administrator_can_retrieve_cancellation_progress() {
+    // Arrange
     let (_container, db) = database().await;
 
     let order = create_order(&db).await;
@@ -57,8 +61,10 @@ async fn an_administrator_can_retrieve_cancellation_progress() {
 
     let uri = format!("/orders/{order}/cancellation");
 
+    // Act
     let response = client.get(&uri, Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
 
     let body = json_of(response).await;
@@ -74,6 +80,7 @@ async fn an_administrator_can_retrieve_cancellation_progress() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn another_customers_cancellation_returns_404() {
+    // Arrange
     let (_container, db) = database().await;
 
     let order = create_order(&db).await;
@@ -82,8 +89,10 @@ async fn another_customers_cancellation_returns_404() {
     let client = client(db).await;
     let uri = format!("/orders/{order}/cancellation");
 
+    // Act
     let response = client.get(&uri, Some(&client.other_customer)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = json_of(response).await;
@@ -95,6 +104,7 @@ async fn another_customers_cancellation_returns_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_without_a_cancellation_returns_404() {
+    // Arrange
     let (_container, db) = database().await;
 
     let order = create_order(&db).await;
@@ -102,8 +112,10 @@ async fn an_order_without_a_cancellation_returns_404() {
 
     let uri = format!("/orders/{order}/cancellation");
 
+    // Act
     let response = client.get(&uri, Some(&client.customer)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = json_of(response).await;
@@ -114,13 +126,16 @@ async fn an_order_without_a_cancellation_returns_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_missing_order_returns_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client
         .get("/orders/ord_999/cancellation", Some(&client.customer))
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = json_of(response).await;
@@ -130,12 +145,15 @@ async fn a_missing_order_returns_404() {
 
 #[tokio::test]
 async fn an_invalid_order_identifier_returns_404() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .get("/orders/invalid/cancellation", Some(&client.customer))
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = json_of(response).await;
@@ -150,6 +168,7 @@ async fn an_invalid_order_identifier_returns_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn the_response_reflects_the_current_cancellation_state() {
+    // Arrange
     let (_container, db) = database().await;
 
     let order = create_order(&db).await;
@@ -159,6 +178,7 @@ async fn the_response_reflects_the_current_cancellation_state() {
     let uri = format!("/orders/{order}/cancellation");
 
     // Exercise stored representations independently of saga execution.
+
     for (state, released) in [
         ("REQUESTED", false),
         ("WAITING_PAYMENT_RESOLUTION", false),
@@ -181,8 +201,10 @@ async fn the_response_reflects_the_current_cancellation_state() {
         .await
         .unwrap();
 
+        // Act
         let response = client.get(&uri, Some(&client.customer)).await;
 
+        // Assert
         assert_eq!(response.status(), StatusCode::OK);
 
         let body = json_of(response).await;

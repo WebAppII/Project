@@ -16,8 +16,10 @@ use serde_json::json;
 
 #[tokio::test]
 async fn a_hold_body_with_an_unknown_field_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -28,14 +30,17 @@ async fn a_hold_body_with_an_unknown_field_answers_400() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_of(response).await["code"], "malformed_request");
 }
 
 #[tokio::test]
 async fn a_hold_reports_multiple_seat_id_violations() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -46,6 +51,7 @@ async fn a_hold_reports_multiple_seat_id_violations() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -56,8 +62,10 @@ async fn a_hold_reports_multiple_seat_id_violations() {
 
 #[tokio::test]
 async fn an_empty_hold_basket_answers_422() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -68,6 +76,7 @@ async fn an_empty_hold_basket_answers_422() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -83,9 +92,11 @@ async fn an_empty_hold_basket_answers_422() {
 
 #[tokio::test]
 async fn a_hold_body_over_the_size_limit_answers_413() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let large_seat_id = "x".repeat(8 * 1024);
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -96,15 +107,18 @@ async fn a_hold_body_over_the_size_limit_answers_413() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(json_of(response).await["code"], "content_too_large");
 }
 
 #[tokio::test]
 async fn eleven_distinct_seats_exceed_the_hold_limit() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let ids: Vec<_> = (1..=11).map(seat).collect();
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -115,6 +129,7 @@ async fn eleven_distinct_seats_exceed_the_hold_limit() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -128,8 +143,10 @@ async fn eleven_distinct_seats_exceed_the_hold_limit() {
 
 #[tokio::test]
 async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -140,14 +157,17 @@ async fn a_hold_with_an_idempotency_key_that_is_not_a_uuid_answers_400() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_of(response).await["code"], "invalid_idempotency_key");
 }
 
 #[tokio::test]
 async fn a_missing_idempotency_key_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -158,6 +178,7 @@ async fn a_missing_idempotency_key_answers_400() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_of(response).await["code"], "invalid_idempotency_key");
 }
@@ -165,9 +186,14 @@ async fn a_missing_idempotency_key_answers_400() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_answers_201_and_shows_its_seat_as_held() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -194,9 +220,14 @@ async fn a_hold_answers_201_and_shows_its_seat_as_held() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_retried_with_the_same_key_returns_the_same_hold() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
     let first = client.hold("s1", &seat(1)).await;
     assert_eq!(first.status(), StatusCode::CREATED);
@@ -214,9 +245,14 @@ async fn a_hold_retried_with_the_same_key_returns_the_same_hold() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn reusing_the_same_key_for_different_seats_answers_422() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
     let first = client.hold("s1", &seat(1)).await;
     assert_eq!(first.status(), StatusCode::CREATED);
@@ -231,9 +267,14 @@ async fn reusing_the_same_key_for_different_seats_answers_422() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_seat_reserved_by_another_customer_answers_409() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
     let first = client.hold("s1", &seat(1)).await;
     assert_eq!(first.status(), StatusCode::CREATED);
@@ -255,9 +296,14 @@ async fn a_seat_reserved_by_another_customer_answers_409() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_after_sales_close_answers_410() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", closed_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -269,11 +315,14 @@ async fn a_hold_after_sales_close_answers_410() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_without_session_inventory_answers_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client.hold("missing", &seat(1)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "inventory_not_found");
 }
@@ -285,9 +334,14 @@ async fn a_hold_without_session_inventory_answers_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_expired_hold_is_returned_with_its_current_state_and_etag() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db.clone()).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let created = client.hold("s1", &seat(1)).await;
@@ -323,9 +377,14 @@ async fn an_expired_hold_is_returned_with_its_current_state_and_etag() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn customers_can_only_read_their_own_holds() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
     let created = client.hold("s1", &seat(1)).await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -343,9 +402,11 @@ async fn customers_can_only_read_their_own_holds() {
 
 #[tokio::test]
 async fn administrator_role_alone_does_not_allow_hold_creation() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::admin_token();
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -356,17 +417,21 @@ async fn administrator_role_alone_does_not_allow_hold_creation() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(json_of(response).await["code"], "forbidden");
 }
 
 #[tokio::test]
 async fn administrator_reaches_hold_lookup_for_an_invalid_id() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::admin_token();
 
+    // Act
     let response = client.get("/holds/invalid", Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "hold_not_found");
 }
@@ -374,12 +439,15 @@ async fn administrator_reaches_hold_lookup_for_an_invalid_id() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn administrator_can_read_another_customers_hold() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
-    assert_eq!(
-        client.provision("s1", open_inventory(2)).await.status(),
-        StatusCode::CREATED
-    );
+
+    // Act
+    let actual = client.provision("s1", open_inventory(2)).await.status();
+
+    // Assert
+    assert_eq!(actual, StatusCode::CREATED);
     let created = client.hold("s1", &seat(1)).await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let hold = json_of(created).await;
@@ -398,11 +466,16 @@ async fn administrator_can_read_another_customers_hold() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn conditional_hold_reads_respect_visibility_and_version() {
+    // Arrange
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let provisioned = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
     let created = client.hold("s1", &seat(1)).await;
     assert_eq!(created.status(), StatusCode::CREATED);
@@ -444,10 +517,14 @@ async fn conditional_hold_reads_respect_visibility_and_version() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn releasing_an_active_hold_frees_its_seats() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -482,10 +559,14 @@ async fn releasing_an_active_hold_frees_its_seats() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn repeated_release_preserves_new_seat_claims() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -532,10 +613,14 @@ async fn repeated_release_preserves_new_seat_claims() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn releasing_another_customers_hold_answers_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -562,10 +647,14 @@ async fn releasing_another_customers_hold_answers_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn releasing_a_converted_hold_answers_409() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -601,10 +690,14 @@ async fn releasing_a_converted_hold_answers_409() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn releasing_an_expired_hold_answers_204() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db.clone()).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -652,10 +745,14 @@ async fn releasing_an_expired_hold_answers_204() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn creating_an_order_from_a_released_hold_answers_409() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -715,10 +812,14 @@ async fn conditional_release(
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_stale_if_match_preserves_the_active_hold() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -749,10 +850,14 @@ async fn a_stale_if_match_preserves_the_active_hold() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_matching_if_match_releases_the_hold_and_updates_its_version() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;
@@ -797,10 +902,14 @@ async fn a_matching_if_match_releases_the_hold_and_updates_its_version() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn concurrent_release_and_checkout_have_only_one_winner() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db.clone()).await;
 
+    // Act
     let provisioned = client.provision("s1", open_inventory(1)).await;
+
+    // Assert
     assert_eq!(provisioned.status(), StatusCode::CREATED);
 
     let response = client.hold("s1", &seat(1)).await;

@@ -60,8 +60,12 @@ fn tokens(value: &HeaderValue) -> BTreeSet<&str> {
 
 #[tokio::test]
 async fn allowed_origin_receives_cors_headers() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch(ORIGIN, ORIGIN).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
@@ -71,8 +75,12 @@ async fn allowed_origin_receives_cors_headers() {
 
 #[tokio::test]
 async fn exact_localhost_origin_is_allowed() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("http://localhost:3000", "http://localhost:3000").await;
 
+    // Assert
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
         "http://localhost:3000"
@@ -81,8 +89,12 @@ async fn exact_localhost_origin_is_allowed() {
 
 #[tokio::test]
 async fn missing_port_does_not_match_the_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("http://localhost:3000", "http://localhost").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -92,8 +104,12 @@ async fn missing_port_does_not_match_the_allowed_origin() {
 
 #[tokio::test]
 async fn different_port_does_not_match_the_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("http://localhost:3000", "http://localhost:3001").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -103,8 +119,12 @@ async fn different_port_does_not_match_the_allowed_origin() {
 
 #[tokio::test]
 async fn different_host_does_not_match_the_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("http://localhost:3000", "http://localhost.evil.com:3000").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -114,8 +134,12 @@ async fn different_host_does_not_match_the_allowed_origin() {
 
 #[tokio::test]
 async fn different_scheme_does_not_match_the_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("http://localhost:3000", "https://localhost:3000").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -125,8 +149,12 @@ async fn different_scheme_does_not_match_the_allowed_origin() {
 
 #[tokio::test]
 async fn extra_port_does_not_match_the_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch("https://app.example.com", "https://app.example.com:8443").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -140,8 +168,12 @@ async fn extra_port_does_not_match_the_allowed_origin() {
 
 #[tokio::test]
 async fn preflight_returns_the_configured_max_age() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight().await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
@@ -152,8 +184,12 @@ async fn preflight_returns_the_configured_max_age() {
 
 #[tokio::test]
 async fn preflight_lists_only_the_configured_methods() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight().await;
 
+    // Assert
     assert_eq!(
         tokens(&response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS]),
         BTreeSet::from(["GET", "POST", "PUT"])
@@ -162,8 +198,12 @@ async fn preflight_lists_only_the_configured_methods() {
 
 #[tokio::test]
 async fn preflight_lists_the_allowed_request_headers() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight().await;
 
+    // Assert
     assert_eq!(
         tokens(&response.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]),
         BTreeSet::from([
@@ -181,8 +221,12 @@ async fn preflight_lists_the_allowed_request_headers() {
 
 #[tokio::test]
 async fn browser_can_read_the_configured_response_headers() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch(ORIGIN, ORIGIN).await;
 
+    // Assert
     assert_eq!(
         tokens(&response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]),
         BTreeSet::from(["etag", "location", "retry-after", "x-request-id"])
@@ -191,8 +235,12 @@ async fn browser_can_read_the_configured_response_headers() {
 
 #[tokio::test]
 async fn cross_origin_credentials_are_disabled() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = fetch(ORIGIN, ORIGIN).await;
 
+    // Assert
     assert!(
         !response
             .headers()

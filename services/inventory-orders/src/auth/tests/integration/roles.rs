@@ -4,6 +4,7 @@ use super::super::*;
 
 #[tokio::test]
 async fn rejects_a_missing_customer_role() {
+    // Arrange
     let (url, server) = serve_jwks(jwks(), StatusCode::OK).await;
     let verifier = verifier(url);
     let no_role = token(
@@ -12,15 +13,18 @@ async fn rejects_a_missing_customer_role() {
         Algorithm::RS256,
         Some("test-key"),
     );
-    assert!(matches!(
-        verifier.authenticate_customer(&bearer(&no_role)).await,
-        Err(crate::auth::AuthError::Forbidden(_))
-    ));
+
+    // Act
+    let actual = verifier.authenticate_customer(&bearer(&no_role)).await;
+
+    // Assert
+    assert!(matches!(actual, Err(crate::auth::AuthError::Forbidden(_))));
     server.stop().await;
 }
 
 #[tokio::test]
 async fn rejects_a_blank_customer_subject() {
+    // Arrange
     let (url, server) = serve_jwks(jwks(), StatusCode::OK).await;
     let verifier = verifier(url);
     let empty_subject = token(
@@ -29,11 +33,13 @@ async fn rejects_a_blank_customer_subject() {
         Algorithm::RS256,
         Some("test-key"),
     );
-    assert!(matches!(
-        verifier
-            .authenticate_customer(&bearer(&empty_subject))
-            .await,
-        Err(crate::auth::AuthError::InvalidToken)
-    ));
+
+    // Act
+    let actual = verifier
+        .authenticate_customer(&bearer(&empty_subject))
+        .await;
+
+    // Assert
+    assert!(matches!(actual, Err(crate::auth::AuthError::InvalidToken)));
     server.stop().await;
 }

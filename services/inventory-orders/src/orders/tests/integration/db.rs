@@ -13,15 +13,19 @@ use crate::test_support::{database, held_seat, hold, hold_number, order_of, seat
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_converts_its_hold_and_keeps_the_seats_claimed() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
 
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
 
+    // Act
     let stored = store::find_order(&db, order_id, "customer-1")
         .await
         .unwrap()
         .unwrap();
+
+    // Assert
     assert_eq!(stored["orderId"], format!("ord_{order_id}"));
     assert_eq!(stored["state"], "PENDING_PAYMENT");
     let (_, expires_at, checked_at, converted) =
@@ -40,18 +44,22 @@ async fn an_order_converts_its_hold_and_keeps_the_seats_claimed() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_second_order_on_a_converted_hold_is_refused() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     order_of(&db, &held, "order-key").await.unwrap();
 
+    // Act
     let outcome = order_of(&db, &held, "another-order-key").await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
 
@@ -67,8 +75,10 @@ async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
             .unwrap();
     }
 
+    // Act
     let outcome = order_of(&db, &held, "order-key").await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::HoldInactive)));
     let (_, expires_at, checked_at, _) = store::find_hold(&db, hold_number(&held), "customer-1")
         .await
@@ -86,12 +96,15 @@ async fn an_expired_hold_releases_its_seats_and_cannot_become_an_order() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn converted_seat_claims_survive_the_original_hold_expiry() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let hold_id = hold_number(&held);
     order_of(&db, &held, "order-key").await.unwrap();
 
     // Move only the original deadline. Conversion must already have cleared the claim expiry.
+
+    // Act
     let updated = sqlx::query(
         "UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1",
     )
@@ -99,6 +112,8 @@ async fn converted_seat_claims_survive_the_original_hold_expiry() {
     .execute(&db)
     .await
     .unwrap();
+
+    // Assert
     assert_eq!(updated.rows_affected(), 1);
     let attempt = hold(&db, "session-main", "customer-2", "other-key", &[seat(1)]).await;
 
@@ -116,6 +131,7 @@ async fn converted_seat_claims_survive_the_original_hold_expiry() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_corrupt_hold_snapshot_cannot_be_converted_into_an_order() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let hold_id = hold_number(&held);
@@ -126,8 +142,10 @@ async fn a_corrupt_hold_snapshot_cannot_be_converted_into_an_order() {
         .await
         .unwrap();
 
+    // Act
     let outcome = order_of(&db, &held, "corrupt-hold-order").await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::Database(_))));
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM orders WHERE hold_id = $1")
         .bind(hold_id)
@@ -140,6 +158,7 @@ async fn a_corrupt_hold_snapshot_cannot_be_converted_into_an_order() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let hold_id = hold_number(&held);
@@ -153,7 +172,10 @@ async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
     .await
     .unwrap();
 
+    // Act
     let outcome = order_of(&db, &held, "order-rollback-key").await;
+
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::Database(_))));
 
     let order_count: i64 = sqlx::query_scalar("SELECT count(*) FROM orders")
@@ -185,6 +207,7 @@ async fn a_payment_task_failure_rolls_back_the_order_and_hold_conversion() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_failed_idempotency_write_rolls_back_the_payment_task() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let hold_id = hold_number(&held);
@@ -211,12 +234,15 @@ async fn a_failed_idempotency_write_rolls_back_the_payment_task() {
     .await
     .unwrap();
 
+    // Act
     let result = order_of(&db, &held, "rollback-key").await;
 
     let Err(ServiceError::Database(source)) = result else {
         panic!("expected a database failure while saving the order key");
     };
     let error = source.downcast_ref::<sqlx::Error>().unwrap();
+
+    // Assert
     assert_eq!(
         error.as_database_error().unwrap().code().as_deref(),
         Some("P7002")
@@ -249,10 +275,12 @@ async fn a_failed_idempotency_write_rolls_back_the_payment_task() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn customers_cannot_read_or_convert_another_customers_hold_or_read_their_order() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
 
+    // Act
     let foreign_order = create_order(
         &db,
         &CustomerId::new("customer-2").unwrap(),
@@ -262,6 +290,7 @@ async fn customers_cannot_read_or_convert_another_customers_hold_or_read_their_o
     )
     .await;
 
+    // Assert
     assert!(matches!(foreign_order, Err(ServiceError::HoldNotFound)));
     assert!(
         store::find_hold(&db, hold_number(&held), "customer-2")
@@ -280,6 +309,7 @@ async fn customers_cannot_read_or_convert_another_customers_hold_or_read_their_o
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn history_migration_indexes_preexisting_orders() {
+    // Arrange
     use crate::test_support::{empty_database, held_seat, order_of};
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
@@ -287,11 +317,15 @@ async fn history_migration_indexes_preexisting_orders() {
     let hold = held_seat(&db).await;
     order_of(&db, &hold, "legacy-order").await.unwrap();
     migrations.run(&db).await.unwrap();
+
+    // Act
     let indexed: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM orders WHERE created_at = (response ->> 'createdAt')::timestamptz",
     )
     .fetch_one(&db)
     .await
     .unwrap();
+
+    // Assert
     assert_eq!(indexed, 1);
 }

@@ -13,6 +13,7 @@ use tower_http::catch_panic::CatchPanicLayer;
 
 #[tokio::test]
 async fn panic_details_are_absent_from_the_http_response() {
+    // Arrange
     async fn failing_handler() -> StatusCode {
         panic!("private-panic-marker");
     }
@@ -22,8 +23,10 @@ async fn panic_details_are_absent_from_the_http_response() {
         .layer(CatchPanicLayer::custom(panic_to_problem))
         .layer(axum::middleware::from_fn(render_problems));
 
+    // Act
     let response = app.oneshot(Request::new(Body::empty())).await.unwrap();
 
+    // Assert
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],
@@ -66,22 +69,34 @@ async fn request_with_timeout(path: &str, budget: Duration) -> axum::response::R
 
 #[tokio::test(start_paused = true)]
 async fn immediate_response_passes_through_the_timeout_layer() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = request_with_timeout("/quick", Duration::from_secs(1)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test(start_paused = true)]
 async fn delayed_response_within_the_budget_succeeds() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = request_with_timeout("/slow", Duration::from_secs(1)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test(start_paused = true)]
 async fn exceeded_budget_returns_a_correlated_503_problem() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = request_with_timeout("/slow", Duration::from_millis(1)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response.headers()[header::CONTENT_TYPE],

@@ -18,32 +18,48 @@ fn session_start() -> DateTime<Utc> {
 
 #[test]
 fn cancellation_is_allowed_more_than_24_hours_before_the_session() {
+    // Arrange
     let starts_at = session_start();
+
+    // Act
     let requested_at = starts_at - Duration::hours(48);
 
+    // Assert
     assert!(within_cancellation_window(starts_at, requested_at));
 }
 
 #[test]
 fn cancellation_is_allowed_exactly_24_hours_before_the_session() {
+    // Arrange
     let starts_at = session_start();
+
+    // Act
     let requested_at = starts_at - Duration::hours(24);
 
+    // Assert
     assert!(within_cancellation_window(starts_at, requested_at));
 }
 
 #[test]
 fn cancellation_is_rejected_immediately_after_the_deadline() {
+    // Arrange
     let starts_at = session_start();
+
+    // Act
     let requested_at = starts_at - Duration::hours(24) + Duration::milliseconds(1);
 
+    // Assert
     assert!(!within_cancellation_window(starts_at, requested_at));
 }
 
 #[test]
 fn cancellation_is_rejected_when_the_session_has_started() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let starts_at = session_start();
 
+    // Assert
     assert!(!within_cancellation_window(starts_at, starts_at));
 
     assert!(!within_cancellation_window(
@@ -58,8 +74,10 @@ fn cancellation_is_rejected_when_the_session_has_started() {
 
 #[test]
 fn an_accepted_cancellation_keeps_the_seats_reserved() {
+    // Arrange
     let now = session_start() - Duration::hours(48);
 
+    // Act
     let cancellation = Cancellation::requested(
         CancellationId::new(1).unwrap(),
         OrderId::new(7).unwrap(),
@@ -67,6 +85,7 @@ fn an_accepted_cancellation_keeps_the_seats_reserved() {
         now,
     );
 
+    // Assert
     assert_eq!(cancellation.state, CancellationState::Requested);
     assert!(!cancellation.seats_released);
     assert_eq!(cancellation.created_at, now);
@@ -75,8 +94,10 @@ fn an_accepted_cancellation_keeps_the_seats_reserved() {
 
 #[test]
 fn cancellation_serialization_matches_the_public_contract() {
+    // Arrange
     let now = session_start() - Duration::hours(48);
 
+    // Act
     let cancellation = Cancellation::requested(
         CancellationId::new(1).unwrap(),
         OrderId::new(7).unwrap(),
@@ -86,6 +107,7 @@ fn cancellation_serialization_matches_the_public_contract() {
 
     let body = serde_json::to_value(&cancellation).unwrap();
 
+    // Assert
     assert_eq!(
         body,
         json!({

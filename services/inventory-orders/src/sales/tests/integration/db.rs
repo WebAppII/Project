@@ -45,12 +45,15 @@ async fn mark_paid(db: &PgPool, order_id: i64) {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn all_seats_are_free_before_any_reservation() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(5)).await;
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 5);
     assert_eq!(result.held_seats, 0);
     assert_eq!(result.sold_seats, 0);
@@ -60,6 +63,7 @@ async fn all_seats_are_free_before_any_reservation() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn active_holds_reduce_available_seats_without_generating_sales() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(5)).await;
@@ -68,8 +72,10 @@ async fn active_holds_reduce_available_seats_without_generating_sales() {
         .await
         .unwrap();
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 3);
     assert_eq!(result.held_seats, 2);
     assert_eq!(result.sold_seats, 0);
@@ -79,6 +85,7 @@ async fn active_holds_reduce_available_seats_without_generating_sales() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn expired_claims_are_counted_as_free_seats() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(3)).await;
@@ -98,8 +105,10 @@ async fn expired_claims_are_counted_as_free_seats() {
     .await
     .unwrap();
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 3);
     assert_eq!(result.held_seats, 0);
     assert_eq!(result.sold_seats, 0);
@@ -113,6 +122,7 @@ async fn expired_claims_are_counted_as_free_seats() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn pending_payment_orders_keep_seats_reserved_without_generating_sales() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(3)).await;
@@ -123,8 +133,10 @@ async fn pending_payment_orders_keep_seats_reserved_without_generating_sales() {
 
     order_of(&db, &held, "order-key").await.unwrap();
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 1);
     assert_eq!(result.held_seats, 2);
     assert_eq!(result.sold_seats, 0);
@@ -134,6 +146,7 @@ async fn pending_payment_orders_keep_seats_reserved_without_generating_sales() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_paid_order_contributes_its_total_only_once() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(5)).await;
@@ -146,8 +159,10 @@ async fn a_paid_order_contributes_its_total_only_once() {
 
     mark_paid(&db, order_id).await;
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 3);
     assert_eq!(result.held_seats, 0);
     assert_eq!(result.sold_seats, 2);
@@ -159,6 +174,7 @@ async fn a_paid_order_contributes_its_total_only_once() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn free_held_and_sold_seats_cover_the_entire_inventory() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(6)).await;
@@ -175,8 +191,10 @@ async fn free_held_and_sold_seats_cover_the_entire_inventory() {
         .await
         .unwrap();
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 3);
     assert_eq!(result.held_seats, 1);
     assert_eq!(result.sold_seats, 2);
@@ -192,6 +210,7 @@ async fn free_held_and_sold_seats_cover_the_entire_inventory() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn sales_from_another_session_are_excluded() {
+    // Arrange
     let (_container, db) = database().await;
 
     provisioned(&db, "s1", &open_inventory(3)).await;
@@ -205,8 +224,10 @@ async fn sales_from_another_session_are_excluded() {
 
     mark_paid(&db, order_id).await;
 
+    // Act
     let result = summary(&db).await;
 
+    // Assert
     assert_eq!(result.free_seats, 3);
     assert_eq!(result.held_seats, 0);
     assert_eq!(result.sold_seats, 0);

@@ -161,6 +161,7 @@ mod tests {
 
     #[test]
     fn mixed_key_types_preserve_the_rsa_signing_key() {
+        // Arrange
         let mut doc = crate::auth::tests::jwks();
 
         doc["keys"].as_array_mut().unwrap().push(json!({
@@ -171,19 +172,25 @@ mod tests {
             "y": "def"
         }));
 
+        // Act
         let cache = CachedKeys::from_document(serde_json::from_value(doc).unwrap());
 
+        // Assert
         assert!(cache.key("test-key").is_ok());
         assert!(!cache.keys.contains_key("other"));
     }
 
     #[test]
     fn unknown_key_can_trigger_refresh_before_expiry() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
         let cache = CachedKeys {
             fetched_at: Instant::now() - Duration::from_secs(10),
             keys: HashMap::new(),
         };
 
+        // Assert
         assert!(cache.lookup("new-key").is_none());
     }
 }

@@ -7,18 +7,22 @@ use crate::test_support::{database, held_seat, hold, hold_number, order_of, seat
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_retried_with_the_same_key_returns_the_same_order() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     let first = order_of(&db, &held, "order-key").await.unwrap();
 
+    // Act
     let retry = order_of(&db, &held, "order-key").await.unwrap();
 
+    // Assert
     assert_eq!(retry, first);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_key_reused_for_another_hold_is_refused() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
     order_of(&db, &held, "order-key").await.unwrap();
@@ -32,14 +36,17 @@ async fn an_order_key_reused_for_another_hold_is_refused() {
     .await
     .unwrap();
 
+    // Act
     let outcome = order_of(&db, &other, "order-key").await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::OrderKeyReused)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_expired_order_key_can_be_reused() {
+    // Arrange
     let (_container, db) = database().await;
     let first_hold = held_seat(&db).await;
     let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
@@ -65,14 +72,18 @@ async fn an_expired_order_key_can_be_reused() {
     )
     .await
     .unwrap();
+
+    // Act
     let second_order = order_of(&db, &second_hold, "order-key").await.unwrap();
 
+    // Assert
     assert_ne!(first_order, second_order);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn purging_expired_keys_preserves_holds_orders_and_valid_keys() {
+    // Arrange
     let (_container, db) = database().await;
     let first_hold = held_seat(&db).await;
     let first_order = order_of(&db, &first_hold, "order-key").await.unwrap();
@@ -118,12 +129,15 @@ async fn purging_expired_keys_preserves_holds_orders_and_valid_keys() {
             .fetch_all(&db)
             .await
             .unwrap();
+
+    // Act
     let remaining_order_keys: Vec<String> =
         sqlx::query_scalar("SELECT request_key FROM order_idempotency")
             .fetch_all(&db)
             .await
             .unwrap();
 
+    // Assert
     assert_eq!(remaining_hold_keys, ["second-hold-key"]);
     assert_eq!(remaining_order_keys, ["second-order-key"]);
 

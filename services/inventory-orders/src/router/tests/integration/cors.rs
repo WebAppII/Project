@@ -30,8 +30,12 @@ async fn preflight(origins: Vec<String>, path: &str) -> axum::response::Response
 
 #[tokio::test]
 async fn disabled_cors_leaves_options_to_the_router() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight(vec![], "/health").await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert!(
         !response
@@ -43,8 +47,12 @@ async fn disabled_cors_leaves_options_to_the_router() {
 
 #[tokio::test]
 async fn enabled_cors_answers_preflight_for_an_allowed_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight(vec!["https://app.example.com".into()], "/health").await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()["access-control-allow-origin"],
@@ -55,8 +63,12 @@ async fn enabled_cors_answers_preflight_for_an_allowed_origin() {
 
 #[tokio::test]
 async fn preflight_does_not_allow_an_unlisted_origin() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight(vec!["https://other.example.com".into()], "/health").await;
 
+    // Assert
     assert!(
         !response
             .headers()
@@ -66,8 +78,12 @@ async fn preflight_does_not_allow_an_unlisted_origin() {
 
 #[tokio::test]
 async fn protected_route_answers_preflight_without_a_bearer_token() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = preflight(vec!["https://app.example.com".into()], "/holds/hold_1").await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers()["access-control-allow-origin"],

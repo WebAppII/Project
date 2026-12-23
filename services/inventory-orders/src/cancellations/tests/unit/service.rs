@@ -33,18 +33,22 @@ fn cancellation() -> Cancellation {
 
 #[test]
 fn pending_payment_and_paid_orders_allow_cancellation_requests() {
+    // Arrange
     let starts_at = session_start();
     let now = starts_at - Duration::hours(48);
 
     for state in [OrderState::PendingPayment, OrderState::Paid] {
+        // Act
         let result = check_cancellation_eligibility(state, starts_at, now);
 
+        // Assert
         assert!(result.is_ok(), "{state:?}");
     }
 }
 
 #[test]
 fn incompatible_order_states_reject_cancellation_requests() {
+    // Arrange
     let starts_at = session_start();
     let now = starts_at - Duration::hours(48);
 
@@ -56,8 +60,10 @@ fn incompatible_order_states_reject_cancellation_requests() {
         OrderState::Refunded,
         OrderState::RefundFailed,
     ] {
+        // Act
         let result = check_cancellation_eligibility(state, starts_at, now);
 
+        // Assert
         assert!(
             matches!(result, Err(ServiceError::OrderNotCancellable)),
             "{state:?}"
@@ -67,21 +73,27 @@ fn incompatible_order_states_reject_cancellation_requests() {
 
 #[test]
 fn an_eligible_order_is_accepted_exactly_at_the_deadline() {
+    // Arrange
     let starts_at = session_start();
     let now = starts_at - Duration::hours(24);
 
+    // Act
     let result = check_cancellation_eligibility(OrderState::Paid, starts_at, now);
 
+    // Assert
     assert!(result.is_ok());
 }
 
 #[test]
 fn an_eligible_order_is_rejected_after_the_deadline() {
+    // Arrange
     let starts_at = session_start();
     let now = starts_at - Duration::hours(23);
 
+    // Act
     let result = check_cancellation_eligibility(OrderState::Paid, starts_at, now);
 
+    // Assert
     assert!(matches!(
         result,
         Err(ServiceError::CancellationDeadlinePassed)
@@ -94,33 +106,42 @@ fn an_eligible_order_is_rejected_after_the_deadline() {
 
 #[test]
 fn an_identical_retry_returns_the_original_response() {
+    // Arrange
     let previous = cancellation();
 
+    // Act
     let result =
         replay_cancellation(previous.clone(), previous.order_id, &previous.reason).unwrap();
 
+    // Assert
     assert_eq!(result, previous);
 }
 
 #[test]
 fn reusing_a_key_for_another_order_is_rejected() {
+    // Arrange
     let previous = cancellation();
 
+    // Act
     let result = replay_cancellation(
         previous,
         OrderId::new(8).unwrap(),
         "I can no longer attend.",
     );
 
+    // Assert
     assert!(matches!(result, Err(ServiceError::CancellationKeyReused)));
 }
 
 #[test]
 fn reusing_a_key_with_a_different_reason_is_rejected() {
+    // Arrange
     let previous = cancellation();
 
+    // Act
     let result = replay_cancellation(previous, OrderId::new(7).unwrap(), "Different reason");
 
+    // Assert
     assert!(matches!(result, Err(ServiceError::CancellationKeyReused)));
 }
 
@@ -155,6 +176,7 @@ impl CancellationReader for FakeCancellationReader {
 
 #[tokio::test]
 async fn customers_read_cancellations_with_their_own_scope() {
+    // Arrange
     let scope = ReadScope::Own(CustomerId::new("customer-1").unwrap());
 
     let expected = cancellation();
@@ -164,15 +186,18 @@ async fn customers_read_cancellations_with_their_own_scope() {
         result: Some(expected.clone()),
     };
 
+    // Act
     let result = get_visible_cancellation(&reader, expected.order_id, &scope)
         .await
         .unwrap();
 
+    // Assert
     assert_eq!(result, Some(expected));
 }
 
 #[tokio::test]
 async fn administrators_read_cancellations_with_unrestricted_scope() {
+    // Arrange
     let expected = cancellation();
 
     let reader = FakeCancellationReader {
@@ -180,15 +205,18 @@ async fn administrators_read_cancellations_with_unrestricted_scope() {
         result: Some(expected.clone()),
     };
 
+    // Act
     let result = get_visible_cancellation(&reader, expected.order_id, &ReadScope::All)
         .await
         .unwrap();
 
+    // Assert
     assert_eq!(result, Some(expected));
 }
 
 #[tokio::test]
 async fn a_missing_or_invisible_cancellation_returns_none() {
+    // Arrange
     let scope = ReadScope::Own(CustomerId::new("customer-2").unwrap());
 
     let reader = FakeCancellationReader {
@@ -196,9 +224,11 @@ async fn a_missing_or_invisible_cancellation_returns_none() {
         result: None,
     };
 
+    // Act
     let result = get_visible_cancellation(&reader, OrderId::new(7).unwrap(), &scope)
         .await
         .unwrap();
 
+    // Assert
     assert!(result.is_none());
 }

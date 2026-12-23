@@ -10,18 +10,23 @@ use crate::test_support::{database, empty_database, open_inventory, provisioned,
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn stores_and_reads_back_an_inventory_configuration() {
+    // Arrange
     let (_container, db) = database().await;
     let configuration = open_inventory(2);
 
     provisioned(&db, "session-main", &configuration).await;
+
+    // Act
     let stored = store::configuration(&db, "session-main").await.unwrap();
 
+    // Assert
     assert_eq!(stored, Some(configuration));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn does_not_overwrite_an_existing_configuration() {
+    // Arrange
     let (_container, db) = database().await;
     let original = open_inventory(2);
     provisioned(&db, "session-main", &original).await;
@@ -31,8 +36,11 @@ async fn does_not_overwrite_an_existing_configuration() {
     let inserted = store::insert_configuration(&db, "session-main", &different)
         .await
         .unwrap();
+
+    // Act
     let stored = store::configuration(&db, "session-main").await.unwrap();
 
+    // Assert
     assert!(!inserted);
     assert_eq!(stored, Some(original));
 }
@@ -40,11 +48,14 @@ async fn does_not_overwrite_an_existing_configuration() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn returns_none_for_an_unknown_session() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(2)).await;
 
+    // Act
     let stored = store::configuration(&db, "missing").await.unwrap();
 
+    // Assert
     assert_eq!(stored, None);
 }
 
@@ -55,6 +66,7 @@ async fn returns_none_for_an_unknown_session() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn upgrading_the_schema_preserves_existing_seat_maps() {
+    // Arrange
     use crate::inventory::service::{SeatPageCursor, SeatPageOutcome, get_seat_page};
 
     let (_container, db) = empty_database().await;
@@ -64,6 +76,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
     migrations.run_to(4, &db).await.unwrap();
     provisioned(&db, "existing-session", &open_inventory(2)).await;
 
+    // Act
     migrations.run(&db).await.unwrap();
 
     let session = crate::domain::SessionId::new("existing-session").unwrap();
@@ -80,6 +93,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
         panic!("the migrated session should have a seat page");
     };
 
+    // Assert
     assert_eq!(configuration_version, 1);
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].seat_id.as_str(), seat(1));
@@ -114,6 +128,7 @@ async fn upgrading_the_schema_preserves_existing_seat_maps() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn price_expansion_preserves_existing_rows_and_projects_new_cents() {
+    // Arrange
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
 
@@ -128,12 +143,15 @@ async fn price_expansion_preserves_existing_rows_and_projects_new_cents() {
     config["seats"][0]["unitPrice"]["amount"] = serde_json::json!("12.05");
     provisioned(&db, "after", &config).await;
 
+    // Act
     let rows = sqlx::query_as::<_, (String, String, Option<i64>)>(
         "SELECT session_id, price_amount, price_cents FROM inventory_seats ORDER BY session_id",
     )
     .fetch_all(&db)
     .await
     .unwrap();
+
+    // Assert
     assert_eq!(
         rows,
         vec![

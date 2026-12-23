@@ -2,11 +2,15 @@ use super::super::*;
 
 #[test]
 fn startup_configuration_debug_lists_each_error_on_its_own_line() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let error = ConfigError(vec![
         "DATABASE_URL is required".into(),
         "PORT is invalid".into(),
     ]);
 
+    // Assert
     assert_eq!(
         format!("{error:?}"),
         "invalid configuration\n  - DATABASE_URL is required\n  - PORT is invalid\n"
@@ -15,6 +19,7 @@ fn startup_configuration_debug_lists_each_error_on_its_own_line() {
 
 #[test]
 fn every_invalid_variable_is_reported_at_once() {
+    // Arrange
     let error = config(&[
         ("DATABASE_URL", "mysql://db"),
         ("PORT", "0"),
@@ -33,8 +38,10 @@ fn every_invalid_variable_is_reported_at_once() {
         .map(|line| line.split(' ').next().unwrap())
         .collect();
 
+    // Act
     names.sort_unstable();
 
+    // Assert
     assert_eq!(
         names,
         [
@@ -53,11 +60,15 @@ fn every_invalid_variable_is_reported_at_once() {
 
 #[test]
 fn display_lists_errors_on_one_line() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let error = ConfigError(vec![
         "PORT must be valid".into(),
         "DATABASE_URL is required".into(),
     ]);
 
+    // Assert
     assert_eq!(
         error.to_string(),
         "invalid configuration: PORT must be valid; DATABASE_URL is required"

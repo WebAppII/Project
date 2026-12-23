@@ -2,6 +2,7 @@ use super::super::*;
 
 #[test]
 fn startup_configuration_reads_the_process_environment() {
+    // Arrange
     const CHILD: &str = "INVENTORY_CONFIG_TEST_CHILD";
 
     if std::env::var_os(CHILD).is_some() {
@@ -32,7 +33,11 @@ fn startup_configuration_reads_the_process_environment() {
         .output()
         .expect("the configuration test should start");
     let stdout = String::from_utf8_lossy(&result.stdout);
+
+    // Act
     let stderr = String::from_utf8_lossy(&result.stderr);
+
+    // Assert
     assert!(
         result.status.success() && stdout.contains("environment_checked"),
         "Child test failed:\n{stdout}\n{stderr}"

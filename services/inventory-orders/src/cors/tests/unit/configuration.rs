@@ -2,15 +2,26 @@ use crate::{config::CorsConfig, cors::layer};
 
 #[test]
 fn default_configuration_enables_cors() {
-    assert!(layer(&CorsConfig::default()).is_some());
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
+    let actual = layer(&CorsConfig::default());
+
+    // Assert
+    assert!(actual.is_some());
 }
 
 #[test]
 fn empty_origins_disable_cors() {
+    // Arrange
     let config = CorsConfig {
         allowed_origins: vec![],
         ..Default::default()
     };
 
-    assert!(layer(&config).is_none());
+    // Act
+    let actual = layer(&config);
+
+    // Assert
+    assert!(actual.is_none());
 }

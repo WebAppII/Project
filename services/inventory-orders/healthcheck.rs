@@ -33,9 +33,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     #[test]
     fn only_http_ok_is_healthy() {
-        assert!(super::healthy("HTTP/1.1 200 OK\r\n"));
-        assert!(!super::healthy("HTTP/1.1 503 Service Unavailable\r\n"));
-        assert!(!super::healthy("HTTP/1.1 2000"));
-        assert!(!super::healthy(""));
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        let ok = super::healthy("HTTP/1.1 200 OK\r\n");
+        let unavailable = super::healthy("HTTP/1.1 503 Service Unavailable\r\n");
+        let invalid_code = super::healthy("HTTP/1.1 2000");
+        let empty = super::healthy("");
+
+        // Assert
+        assert!(ok);
+        assert!(!unavailable);
+        assert!(!invalid_code);
+        assert!(!empty);
     }
 }

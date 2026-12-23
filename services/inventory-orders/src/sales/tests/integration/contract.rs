@@ -14,10 +14,14 @@ const SUMMARY_URI: &str = "/organiser/sessions/s1/sales-summary";
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn the_organiser_can_read_their_session_sales_summary() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client.provision("s1", open_inventory(3)).await;
+
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
 
     let token = organiser_token();
@@ -48,10 +52,14 @@ async fn the_organiser_can_read_their_session_sales_summary() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_administrator_can_read_any_session_sales_summary() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
 
     let token = admin_token();
@@ -74,13 +82,17 @@ async fn an_administrator_can_read_any_session_sales_summary() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn another_organisers_session_returns_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
     let mut inventory = open_inventory(2);
     inventory["organiserId"] = json!("organiser-2");
 
+    // Act
     let response = client.provision("s1", inventory).await;
+
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
 
     let token = organiser_token();
@@ -97,12 +109,16 @@ async fn another_organisers_session_returns_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_missing_session_returns_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
     let token = organiser_token();
+
+    // Act
     let response = client.get(SUMMARY_URI, Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = json_of(response).await;

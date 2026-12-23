@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn an_inventory_configuration_that_cannot_be_bound_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let mut unknown_field = open_inventory(1);
     unknown_field["note"] = json!("x");
@@ -18,8 +19,10 @@ async fn an_inventory_configuration_that_cannot_be_bound_answers_400() {
     wrong_type["configurationVersion"] = json!("one");
 
     for body in [json!({}), unknown_field, wrong_type] {
+        // Act
         let response = client.provision("s1", body).await;
 
+        // Assert
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(json_of(response).await["code"], "malformed_request");
     }
@@ -27,13 +30,16 @@ async fn an_inventory_configuration_that_cannot_be_bound_answers_400() {
 
 #[tokio::test]
 async fn an_invalid_inventory_configuration_answers_422_listing_every_invalid_field() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let mut invalid = open_inventory(1);
     invalid["configurationVersion"] = json!(0);
     invalid["seats"][0]["unitPrice"]["currency"] = json!("USD");
 
+    // Act
     let response = client.provision("s1", invalid).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -49,14 +55,17 @@ async fn an_invalid_inventory_configuration_answers_422_listing_every_invalid_fi
 /// Independent nested violations share one response (L16, L21).
 #[tokio::test]
 async fn provisioning_reports_invalid_amount_currency_and_nested_fields_together() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let mut config = open_inventory(2);
     config["eventId"] = json!("");
     config["seats"][1]["priceTierId"] = json!("");
     config["seats"][1]["unitPrice"] = json!({"amount":"12.0","currency":"USD"});
 
+    // Act
     let response = client.provision("s1", config).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -73,20 +82,26 @@ async fn provisioning_reports_invalid_amount_currency_and_nested_fields_together
 
 #[tokio::test]
 async fn a_seat_map_limit_that_is_not_a_number_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client.get("/sessions/s1/seats?limit=invalid", None).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_of(response).await["code"], "invalid_parameter");
 }
 
 #[tokio::test]
 async fn a_seat_map_limit_below_one_answers_422() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = client.get("/sessions/s1/seats?limit=0", None).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let problem = json_of(response).await;
     assert_eq!(problem["code"], "validation_failed");
@@ -101,11 +116,14 @@ async fn a_seat_map_limit_below_one_answers_422() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn provisioning_a_session_answers_201_with_the_seat_map_location() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client.provision("s1", open_inventory(2)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.headers()["location"], "/sessions/s1/seats");
     let body = json_of(response).await;
@@ -117,9 +135,14 @@ async fn provisioning_a_session_answers_201_with_the_seat_map_location() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_identical_provisioning_retry_answers_200() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     // An identical PUT is idempotent (L11).
@@ -136,9 +159,14 @@ async fn an_identical_provisioning_retry_answers_200() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_different_configuration_for_a_provisioned_session_answers_409() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
     let mut different = open_inventory(2);
     different["eventId"] = json!("different-event");
@@ -155,6 +183,7 @@ async fn a_different_configuration_for_a_provisioned_session_answers_409() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn provisioning_answers_404_when_no_inventory_row_is_written() {
+    // Arrange
     let (_container, db) = database().await;
 
     // Simulate a skipped insert so the follow-up lookup finds no row.
@@ -170,8 +199,11 @@ async fn provisioning_answers_404_when_no_inventory_row_is_written() {
     .unwrap();
 
     let client = client(db).await;
+
+    // Act
     let response = client.provision("s1", open_inventory(2)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "inventory_not_found");
 }
@@ -183,11 +215,14 @@ async fn provisioning_answers_404_when_no_inventory_row_is_written() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn the_seat_map_of_an_unknown_session_answers_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = client.get("/sessions/missing/seats", None).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "inventory_not_found");
 }
@@ -195,9 +230,14 @@ async fn the_seat_map_of_an_unknown_session_answers_404() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_map_limit_defaults_to_50_when_omitted() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(51)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     let response = client.get("/sessions/s1/seats", None).await;
@@ -216,9 +256,14 @@ async fn seat_map_limit_defaults_to_50_when_omitted() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_map_limit_is_capped_at_100() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(101)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     let response = client.get("/sessions/s1/seats?limit=101", None).await;
@@ -237,9 +282,14 @@ async fn seat_map_limit_is_capped_at_100() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_invalid_pagination_cursor_answers_400() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     // Invalid Base64, non-UTF-8 bytes, and text in an unsupported cursor format.
@@ -255,11 +305,16 @@ async fn an_invalid_pagination_cursor_answers_400() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
+    // Arrange
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     let cursor = URL_SAFE_NO_PAD.encode("1");
@@ -307,11 +362,16 @@ async fn legacy_seat_cursors_work_up_to_the_end_of_the_map() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_cursors_require_an_existing_anchor_in_the_requested_sector() {
+    // Arrange
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     for (anchor, sector) in [("missing", "Main"), ("seat-01", "Other")] {
@@ -334,9 +394,14 @@ async fn seat_cursors_require_an_existing_anchor_in_the_requested_sector() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn walking_the_seat_map_pages_returns_every_seat_once() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(2)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     let response = client
@@ -370,9 +435,14 @@ async fn walking_the_seat_map_pages_returns_every_seat_once() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn seat_map_page_sizes_preserve_order_without_duplicates() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
+
+    // Act
     let created = client.provision("s1", open_inventory(5)).await;
+
+    // Assert
     assert_eq!(created.status(), StatusCode::CREATED);
 
     // Page size must not change the order or omit seats (L18).

@@ -2,6 +2,7 @@ use super::super::*;
 
 #[test]
 fn nested_spans_preserve_the_request_id() {
+    // Arrange
     let out = capture(LogFormat::Json, "info", || {
         let request = tracing::info_span!(
             target: "inventory_orders::context",
@@ -16,8 +17,10 @@ fn nested_spans_preserve_the_request_id() {
         tracing::error!(event = "database_failed", "Database operation failed");
     });
 
+    // Act
     let event: serde_json::Value = parse_event(&out);
 
+    // Assert
     assert_eq!(event["span"]["name"], "create_hold");
     assert_eq!(event["span"]["hold_id"], 5);
 
@@ -54,11 +57,17 @@ fn check_error_context(level: &str) {
 
 #[test]
 fn warn_preserves_the_request_id() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act + Assert
     check_error_context("warn");
 }
 
 #[test]
 fn error_preserves_the_request_id() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act + Assert
     check_error_context("error");
 }
 
@@ -68,6 +77,9 @@ fn error_preserves_the_request_id() {
 
 #[test]
 fn module_override_enables_debug() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let out = capture(
         LogFormat::Pretty,
         "info,inventory_orders::logging=debug",
@@ -76,38 +88,51 @@ fn module_override_enables_debug() {
         },
     );
 
+    // Assert
     assert!(out.contains("Visible diagnostic"));
 }
 
 #[test]
 fn excludes_authorization() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let out = capture(LogFormat::Pretty, "info", || {
         tracing::info!("Visible control");
         tracing::info!(authorization = "secret-1", "Credential");
     });
 
+    // Assert
     assert!(out.contains("Visible control"));
     assert!(!out.contains("secret-"));
 }
 
 #[test]
 fn excludes_body() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let out = capture(LogFormat::Pretty, "info", || {
         tracing::info!("Visible control");
         tracing::warn!(body = "secret-2", "Payload");
     });
 
+    // Assert
     assert!(out.contains("Visible control"));
     assert!(!out.contains("secret-"));
 }
 
 #[test]
 fn excludes_external_target() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let out = capture(LogFormat::Pretty, "info", || {
         tracing::info!("Visible control");
         tracing::error!(target: "sqlx", "secret-3");
     });
 
+    // Assert
     assert!(out.contains("Visible control"));
     assert!(!out.contains("secret-"));
 }

@@ -40,38 +40,57 @@ async fn json_call(content_type: &str, body: &str) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn unsupported_media_type_returns_415() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let (status, body) = json_call("text/plain", r#"{"value":1}"#).await;
 
+    // Assert
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(body["code"], "unsupported_media_type");
 }
 
 #[tokio::test]
 async fn oversized_body_returns_413() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let (status, body) = json_call("application/json", r#"{"value":12345678901234567890}"#).await;
 
+    // Assert
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(body["code"], "content_too_large");
 }
 
 #[tokio::test]
 async fn missing_required_field_returns_400() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let (status, body) = json_call("application/json", r#"{"other":1}"#).await;
 
+    // Assert
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "malformed_request");
 }
 
 #[tokio::test]
 async fn malformed_json_returns_400() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let (status, body) = json_call("application/json", "{").await;
 
+    // Assert
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "malformed_request");
 }
 
 #[tokio::test]
 async fn valid_json_body_is_accepted() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let response = app()
         .oneshot(
             Request::builder()
@@ -83,6 +102,8 @@ async fn valid_json_body_is_accepted() {
         )
         .await
         .unwrap();
+
+    // Assert
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(response.extensions().get::<Problem>().is_none());
 }

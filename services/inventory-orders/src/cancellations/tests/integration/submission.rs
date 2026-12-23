@@ -103,23 +103,31 @@ async fn submit(app: &Router, token: &str, id: OrderId, tag: &str) -> Response {
 
 #[tokio::test]
 async fn submission_is_disabled_without_ticketing() {
+    // Arrange
     let db = crate::test_support::unreachable_database();
     let (app, token, _) = fixture(&db, None).await;
-    assert_eq!(
-        submit(&app, &token, OrderId::new(1).unwrap(), r#""1""#)
-            .await
-            .status(),
-        StatusCode::METHOD_NOT_ALLOWED
-    );
+
+    // Act
+    let actual = submit(&app, &token, OrderId::new(1).unwrap(), r#""1""#)
+        .await
+        .status();
+
+    // Assert
+    assert_eq!(actual, StatusCode::METHOD_NOT_ALLOWED);
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn submission_returns_the_original_response_without_rechecking_tickets() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let (app, token, calls) = fixture(&db, Some(Outcome::Clear)).await;
+
+    // Act
     let stale = submit(&app, &token, id, r#""2""#).await;
+
+    // Assert
     assert_eq!(stale.status(), StatusCode::PRECONDITION_FAILED);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let response = submit(&app, &token, id, r#""1""#).await;
@@ -141,8 +149,10 @@ async fn submission_returns_the_original_response_without_rechecking_tickets() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn unverified_or_used_tickets_leave_the_order_unchanged() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
+
     for (outcome, expected) in [
         (Outcome::Used, StatusCode::CONFLICT),
         (Outcome::Timeout, StatusCode::SERVICE_UNAVAILABLE),
@@ -150,7 +160,12 @@ async fn unverified_or_used_tickets_leave_the_order_unchanged() {
         (Outcome::WrongOrder, StatusCode::SERVICE_UNAVAILABLE),
     ] {
         let (app, token, calls) = fixture(&db, Some(outcome)).await;
-        assert_eq!(submit(&app, &token, id, r#""1""#).await.status(), expected);
+
+        // Act
+        let actual = submit(&app, &token, id, r#""1""#).await.status();
+
+        // Assert
+        assert_eq!(actual, expected);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let unchanged: bool = sqlx::query_scalar(
             "SELECT response->>'state'='PENDING_PAYMENT' AND response->>'version'='1'

@@ -17,6 +17,7 @@ impl HoldTransactions for NoTransactions {
 
 #[tokio::test]
 async fn an_invalid_seat_selection_is_refused_before_touching_the_database() {
+    // Arrange
     let session = SessionId::new("session-main").unwrap();
     let customer = CustomerId::new("customer-1").unwrap();
     let key = RequestKey::unchecked("key");
@@ -28,8 +29,10 @@ async fn an_invalid_seat_selection_is_refused_before_touching_the_database() {
     ];
 
     for (case, seats) in selections {
+        // Act
         let outcome = place_hold(&NoTransactions, &session, &customer, &key, seats).await;
 
+        // Assert
         assert!(
             matches!(outcome, Err(ServiceError::InvalidSeatSelection)),
             "{case}"

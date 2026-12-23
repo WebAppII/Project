@@ -8,6 +8,7 @@ use crate::test_support::{database, hold, open_inventory, provisioned, seat};
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(1)).await;
 
@@ -28,10 +29,13 @@ async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
         })
         .collect();
     let mut outcomes = Vec::new();
+
+    // Act
     for attempt in attempts {
         outcomes.push(attempt.await.unwrap());
     }
 
+    // Assert
     assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
     assert!(
         outcomes
@@ -49,6 +53,7 @@ async fn fifty_concurrent_holds_reserve_one_seat_exactly_once() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(2)).await;
 
@@ -65,6 +70,8 @@ async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
 
     // The second seat can be reserved while the first row is still locked (L19).
     let requested = [seat(2)];
+
+    // Act
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         hold(&db, "session-main", "customer-2", "other-seat", &requested),
@@ -73,6 +80,7 @@ async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
     .expect("the hold on the second seat should not wait for the first seat lock")
     .unwrap();
 
+    // Assert
     assert_eq!(result["items"][0]["seatId"], "seat-02");
     locked_seat.rollback().await.unwrap();
 }
@@ -80,12 +88,14 @@ async fn a_lock_on_one_seat_does_not_block_a_hold_on_another_seat() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn concurrent_holds_for_one_customer_respect_the_session_limit() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(12)).await;
 
     let first_basket: Vec<String> = (1..=6).map(seat).collect();
     let second_basket: Vec<String> = (7..=12).map(seat).collect();
 
+    // Act
     let (first, second) = tokio::join!(
         hold(
             &db,
@@ -103,6 +113,7 @@ async fn concurrent_holds_for_one_customer_respect_the_session_limit() {
         ),
     );
 
+    // Assert
     assert!(
         matches!(
             (&first, &second),

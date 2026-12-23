@@ -2,8 +2,12 @@ use super::super::*;
 
 #[test]
 fn only_the_database_url_is_required_and_the_rest_has_defaults() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let config = config(&[DATABASE]).unwrap();
 
+    // Assert
     assert_eq!(config.port, 8082);
     assert_eq!(config.database.max_connections, 12);
     assert_eq!(config.database.max_lifetime, Duration::from_secs(1800));

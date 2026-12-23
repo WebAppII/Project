@@ -50,6 +50,7 @@ async fn payments(
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_payment_retry_restores_the_original_id_from_postgres() {
+    // Arrange
     let (_container, db) = database().await;
     let caller = client(db.clone()).await;
     caller.provision("s1", open_inventory(2)).await;
@@ -61,7 +62,11 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
         .header("content-type", "application/json")
         .body(Body::from(json!({"holdId": hold["holdId"]}).to_string()))
         .unwrap();
+
+    // Act
     let response = caller.app.oneshot(request).await.unwrap();
+
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(response.headers()["x-request-id"], "checkout-123");
     let order = json_of(response).await;
@@ -137,17 +142,22 @@ async fn a_payment_retry_restores_the_original_id_from_postgres() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_creates_exactly_one_payment_task() {
+    // Arrange
     let (_container, db) = database().await;
     let held = held_seat(&db).await;
 
     let order_id = order_of(&db, &held, "order-key").await.unwrap();
 
     // order_of supplies the originating request ID to the order service.
+
+    // Act
     let tasks: Vec<(i64, Option<String>)> =
         sqlx::query_as("SELECT order_id, correlation_id FROM start_payment_tasks")
             .fetch_all(&db)
             .await
             .unwrap();
+
+    // Assert
     assert_eq!(
         tasks,
         vec![(order_id, Some("test-order-request".to_owned()))]
@@ -157,6 +167,7 @@ async fn an_order_creates_exactly_one_payment_task() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn upgrading_preserves_tasks_without_an_original_request_id() {
+    // Arrange
     let (_container, db) = crate::test_support::empty_database().await;
     let migrations = sqlx::migrate!();
 
@@ -200,6 +211,7 @@ async fn upgrading_preserves_tasks_without_an_original_request_id() {
     // Apply subsequent migrations and verify backward compatibility.
     migrations.run(&db).await.unwrap();
 
+    // Act
     let original: Option<String> = sqlx::query_scalar(
         "SELECT correlation_id
          FROM start_payment_tasks
@@ -210,5 +222,6 @@ async fn upgrading_preserves_tasks_without_an_original_request_id() {
     .await
     .unwrap();
 
+    // Assert
     assert_eq!(original, None);
 }

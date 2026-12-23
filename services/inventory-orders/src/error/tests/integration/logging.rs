@@ -52,11 +52,17 @@ async fn check_unavailable(problem: Problem, expected_code: &str) {
 
 #[tokio::test]
 async fn request_timeout_is_logged_once_with_request_id() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act + Assert
     check_unavailable(Problem::new(&REQUEST_TIMEOUT, "Timeout"), "request_timeout").await;
 }
 
 #[tokio::test]
 async fn overload_is_logged_once_with_request_id() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act + Assert
     check_unavailable(
         Problem::new(&SERVICE_OVERLOADED, "Overload"),
         "service_overloaded",
@@ -66,6 +72,9 @@ async fn overload_is_logged_once_with_request_id() {
 
 #[tokio::test]
 async fn unavailable_identity_provider_is_logged_once_with_request_id() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act + Assert
     check_unavailable(
         Problem::new(&IDENTITY_PROVIDER_UNAVAILABLE, "Unavailable"),
         "identity_provider_unavailable",

@@ -5,6 +5,9 @@ use crate::{error::Problem, service::ServiceError};
 /// Distinct 409 causes are distinguishable by code.
 #[test]
 fn conflicts_have_distinct_codes() {
+    // Arrange (inline inputs or shared fixtures)
+
+    // Act
     let codes = [
         ServiceError::SeatAlreadyReserved,
         ServiceError::CustomerHoldLimitExceeded,
@@ -13,6 +16,7 @@ fn conflicts_have_distinct_codes() {
     ]
     .map(|error| Problem::from(error).class.code);
 
+    // Assert
     assert_eq!(
         codes,
         [
@@ -26,6 +30,7 @@ fn conflicts_have_distinct_codes() {
 
 #[test]
 fn every_service_error_maps_to_its_problem_class() {
+    // Arrange
     let cases = [
         (ServiceError::InvalidSeatSelection, "validation_failed"),
         (ServiceError::HoldInProgress, "idempotency_key_in_progress"),
@@ -74,6 +79,10 @@ fn every_service_error_maps_to_its_problem_class() {
     ];
 
     for (error, expected) in cases {
-        assert_eq!(Problem::from(error).class.code, expected);
+        // Act
+        let actual = Problem::from(error).class.code;
+
+        // Assert
+        assert_eq!(actual, expected);
     }
 }

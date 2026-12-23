@@ -13,19 +13,24 @@ use crate::test_support::{
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_on_a_session_without_inventory_is_not_found() {
+    // Arrange
     let (_container, db) = database().await;
 
+    // Act
     let outcome = hold(&db, "missing", "customer-1", "key", &[seat(1)]).await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::InventoryNotFound)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_reserves_its_seats_and_totals_their_prices() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(3)).await;
 
+    // Act
     let placed = hold(
         &db,
         "session-main",
@@ -36,6 +41,7 @@ async fn a_hold_reserves_its_seats_and_totals_their_prices() {
     .await
     .unwrap();
 
+    // Assert
     assert_eq!(placed["total"]["amount"], "24.00");
     assert_eq!(placed["items"][0]["seatId"], "seat-01");
     let mut claimed = store::claimed_seats(&db, "session-main").await.unwrap();
@@ -46,39 +52,49 @@ async fn a_hold_reserves_its_seats_and_totals_their_prices() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_seat_held_by_another_customer_is_already_reserved() {
+    // Arrange
     let (_container, db) = database().await;
     held_seat(&db).await;
 
+    // Act
     let outcome = hold(&db, "session-main", "customer-2", "other-key", &[seat(1)]).await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::SeatAlreadyReserved)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_seat_outside_the_inventory_is_not_found() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(1)).await;
 
+    // Act
     let outcome = hold(&db, "session-main", "customer-1", "key", &[seat(99)]).await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::SeatNotFound)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_hold_after_the_sales_window_is_refused() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-closed", &closed_inventory(1)).await;
 
+    // Act
     let outcome = hold(&db, "session-closed", "customer-1", "key", &[seat(1)]).await;
 
+    // Assert
     assert!(matches!(outcome, Err(ServiceError::SalesClosed)));
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_customer_cannot_hold_more_than_ten_seats_of_a_session() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(11)).await;
     let ten_seats: Vec<String> = (1..=10).map(seat).collect();
@@ -86,8 +102,10 @@ async fn a_customer_cannot_hold_more_than_ten_seats_of_a_session() {
         .await
         .unwrap();
 
+    // Act
     let outcome = hold(&db, "session-main", "customer-1", "eleventh", &[seat(11)]).await;
 
+    // Assert
     assert!(matches!(
         outcome,
         Err(ServiceError::CustomerHoldLimitExceeded)
@@ -97,6 +115,7 @@ async fn a_customer_cannot_hold_more_than_ten_seats_of_a_session() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_expired_seat_claim_can_be_reserved_again() {
+    // Arrange
     let (_container, db) = database().await;
     let first = held_seat(&db).await;
     let old_id = hold_number(&first);
@@ -118,9 +137,12 @@ async fn an_expired_seat_claim_can_be_reserved_again() {
         .await
         .unwrap();
 
+    // Act
     let current_id: i64 = sqlx::query_scalar(
         "SELECT hold_id FROM seat_claims WHERE session_id = $1 AND seat_id = $2 AND expires_at > now()"
     ).bind("session-main").bind(seat(1)).fetch_one(&db).await.unwrap();
+
+    // Assert
     assert_ne!(current_id, old_id);
     assert_eq!(current_id, hold_number(&second));
 }
@@ -132,9 +154,11 @@ async fn an_expired_seat_claim_can_be_reserved_again() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_partial_basket_conflict_reserves_no_additional_seats() {
+    // Arrange
     let (_container, db) = database().await;
     let first = held_seat(&db).await;
 
+    // Act
     let result = hold(
         &db,
         "session-main",
@@ -144,6 +168,7 @@ async fn a_partial_basket_conflict_reserves_no_additional_seats() {
     )
     .await;
 
+    // Assert
     assert!(matches!(result, Err(ServiceError::SeatAlreadyReserved)));
     let claims: Vec<(String, i64)> =
         sqlx::query_as("SELECT seat_id, hold_id FROM seat_claims WHERE session_id = $1")
@@ -157,6 +182,7 @@ async fn a_partial_basket_conflict_reserves_no_additional_seats() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_failed_idempotency_write_rolls_back_the_entire_hold() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(2)).await;
 
@@ -191,7 +217,11 @@ async fn a_failed_idempotency_write_rolls_back_the_entire_hold() {
     let Err(ServiceError::Database(source)) = result else {
         panic!("expected a database failure on the idempotency write");
     };
+
+    // Act
     let sql_error = source.downcast_ref::<sqlx::Error>().unwrap();
+
+    // Assert
     assert_eq!(
         sql_error.as_database_error().unwrap().code().as_deref(),
         Some("P7001")
@@ -211,6 +241,7 @@ async fn a_failed_idempotency_write_rolls_back_the_entire_hold() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_invalid_stored_seat_price_does_not_create_a_hold() {
+    // Arrange
     let (_container, db) = database().await;
     provisioned(&db, "session-main", &open_inventory(1)).await;
 
@@ -226,6 +257,7 @@ async fn an_invalid_stored_seat_price_does_not_create_a_hold() {
     .await
     .unwrap();
 
+    // Act
     let result = hold(
         &db,
         "session-main",
@@ -235,6 +267,7 @@ async fn an_invalid_stored_seat_price_does_not_create_a_hold() {
     )
     .await;
 
+    // Assert
     assert!(matches!(result, Err(ServiceError::Database(_))));
     assert!(
         store::claimed_seats(&db, "session-main")

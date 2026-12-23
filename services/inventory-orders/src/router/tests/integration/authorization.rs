@@ -41,12 +41,16 @@ fn protected_routes(client: &Client) -> Vec<(&'static str, &'static str, String)
 
 #[tokio::test]
 async fn every_protected_route_refuses_a_request_without_a_token_with_401() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
     for (method, uri, _) in protected_routes(&client) {
+        // Act
         let response = client
             .send(method, uri, None, Some(HOLD_KEY), Some(json!({})))
             .await;
+
+        // Assert
         assert_eq!(
             response.status(),
             StatusCode::UNAUTHORIZED,
@@ -66,6 +70,7 @@ async fn every_protected_route_refuses_a_request_without_a_token_with_401() {
 
 #[tokio::test]
 async fn a_protected_route_rejects_an_unsupported_api_version_before_authentication() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let request = Request::builder()
         .uri("/holds/hold_1")
@@ -73,17 +78,21 @@ async fn a_protected_route_rejects_an_unsupported_api_version_before_authenticat
         .body(Body::empty())
         .unwrap();
 
+    // Act
     let response = client.app.oneshot(request).await.unwrap();
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(json_of(response).await["code"], "unsupported_api_version");
 }
 
 #[tokio::test]
 async fn every_protected_route_refuses_an_invalid_token_with_401() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
     for (method, uri, _) in protected_routes(&client) {
+        // Act
         let response = client
             .send(
                 method,
@@ -93,6 +102,8 @@ async fn every_protected_route_refuses_an_invalid_token_with_401() {
                 Some(json!({})),
             )
             .await;
+
+        // Assert
         assert_eq!(
             response.status(),
             StatusCode::UNAUTHORIZED,
@@ -108,9 +119,11 @@ async fn every_protected_route_refuses_an_invalid_token_with_401() {
 
 #[tokio::test]
 async fn every_protected_route_refuses_a_token_without_the_required_role_with_403() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
     for (method, uri, wrong_role) in protected_routes(&client) {
+        // Act
         let response = client
             .send(
                 method,
@@ -120,6 +133,8 @@ async fn every_protected_route_refuses_a_token_without_the_required_role_with_40
                 Some(json!({})),
             )
             .await;
+
+        // Assert
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {uri}");
         assert_eq!(
             json_of(response).await["code"],

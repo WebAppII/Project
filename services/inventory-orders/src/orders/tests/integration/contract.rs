@@ -68,17 +68,22 @@ async fn assert_problem(response: Response, status: StatusCode, code: &str) {
 
 #[tokio::test]
 async fn a_missing_hold_id_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = post_order(&client, Some(ORDER_KEY), json!({})).await;
 
+    // Assert
     assert_problem(response, StatusCode::BAD_REQUEST, "malformed_request").await;
 }
 
 #[tokio::test]
 async fn an_unknown_order_field_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = post_order(
         &client,
         Some(ORDER_KEY),
@@ -86,31 +91,40 @@ async fn an_unknown_order_field_answers_400() {
     )
     .await;
 
+    // Assert
     assert_problem(response, StatusCode::BAD_REQUEST, "malformed_request").await;
 }
 
 #[tokio::test]
 async fn a_missing_idempotency_key_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = post_order(&client, None, json!({"holdId": "hold_1"})).await;
 
+    // Assert
     assert_problem(response, StatusCode::BAD_REQUEST, "invalid_idempotency_key").await;
 }
 
 #[tokio::test]
 async fn an_invalid_idempotency_key_answers_400() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = post_order(&client, Some("not-a-uuid"), json!({"holdId": "hold_1"})).await;
 
+    // Assert
     assert_problem(response, StatusCode::BAD_REQUEST, "invalid_idempotency_key").await;
 }
 
 #[tokio::test]
 async fn an_oversized_order_body_answers_413() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
+    // Act
     let response = post_order(
         &client,
         Some(ORDER_KEY),
@@ -118,6 +132,7 @@ async fn an_oversized_order_body_answers_413() {
     )
     .await;
 
+    // Assert
     assert_problem(response, StatusCode::PAYLOAD_TOO_LARGE, "content_too_large").await;
 }
 
@@ -128,6 +143,7 @@ async fn an_oversized_order_body_answers_413() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_order_answers_201_and_converts_its_hold() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     provision(&client).await;
@@ -135,9 +151,12 @@ async fn an_order_answers_201_and_converts_its_hold() {
 
     create_order(&client, &hold_id).await;
 
+    // Act
     let converted = client
         .get(&format!("/holds/{hold_id}"), Some(&client.customer))
         .await;
+
+    // Assert
     assert_eq!(converted.status(), StatusCode::OK);
     assert_eq!(json_of(converted).await["state"], "CONVERTED");
 }
@@ -145,17 +164,21 @@ async fn an_order_answers_201_and_converts_its_hold() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_unknown_hold_answers_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
+    // Act
     let response = post_order(&client, Some(ORDER_KEY), json!({"holdId": "hold_1"})).await;
 
+    // Assert
     assert_problem(response, StatusCode::NOT_FOUND, "hold_not_found").await;
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn a_converted_hold_with_a_new_key_answers_409() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     provision(&client).await;
@@ -163,14 +186,18 @@ async fn a_converted_hold_with_a_new_key_answers_409() {
     create_order(&client, &hold_id).await;
 
     // A new key forces a new attempt to convert the same hold (L11).
+
+    // Act
     let response = post_order(&client, Some(SECOND_ORDER_KEY), json!({"holdId": hold_id})).await;
 
+    // Assert
     assert_problem(response, StatusCode::CONFLICT, "hold_inactive").await;
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn reusing_an_order_key_for_a_different_hold_answers_422() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     provision(&client).await;
@@ -178,8 +205,10 @@ async fn reusing_an_order_key_for_a_different_hold_answers_422() {
     let second = create_hold(&client, 2, SECOND_HOLD_KEY).await;
     create_order(&client, &first).await;
 
+    // Act
     let response = post_order(&client, Some(ORDER_KEY), json!({"holdId": second})).await;
 
+    // Assert
     assert_problem(
         response,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -195,6 +224,7 @@ async fn reusing_an_order_key_for_a_different_hold_answers_422() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn replay_keeps_the_original_payment_task_correlation_id() {
+    // Arrange
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
@@ -205,6 +235,8 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
 
     // Two HTTP requests, one business operation (L11).
     let mut orders = Vec::new();
+
+    // Act
     for request_id in ["first-request", "retry-request"] {
         let request = Request::post("/orders")
             .header("authorization", format!("Bearer {}", client.customer))
@@ -218,6 +250,8 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
         assert_eq!(response.headers()["x-request-id"], request_id);
         orders.push(json_of(response).await);
     }
+
+    // Assert
     assert_eq!(orders[0], orders[1]);
     let tasks: Vec<(i64, String)> =
         sqlx::query_as("SELECT order_id, correlation_id FROM start_payment_tasks")
@@ -236,11 +270,13 @@ async fn replay_keeps_the_original_payment_task_correlation_id() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn another_customers_hold_answers_404() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     provision(&client).await;
     let hold_id = create_hold(&client, 1, HOLD_KEY).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -251,12 +287,14 @@ async fn another_customers_hold_answers_404() {
         )
         .await;
 
+    // Assert
     assert_problem(response, StatusCode::NOT_FOUND, "hold_not_found").await;
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn customers_can_only_read_their_own_orders() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     provision(&client).await;
@@ -265,8 +303,11 @@ async fn customers_can_only_read_their_own_orders() {
     let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
 
     let own = client.get(&uri, Some(&client.customer)).await;
+
+    // Act
     let foreign = client.get(&uri, Some(&client.other_customer)).await;
 
+    // Assert
     assert_eq!(own.status(), StatusCode::OK);
     assert_eq!(own.headers()[header::ETAG], "\"1\"");
     assert_eq!(own.headers()[header::CACHE_CONTROL], "no-store");
@@ -279,9 +320,11 @@ async fn customers_can_only_read_their_own_orders() {
 
 #[tokio::test]
 async fn administrator_role_alone_cannot_create_orders() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::admin_token();
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -292,17 +335,21 @@ async fn administrator_role_alone_cannot_create_orders() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(json_of(response).await["code"], "forbidden");
 }
 
 #[tokio::test]
 async fn administrator_passes_the_role_check_before_order_id_parsing() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::admin_token();
 
+    // Act
     let response = client.get("/orders/invalid", Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "order_not_found");
 }
@@ -310,6 +357,7 @@ async fn administrator_passes_the_role_check_before_order_id_parsing() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn administrator_can_read_another_customers_order() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
@@ -317,7 +365,11 @@ async fn administrator_can_read_another_customers_order() {
     let hold_id = create_hold(&client, 1, HOLD_KEY).await;
     let order = create_order(&client, &hold_id).await;
     let uri = format!("/orders/{}", order["orderId"].as_str().unwrap());
+
+    // Act
     let owner = client.get(&uri, Some(&client.customer)).await;
+
+    // Assert
     assert_eq!(owner.status(), StatusCode::OK);
     let token = crate::auth::tests::admin_token();
 
@@ -332,12 +384,15 @@ async fn administrator_can_read_another_customers_order() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn administrator_gets_404_for_a_missing_order() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
     let token = crate::auth::tests::admin_token();
 
+    // Act
     let response = client.get("/orders/ord_1", Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await["code"], "order_not_found");
 }
@@ -346,6 +401,7 @@ async fn administrator_gets_404_for_a_missing_order() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn conditional_order_reads_respect_visibility_and_version() {
+    // Arrange
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     let (_container, db) = database().await;
@@ -363,7 +419,11 @@ async fn conditional_order_reads_respect_visibility_and_version() {
             .unwrap();
         client.app.clone().oneshot(request)
     };
+
+    // Act
     let current = read(&client.customer, "\"0\"").await.unwrap();
+
+    // Assert
     assert_eq!(current.status(), StatusCode::OK);
     assert_eq!(current.headers()["etag"], "\"1\"");
     let tag = current.headers()["etag"].to_str().unwrap();
@@ -388,13 +448,18 @@ async fn conditional_order_reads_respect_visibility_and_version() {
 
 #[tokio::test]
 async fn invalid_history_parameters_are_rejected_before_storage() {
+    // Arrange
     let c = client(unreachable_database()).await;
+
     for (query, expected) in [
         ("limit=0", StatusCode::UNPROCESSABLE_ENTITY),
         ("limit=x", StatusCode::BAD_REQUEST),
         ("cursor=invalid", StatusCode::BAD_REQUEST),
     ] {
+        // Act
         let response = c.get(&format!("/orders?{query}"), Some(&c.customer)).await;
+
+        // Assert
         assert_eq!(response.status(), expected);
     }
 }
@@ -402,6 +467,7 @@ async fn invalid_history_parameters_are_rejected_before_storage() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn history_pages_are_stable_and_scoped_to_the_customer() {
+    // Arrange
     let (_container, db) = database().await;
     let c = client(db.clone()).await;
     provision(&c).await;
@@ -410,7 +476,10 @@ async fn history_pages_are_stable_and_scoped_to_the_customer() {
     let h = create_hold(&c, 2, SECOND_HOLD_KEY).await;
     let second = json_of(post_order(&c, Some(SECOND_ORDER_KEY), json!({"holdId":h})).await).await;
 
+    // Act
     let empty = json_of(c.get("/orders", Some(&c.other_customer)).await).await;
+
+    // Assert
     assert_eq!(empty, json!({"items":[],"nextCursor":null,"limit":50}));
     let all = json_of(c.get("/orders?limit=101", Some(&c.customer)).await).await;
     assert_eq!(all["limit"], 100);
@@ -445,6 +514,7 @@ async fn history_pages_are_stable_and_scoped_to_the_customer() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn ticketing_receives_the_order_context_for_the_correct_customer() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
@@ -458,8 +528,10 @@ async fn ticketing_receives_the_order_context_for_the_correct_customer() {
 
     let uri = format!("/internal/orders/{order_id}/ticket-context?customerId=customer-1");
 
+    // Act
     let response = client.get(&uri, Some(&token)).await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
@@ -482,11 +554,13 @@ async fn ticketing_receives_the_order_context_for_the_correct_customer() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn ticketing_receives_one_expected_ticket_per_order_item() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
     provision(&client).await;
 
+    // Act
     let response = client
         .send(
             "POST",
@@ -499,6 +573,7 @@ async fn ticketing_receives_one_expected_ticket_per_order_item() {
         )
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::CREATED);
 
     let hold = json_of(response).await;
@@ -522,6 +597,7 @@ async fn ticketing_receives_one_expected_ticket_per_order_item() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn ticketing_cannot_read_another_customers_order_context() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
@@ -535,19 +611,23 @@ async fn ticketing_cannot_read_another_customers_order_context() {
 
     let uri = format!("/internal/orders/{order_id}/ticket-context?customerId=customer-2");
 
+    // Act
     let response = client.get(&uri, Some(&token)).await;
 
+    // Assert
     assert_problem(response, StatusCode::NOT_FOUND, "order_not_found").await;
 }
 
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn ticketing_receives_404_for_a_missing_order() {
+    // Arrange
     let (_container, db) = database().await;
     let client = client(db).await;
 
     let token = crate::auth::tests::ticketing_token();
 
+    // Act
     let response = client
         .get(
             "/internal/orders/ord_999/ticket-context?customerId=customer-1",
@@ -555,6 +635,7 @@ async fn ticketing_receives_404_for_a_missing_order() {
         )
         .await;
 
+    // Assert
     assert_problem(response, StatusCode::NOT_FOUND, "order_not_found").await;
 }
 
@@ -564,26 +645,32 @@ async fn ticketing_receives_404_for_a_missing_order() {
 
 #[tokio::test]
 async fn ticket_context_requires_a_customer_identifier() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::ticketing_token();
 
+    // Act
     let response = client
         .get("/internal/orders/ord_1/ticket-context", Some(&token))
         .await;
 
+    // Assert
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn ticket_context_rejects_invalid_customer_identifiers() {
+    // Arrange
     let client = client(unreachable_database()).await;
     let token = crate::auth::tests::ticketing_token();
 
     for customer_id in ["", "invalid%20id", "invalid!", "invalid.id"] {
         let uri = format!("/internal/orders/ord_1/ticket-context?customerId={customer_id}");
 
+        // Act
         let response = client.get(&uri, Some(&token)).await;
 
+        // Assert
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
         let body = json_of(response).await;
@@ -595,6 +682,7 @@ async fn ticket_context_rejects_invalid_customer_identifiers() {
 
 #[tokio::test]
 async fn ticket_context_rejects_other_services_and_user_roles() {
+    // Arrange
     let client = client(unreachable_database()).await;
 
     let uri = "/internal/orders/ord_1/ticket-context?customerId=customer-1";
@@ -605,8 +693,10 @@ async fn ticket_context_rejects_other_services_and_user_roles() {
         crate::auth::tests::organiser_token(),
         crate::auth::tests::admin_token(),
     ] {
+        // Act
         let response = client.get(uri, Some(&token)).await;
 
+        // Assert
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 }

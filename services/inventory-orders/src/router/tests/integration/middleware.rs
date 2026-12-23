@@ -2,6 +2,7 @@
 
 #[tokio::test]
 async fn overloaded_requests_return_503_with_retry_after() {
+    // Arrange
     use axum::{
         body::{Body, to_bytes},
         http::{Request, StatusCode, header},
@@ -21,12 +22,14 @@ async fn overloaded_requests_return_503_with_retry_after() {
             crate::router::error::render_problems,
         ));
 
+    // Act
     let response = app
         .clone()
         .oneshot(Request::new(Body::empty()))
         .await
         .unwrap();
 
+    // Assert
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[header::RETRY_AFTER], "1");
     assert_eq!(
@@ -45,6 +48,7 @@ async fn overloaded_requests_return_503_with_retry_after() {
 
 #[tokio::test]
 async fn a_handler_panic_is_logged_with_its_request_id() {
+    // Arrange
     let _guard = crate::test_support::isolate_tracing();
 
     use axum::{
@@ -85,11 +89,14 @@ async fn a_handler_panic_is_logged_with_its_request_id() {
         .body(Body::empty())
         .unwrap();
 
+    // Act
     let response = app
         .oneshot(request)
         .with_subscriber(subscriber)
         .await
         .unwrap();
+
+    // Assert
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(response.headers()["x-request-id"], "l13-test-500");
 

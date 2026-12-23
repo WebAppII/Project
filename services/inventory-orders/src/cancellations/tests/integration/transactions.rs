@@ -10,10 +10,15 @@ const CALLER: &str = "customer-1";
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn concurrent_retries_are_rejected_only_for_the_same_caller_and_key() {
+    // Arrange
     let (_container, db) = database().await;
     let key = RequestKey::unchecked("cancel");
     let mut a = db.begin_cancellation().await.unwrap();
+
+    // Act
     let mut b = db.begin_cancellation().await.unwrap();
+
+    // Assert
     assert!(a.try_lock_request(CALLER, &key).await.unwrap());
     assert!(!b.try_lock_request(CALLER, &key).await.unwrap());
     assert!(b.try_lock_request("customer-2", &key).await.unwrap());
@@ -51,13 +56,18 @@ async fn stage(
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn rollback_discards_the_cancellation_order_update_and_replay() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let key = RequestKey::unchecked("cancel");
     let mut tx = db.begin_cancellation().await.unwrap();
     stage(&mut tx, id, &key).await;
     tx.rollback().await.unwrap();
+
+    // Act
     let mut check = db.begin_cancellation().await.unwrap();
+
+    // Assert
     assert!(!check.cancellation_exists(id).await.unwrap());
     assert!(
         check
@@ -78,12 +88,18 @@ async fn rollback_discards_the_cancellation_order_update_and_replay() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn commit_preserves_the_original_response_until_expiry() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let key = RequestKey::unchecked("cancel");
     let mut tx = db.begin_cancellation().await.unwrap();
     let other = ReadScope::Own(CustomerId::new("customer-2").unwrap());
-    assert!(tx.lock_order(id, &other).await.unwrap().is_none());
+
+    // Act
+    let actual = tx.lock_order(id, &other).await.unwrap();
+
+    // Assert
+    assert!(actual.is_none());
     let original = stage(&mut tx, id, &key).await;
     CancellationTransaction::commit(tx).await.unwrap();
     sqlx::query(

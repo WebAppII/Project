@@ -2,6 +2,7 @@ use super::super::*;
 
 #[tokio::test]
 async fn json_keeps_context_and_typed_fields_without_credentials() {
+    // Arrange
     let _guard = crate::test_support::isolate_tracing();
 
     use axum::{Router, body::Body, http::Request, routing::get};
@@ -25,8 +26,10 @@ async fn json_keeps_context_and_typed_fields_without_credentials() {
         .body(Body::from("secret-body"))
         .unwrap();
 
+    // Act
     let response = app.oneshot(req).with_subscriber(logger).await.unwrap();
 
+    // Assert
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["x-request-id"], "abc-123");
 

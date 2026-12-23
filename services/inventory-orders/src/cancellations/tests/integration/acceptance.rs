@@ -25,9 +25,12 @@ fn command(id: OrderId) -> CancellationCommand {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn missing_or_unrelated_clearance_and_used_tickets_do_not_change_the_order() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let cmd = command(id);
+
+    // Act
     for decision in [
         TicketDecision::Pending,
         TicketDecision::Cleared(OrderId::new(id.number() + 1).unwrap()),
@@ -39,6 +42,8 @@ async fn missing_or_unrelated_clearance_and_used_tickets_do_not_change_the_order
             Acceptance::AwaitingTicketCheck
         ));
     }
+
+    // Assert
     assert!(matches!(
         accept_cancellation(&db, &cmd, |v| v == 1, TicketDecision::Used).await,
         Err(ServiceError::TicketAlreadyUsed)
@@ -59,6 +64,7 @@ async fn missing_or_unrelated_clearance_and_used_tickets_do_not_change_the_order
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn an_accepted_retry_precedes_the_version_and_ticket_checks() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let mut cmd = command(id);
@@ -69,6 +75,8 @@ async fn an_accepted_retry_precedes_the_version_and_ticket_checks() {
     else {
         panic!("expected creation")
     };
+
+    // Act
     let Acceptance::Replayed(replayed) = accept_cancellation(
         &db,
         &cmd,
@@ -79,6 +87,8 @@ async fn an_accepted_retry_precedes_the_version_and_ticket_checks() {
     .unwrap() else {
         panic!("expected replay")
     };
+
+    // Assert
     assert_eq!(first, replayed);
     cmd.input.reason = "Changed reason".into();
     assert!(matches!(
@@ -94,10 +104,15 @@ async fn an_accepted_retry_precedes_the_version_and_ticket_checks() {
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn access_and_version_are_checked_before_acceptance() {
+    // Arrange
     let (_container, db) = database().await;
     let id = create_order(&db).await;
     let mut cmd = command(id);
+
+    // Act
     cmd.caller = CancellationCaller::Customer(CustomerId::new("customer-2").unwrap());
+
+    // Assert
     assert!(matches!(
         accept_cancellation(&db, &cmd, |_| true, TicketDecision::Cleared(id)).await,
         Err(ServiceError::OrderNotFound)

@@ -45,6 +45,7 @@ fn check_total(prices: &[u64]) {
 
 #[test]
 fn generated_order_totals_equal_the_sum_of_their_lines() {
+    // Arrange
     const MAX: u64 = u64::MAX / 10;
     check_total(&[0]);
     check_total(&[1, 99, 100, 101]);
@@ -52,6 +53,8 @@ fn generated_order_totals_equal_the_sum_of_their_lines() {
 
     // A fixed seed makes a failing basket reproducible (L21).
     let mut rng = StdRng::seed_from_u64(20261214);
+
+    // Act + Assert
     for size in 1..=10 {
         for _ in 0..50 {
             let prices: Vec<u64> = (0..size).map(|_| rng.random_range(0..=MAX)).collect();

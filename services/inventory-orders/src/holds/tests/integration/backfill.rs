@@ -5,6 +5,7 @@ use crate::test_support::empty_database;
 #[tokio::test]
 #[ignore = "requires Docker"]
 async fn backfill_preserves_active_claims_and_unexpired_replay_windows() {
+    // Arrange
     let (_container, db) = empty_database().await;
     let migrations = sqlx::migrate!();
     migrations.run_to(1, &db).await.unwrap();
@@ -30,6 +31,8 @@ async fn backfill_preserves_active_claims_and_unexpired_replay_windows() {
     .unwrap();
 
     migrations.run_to(2, &db).await.unwrap();
+
+    // Act
     let claims: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT c.seat_id, h.request_key, c.expires_at = h.expires_at
          FROM seat_claims c JOIN holds h ON h.id = c.hold_id
@@ -38,6 +41,8 @@ async fn backfill_preserves_active_claims_and_unexpired_replay_windows() {
     .fetch_all(&db)
     .await
     .unwrap();
+
+    // Assert
     assert_eq!(
         claims,
         vec![

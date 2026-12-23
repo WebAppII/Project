@@ -72,16 +72,21 @@ async fn send(app: &Router, token: &str, tags: &[&str]) -> axum::response::Respo
 
 #[tokio::test]
 async fn cancellation_requires_an_if_match_header() {
+    // Arrange
     let (app, customer) = fixture().await;
-    assert_eq!(
-        send(&app, &customer, &[]).await.status(),
-        StatusCode::PRECONDITION_REQUIRED
-    );
+
+    // Act
+    let actual = send(&app, &customer, &[]).await.status();
+
+    // Assert
+    assert_eq!(actual, StatusCode::PRECONDITION_REQUIRED);
 }
 
 #[tokio::test]
 async fn cancellation_requires_one_matching_strong_order_tag() {
+    // Arrange
     let (app, customer) = fixture().await;
+
     for tags in [
         vec!["*"],
         vec![r#""2""#],
@@ -89,21 +94,27 @@ async fn cancellation_requires_one_matching_strong_order_tag() {
         vec![r#""3""#, r#""2""#],
         vec![r#""2", "3""#],
     ] {
-        assert_eq!(
-            send(&app, &customer, &tags).await.status(),
-            StatusCode::PRECONDITION_FAILED
-        );
+        // Act
+        let actual = send(&app, &customer, &tags).await.status();
+
+        // Assert
+        assert_eq!(actual, StatusCode::PRECONDITION_FAILED);
     }
 }
 
 #[tokio::test]
 async fn cancellation_keeps_the_verified_caller_identity() {
+    // Arrange
     let (app, customer) = fixture().await;
+
     for (token, expected) in [
         (customer, "customer-1"),
         (auth::tests::admin_token(), "admin-1"),
     ] {
+        // Act
         let response = send(&app, &token, &[r#""3""#]).await;
+
+        // Assert
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 128)
             .await
