@@ -15,6 +15,9 @@
         "name": "INVENTORY_PROVISIONER"
       },
       {
+        "name": "TICKET_CONTEXT_READER"
+      },
+      {
         "name": "ADMIN"
       }
     ]
@@ -103,6 +106,22 @@
 
   "clients": [
     {
+      "clientId": "ticketing-service",
+      "name": "Ticketing Service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "roles",
+        "inventory-orders-audience"
+      ]
+    },
+    {
       "clientId": "catalogue-service",
       "name": "Catalogue Service",
       "enabled": true,
@@ -181,6 +200,12 @@
     }
   ],
   "users": [
+    {
+      "username": "service-account-ticketing-service",
+      "enabled": true,
+      "serviceAccountClientId": "ticketing-service",
+      "realmRoles": ["TICKET_CONTEXT_READER"]
+    },
     {
       "username": "service-account-catalogue-service",
       "enabled": true,
