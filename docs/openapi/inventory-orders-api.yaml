@@ -646,7 +646,6 @@ paths:
     get:
       tags: [Sales]
       operationId: getSessionSalesSummary
-      x-status: planned
       summary: Get session sales summary
       description: >-
         The session organiser or an administrator can retrieve the sales summary.

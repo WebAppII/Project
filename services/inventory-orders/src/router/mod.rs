@@ -5,7 +5,7 @@ use crate::{
     config::CorsConfig,
     cors,
     error::{self, Problem},
-    holds, inventory, orders, request_id,
+    holds, inventory, orders, request_id, sales,
     state::App,
 };
 use axum::{
@@ -81,13 +81,24 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         )
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
 
-    // Only these read routes accept the administrator role (L24).
+    // Customers can read their own holds and orders. Administrators can read all (L24).
     let read_routes = Router::new()
         .route("/holds/{id}", get(holds::http::get_hold))
         .route("/orders/{id}", get(orders::http::get))
         .route_layer(from_fn_with_state(
             verifier.clone(),
             auth::require_customer_or_admin,
+        ));
+
+    // Restrict sales summaries to organisers and administrators (L24).
+    let sales_routes = Router::new()
+        .route(
+            "/organiser/sessions/{session_id}/sales-summary",
+            get(sales::http::summary),
+        )
+        .route_layer(from_fn_with_state(
+            verifier.clone(),
+            auth::require_organiser_or_admin,
         ));
 
     // Apply the provisioner role check only to the internal inventory route.
@@ -107,6 +118,7 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         .route("/sessions/{id}/seats", get(inventory::http::seats))
         .merge(customer_routes)
         .merge(read_routes)
+        .merge(sales_routes)
         .merge(internal_routes)
         .fallback(error::route_not_found)
         .method_not_allowed_fallback(error::method_not_allowed)

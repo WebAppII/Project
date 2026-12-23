@@ -23,6 +23,7 @@ mod logging;
 mod orders;
 mod request_id;
 mod router;
+mod sales;
 mod service;
 mod state;
 mod store;

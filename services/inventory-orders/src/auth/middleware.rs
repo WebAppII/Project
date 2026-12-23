@@ -3,6 +3,7 @@
 use super::jwt::bearer_token;
 use super::{AuthError, JwtVerifier, jwt::AccessTokenClaims};
 use crate::domain::{CustomerId, ReadScope};
+use crate::sales::service::SalesScope;
 use axum::{
     extract::State,
     middleware::Next,
@@ -67,6 +68,46 @@ pub(crate) async fn require_customer_or_admin(
         ReadScope::Own(customer)
     } else {
         return AuthError::Forbidden("Missing customer or administrator role").into_response();
+    };
+
+    request.extensions_mut().insert(scope);
+    next.run(request).await
+}
+
+/// Allows organisers and administrators to read sales summaries (L24).
+///
+/// Organisers are restricted to sessions belonging to their JWT subject.
+/// Administrators can access all sessions.
+pub(crate) async fn require_organiser_or_admin(
+    State(verifier): State<JwtVerifier>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if let Err(problem) = crate::http::headers::version(request.headers()) {
+        return problem.into_response();
+    }
+
+    let Some(token) = bearer_token(request.headers()) else {
+        return AuthError::MissingToken.into_response();
+    };
+
+    let claims = match verifier.verify(token).await {
+        Ok(claims) => claims,
+        Err(error) => return error.into_response(),
+    };
+
+    let Some(subject) = claims.sub.filter(|id| !id.trim().is_empty()) else {
+        return AuthError::InvalidToken.into_response();
+    };
+
+    let roles = claims.realm_access.roles;
+
+    let scope = if roles.iter().any(|role| role == "ADMIN") {
+        SalesScope::All
+    } else if roles.iter().any(|role| role == "ORGANIZER") {
+        SalesScope::Organiser(subject)
+    } else {
+        return AuthError::Forbidden("Missing organiser or administrator role").into_response();
     };
 
     request.extensions_mut().insert(scope);
