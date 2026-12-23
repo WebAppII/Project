@@ -61,6 +61,35 @@ impl From<ServiceError> for Problem {
             OrderKeyReused => {
                 Self::new(&IDEMPOTENCY_KEY_REUSED, "Key reused with a different hold")
             }
+            OrderNotFound => Self::new(&ORDER_NOT_FOUND, "Order not found"),
+            CancellationInProgress => Self::new(
+                &IDEMPOTENCY_KEY_IN_PROGRESS,
+                "Cancellation request still in progress",
+            ),
+            CancellationKeyReused => Self::new(
+                &IDEMPOTENCY_KEY_REUSED,
+                "Key reused with different cancellation data",
+            ),
+            CancellationAlreadyRequested => Self::new(
+                &CANCELLATION_ALREADY_REQUESTED,
+                "A cancellation already exists for this order",
+            ),
+            CancellationDeadlinePassed => Self::new(
+                &CANCELLATION_DEADLINE_PASSED,
+                "Cancellation must be requested at least 24 hours before the session starts",
+            ),
+            OrderNotCancellable => Self::new(
+                &ORDER_NOT_CANCELLABLE,
+                "The order cannot be cancelled in its current state",
+            ),
+            TicketingUnavailable => Self::new(
+                &TICKETING_UNAVAILABLE,
+                "Ticketing could not confirm cancellation eligibility",
+            ),
+            TicketAlreadyUsed => Self::new(
+                &TICKET_ALREADY_USED,
+                "At least one ticket belonging to this order has already been used",
+            ),
             HoldNotFound => Self::new(&HOLD_NOT_FOUND, "Hold not found"),
             HoldInactive => Self::new(&HOLD_INACTIVE, "Hold is no longer active"),
             PreconditionFailed => Self::new(

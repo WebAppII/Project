@@ -27,6 +27,22 @@ pub(crate) enum ServiceError {
     OrderInProgress,
     #[error("idempotency key reused for a different hold")]
     OrderKeyReused,
+    #[error("order not found")]
+    OrderNotFound,
+    #[error("cancellation request already in progress")]
+    CancellationInProgress,
+    #[error("idempotency key reused for a different cancellation request")]
+    CancellationKeyReused,
+    #[error("an order cancellation already exists")]
+    CancellationAlreadyRequested,
+    #[error("the cancellation deadline has passed")]
+    CancellationDeadlinePassed,
+    #[error("the order cannot be cancelled in its current state")]
+    OrderNotCancellable,
+    #[error("at least one ticket has already been used")]
+    TicketAlreadyUsed,
+    #[error("ticket verification unavailable")]
+    TicketingUnavailable,
     #[error("hold not found")]
     HoldNotFound,
     #[error("hold is no longer active")]

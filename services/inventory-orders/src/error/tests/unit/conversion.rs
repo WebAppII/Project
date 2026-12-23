@@ -40,6 +40,26 @@ fn every_service_error_maps_to_its_problem_class() {
         (ServiceError::SeatNotFound, "seat_not_found"),
         (ServiceError::OrderInProgress, "idempotency_key_in_progress"),
         (ServiceError::OrderKeyReused, "idempotency_key_reused"),
+        (ServiceError::OrderNotFound, "order_not_found"),
+        (
+            ServiceError::CancellationInProgress,
+            "idempotency_key_in_progress",
+        ),
+        (
+            ServiceError::CancellationKeyReused,
+            "idempotency_key_reused",
+        ),
+        (
+            ServiceError::CancellationAlreadyRequested,
+            "cancellation_already_requested",
+        ),
+        (
+            ServiceError::CancellationDeadlinePassed,
+            "cancellation_deadline_passed",
+        ),
+        (ServiceError::OrderNotCancellable, "order_not_cancellable"),
+        (ServiceError::TicketingUnavailable, "ticketing_unavailable"),
+        (ServiceError::TicketAlreadyUsed, "ticket_already_used"),
         (ServiceError::HoldNotFound, "hold_not_found"),
         (ServiceError::HoldInactive, "hold_inactive"),
         (ServiceError::PreconditionFailed, "precondition_failed"),
