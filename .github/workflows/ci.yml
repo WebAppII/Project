@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, catalogue, "milestone/m3", tests]
+    branches: [main, "milestone/m3", "milestone/m4", tests]
   pull_request:
     branches: [main]
   workflow_dispatch:
