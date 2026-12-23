@@ -94,11 +94,9 @@ class VenueController(
      */
     @GetMapping("/venues", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listVenues(
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestParam(name = "cursor", required = false) cursor: String?,
         @RequestParam(name = "limit", required = false) limit: Long?,
     ): VenuePageResponseDto {
-        ApiHeaders.validateVersion(apiVersion)
         val pageSize = Pagination.limit(limit)
         val page = venueQueryService.listVenues(after = venuePageKeyOf(cursor), limit = pageSize)
         return VenuePageResponseDto(
@@ -116,10 +114,8 @@ class VenueController(
     @GetMapping("/venues/{venueId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getVenue(
         @PathVariable venueId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
     ): ResponseEntity<VenueResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val venue = venueQueryService.getVenue(parseParameter("venueId") { VenueId(venueId) })
         val etagValue = etagOf(venue.version)
         val cacheControl = CacheControl.noCache().cachePublic()
@@ -143,12 +139,10 @@ class VenueController(
      */
     @PostMapping("/venues", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun createVenue(
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @Valid @RequestBody body: VenueWriteRequestDto,
         principal: Principal?,
     ): ResponseEntity<VenueResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val venue = venueCommandService.createVenue(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/venues/${venue.venueId.value}"))
@@ -168,12 +162,10 @@ class VenueController(
     )
     fun replaceVenue(
         @PathVariable venueId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
         @Valid @RequestBody body: VenueWriteRequestDto,
         principal: Principal?,
     ): ResponseEntity<VenueResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val venue =
             venueCommandService.replaceVenue(
                 caller = callerOf(principal),

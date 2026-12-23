@@ -28,14 +28,10 @@ import tools.jackson.databind.json.JsonMapper
 
 class WebBoundaryTest {
     @Test
-    fun `API version and conditional header helpers validate all supported forms`() {
-        // Arrange
-        ApiHeaders.validateVersion(null)
-        ApiHeaders.validateVersion("1.0")
+    fun `conditional header helpers validate all supported forms`() {
+        // Arrange (inline inputs or shared fixtures)
 
         // Act + Assert
-        assertFailsWith<UnsupportedApiVersionException> { ApiHeaders.validateVersion("2.0") }
-
         assertEquals("\"3\"", HttpPreconditions.etagOf(3))
         assertEquals(3L, HttpPreconditions.expectedVersion("\"3\""))
         assertEquals(4L, HttpPreconditions.expectedVersion("W/\"4\""))

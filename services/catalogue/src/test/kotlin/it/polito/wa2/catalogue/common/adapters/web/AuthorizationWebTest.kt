@@ -124,7 +124,7 @@ class AuthorizationWebTest : WebSliceTest() {
             dynamicTest("$method $pattern is ${if (isPublic) "public" else "protected"}") {
                 // Arrange (inline inputs or shared fixtures)
 
-                // Every handler checks X-API-Version before its use case: an unsupported version is a 400 once
+                // The central version strategy rejects an unsupported X-API-Version before any handler: a 400 once
                 // the security chain has let the anonymous request through, and the chain itself answers 401
 
                 // Act

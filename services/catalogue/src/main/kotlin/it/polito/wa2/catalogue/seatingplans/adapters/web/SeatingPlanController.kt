@@ -104,11 +104,9 @@ class SeatingPlanController(
     @GetMapping("/venues/{venueId}/seating-plans", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listSeatingPlans(
         @PathVariable venueId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestParam(name = "cursor", required = false) cursor: String?,
         @RequestParam(name = "limit", required = false) limit: Long?,
     ): SeatingPlanPageResponseDto {
-        ApiHeaders.validateVersion(apiVersion)
         val pageSize = Pagination.limit(limit)
         val page =
             seatingPlanQueryService.listSeatingPlans(
@@ -132,10 +130,8 @@ class SeatingPlanController(
     @GetMapping("/seating-plans/{planId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getSeatingPlan(
         @PathVariable planId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
     ): ResponseEntity<SeatingPlanResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val plan = seatingPlanQueryService.getSeatingPlan(parseParameter("planId") { PlanId(planId) })
         val etagValue = etagOf(plan.version)
         val cacheControl = CacheControl.noCache().cachePublic()
@@ -165,12 +161,10 @@ class SeatingPlanController(
     )
     fun createSeatingPlan(
         @PathVariable venueId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @Valid @RequestBody body: SeatingPlanCreateRequestDto,
         principal: Principal?,
     ): ResponseEntity<SeatingPlanResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val plan =
             seatingPlanCommandService
                 .createSeatingPlan(

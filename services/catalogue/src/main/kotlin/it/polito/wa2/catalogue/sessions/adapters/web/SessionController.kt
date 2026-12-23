@@ -42,18 +42,16 @@ class SessionController(
 ) {
     /**
      * Retrieves a single session by its identifier, as visible to the caller (non-public sessions only to
-     * their owner or an administrator, 404 otherwise), validating the API version header
-     * and supporting conditional GET via `If-None-Match` / `ETag`. A public session (`READY`, of a
+     * their owner or an administrator, 404 otherwise),
+     * supporting conditional GET via `If-None-Match` / `ETag`. A public session (`READY`, of a
      * `PUBLISHED` event) may be cached for [SESSION_MAX_AGE]; any other session uses `no-store`.
      */
     @GetMapping("/sessions/{sessionId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getSessionById(
         @PathVariable sessionId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val (session, isPublic) =
             sessionQueryService.getVisibleSession(parseSessionId(sessionId), optionalCallerOf(principal))
         val etagValue = etagOf(session.version)
@@ -87,11 +85,9 @@ class SessionController(
     @GetMapping("/events/{eventId}/sessions", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listEventSessions(
         @PathVariable eventId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestParam(name = "cursor", required = false) cursor: String?,
         @RequestParam(name = "limit", required = false) limit: Long?,
     ): ResponseEntity<SessionPageResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val pageSize = Pagination.limit(limit)
         val page =
             sessionQueryService.listPublicSessions(
@@ -123,12 +119,10 @@ class SessionController(
     )
     fun replaceSession(
         @PathVariable sessionId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
         @Valid @RequestBody body: SessionWriteRequestDto,
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val session =
             sessionCommandService.replaceSession(
                 caller = callerOf(principal),
@@ -154,12 +148,10 @@ class SessionController(
     )
     fun createSession(
         @PathVariable eventId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @Valid @RequestBody body: SessionWriteRequestDto,
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val session =
             sessionCommandService
                 .createSession(
@@ -182,12 +174,10 @@ class SessionController(
     @PostMapping("/sessions/{sessionId}/publication", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun publishSession(
         @PathVariable sessionId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
         principal: Principal?,
     ): ResponseEntity<SessionResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val expectedVersion = HttpPreconditions.expectedVersion(ifMatch)
 
         val session =

@@ -390,6 +390,24 @@ class EventControllerWebTest : WebSliceTest() {
         verifyNoInteractions(eventCommands)
     }
 
+    @Test
+    fun `a malformed API version is rejected as unsupported before reaching the use case`() {
+        // Arrange (inline inputs or shared fixtures)
+
+        // Act
+        mvc.get("/events") {
+            header("X-API-Version", "abc")
+        }
+
+            // Assert
+            .andExpect {
+            status { isBadRequest() }
+            jsonPath("$.code") { value("unsupported_api_version") }
+            jsonPath("$.detail") { value("Unsupported API version: 'abc'. Supported version is '1.0'") }
+        }
+        verifyNoInteractions(eventQueries)
+    }
+
     // ---------------------------------------------------------------- replacement
 
     private val archivedBody = """{"title": "Film", "description": "Description", "publicationState": "ARCHIVED"}"""

@@ -117,11 +117,9 @@ class EventController(
      */
     @GetMapping("/events", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun listEvents(
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestParam(name = "cursor", required = false) cursor: String?,
         @RequestParam(name = "limit", required = false) limit: Long?,
     ): ResponseEntity<EventPageResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val pageSize = Pagination.limit(limit)
         val page = eventQueryService.listPublishedEvents(after = eventPageKeyOf(cursor), limit = pageSize)
         return ResponseEntity
@@ -144,11 +142,9 @@ class EventController(
     @GetMapping("/events/{eventId}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getEvent(
         @PathVariable eventId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_NONE_MATCH, required = false) ifNoneMatch: String?,
         principal: Principal?,
     ): ResponseEntity<EventResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val (event, isPublic) =
             eventQueryService.getVisibleEvent(
                 parseParameter("eventId") { EventId(eventId) },
@@ -181,12 +177,10 @@ class EventController(
      */
     @PostMapping("/events", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun createEvent(
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = ApiHeaders.IDEMPOTENCY_KEY, required = false) idempotencyKey: String?,
         @Valid @RequestBody body: EventCreateRequestDto,
         principal: Principal?,
     ): ResponseEntity<EventResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val event = eventCommandService.createEvent(callerOf(principal), idempotencyKey, body.toDomain()).value
         return ResponseEntity
             .created(URI.create("/events/${event.eventId.value}"))
@@ -207,12 +201,10 @@ class EventController(
     )
     fun replaceEvent(
         @PathVariable eventId: String,
-        @RequestHeader(name = ApiHeaders.X_API_VERSION, required = false) apiVersion: String?,
         @RequestHeader(name = HttpHeaders.IF_MATCH, required = false) ifMatch: String?,
         @Valid @RequestBody body: EventWriteRequestDto,
         principal: Principal?,
     ): ResponseEntity<EventResponseDto> {
-        ApiHeaders.validateVersion(apiVersion)
         val event =
             eventCommandService.replaceEvent(
                 caller = callerOf(principal),

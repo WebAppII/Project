@@ -21,6 +21,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.web.accept.InvalidApiVersionException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -57,11 +58,21 @@ class ProblemDetailsHandler : ResponseEntityExceptionHandler() {
         request: HttpServletRequest,
     ) = problem(ProblemTypes.notFound(ex.resource), ex, request)
 
-    @ExceptionHandler(UnsupportedApiVersionException::class)
+    /**
+     * An `X-API-Version` the central strategy ([it.polito.wa2.catalogue.config.ApiVersionConfig]) rejected,
+     * unsupported or malformed. More specific than the generic `ErrorResponseException` handling inherited
+     * from [ResponseEntityExceptionHandler], which would report it as `malformed_request`.
+     */
+    @ExceptionHandler(InvalidApiVersionException::class)
     fun unsupportedVersion(
-        ex: UnsupportedApiVersionException,
+        ex: InvalidApiVersionException,
         request: HttpServletRequest,
-    ) = problem(ProblemTypes.UNSUPPORTED_API_VERSION, ex, request)
+    ) = problem(
+        ProblemTypes.UNSUPPORTED_API_VERSION,
+        ex,
+        request,
+        detail = "Unsupported API version: '${ex.version}'. Supported version is '${ApiHeaders.SUPPORTED_VERSION}'",
+    )
 
     @ExceptionHandler(MissingOrInvalidIdempotencyKeyException::class)
     fun invalidIdempotencyKey(

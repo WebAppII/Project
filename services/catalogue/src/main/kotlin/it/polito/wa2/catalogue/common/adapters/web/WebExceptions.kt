@@ -5,13 +5,6 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
 /**
- * Thrown when the client provides an unsupported or invalid X-API-Version header.
- */
-class UnsupportedApiVersionException(
-    version: String,
-) : RuntimeException("Unsupported API version: '$version'. Supported version is '${ApiHeaders.SUPPORTED_VERSION}'")
-
-/**
  * Thrown when the If-Match header is missing on a mutation endpoint requiring optimistic locking.
  */
 class MissingPreconditionException(
