@@ -67,6 +67,10 @@ services:
     build:
       context: ../../services/inventory-orders
       dockerfile: Dockerfile
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     environment:
       PORT: 8082
@@ -81,12 +85,6 @@ services:
         condition: service_healthy
     networks:
       - ticketing-network
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8082/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-      start_period: 10s
 
   catalogue:
     build:

@@ -5,8 +5,9 @@ info:
   description: >-
     API responsible for managing seat availability, temporary seat holds,
     orders, and order cancellations. Orders retain the agreed seat prices.
-    Inventory & Orders coordinates payments and refunds with the Payments service,
-    which owns payment attempts and refund records.
+    Inventory & Orders orchestrates the payment saga and reports verified
+    progress from Payments, which owns payment attempts, provider references,
+    and refund records. Unknown payment outcomes do not release seat claims.
     Error responses use RFC 9457 Problem Details.
 servers: [{ url: "http://localhost:8082", description: Axum }]
 security: [{ bearerAuth: [] }]
@@ -331,8 +332,11 @@ paths:
         A customer can create one order from their own active, unexpired hold.
         The service records the seat prices, marks the hold as CONVERTED,
         and keeps the seats reserved for the new order.
-        It saves the order, the task to start payment, and the initial response
-        in one transaction. The call to Payments takes place outside that transaction.
+        It saves the order, converts the hold, retains the seat claims, records
+        the saga deadline, and writes a StartPayment outbox task and the initial
+        response in one transaction. The call to Payments takes place outside
+        that transaction. An unknown payment outcome keeps the order pending and
+        the seat claims reserved until the outcome is verified.
         Retrying the same request with the same idempotency key returns
         the original 201 response. GET /orders/{orderId} returns the current
         order state and the checkout URL when available.
@@ -451,8 +455,10 @@ paths:
         Only the order owner or an administrator can retrieve the order.
         Returns 404 if the order is missing or not visible to the caller.
         The checkout URL is returned when available and while checkout is open.
-        While payment is pending, the client must wait at least 2 seconds
-        between requests and follow any longer Retry-After delay.
+        While session creation, authorisation, capture, or payment resolution
+        is pending, the client must wait at least 2 seconds between requests
+        and follow any longer Retry-After delay. The response reflects only
+        verified payment transitions; a timeout does not mean payment failed.
         Seats remain reserved after the original hold expires and can be
         released only once the payment outcome is verified and release is safe.
       parameters:
@@ -530,10 +536,13 @@ paths:
         The service accepts one cancellation per order and returns 202 with
         cancellation state REQUESTED. Retrying the same accepted request with
         the same idempotency key returns the original response, even after the deadline.
-        If payment is pending, the cancellation waits in WAITING_PAYMENT_RESOLUTION
-        while the service closes checkout and verifies whether a charge occurred.
-        If no charge occurred, the order becomes CANCELLED. If a charge occurred,
-        the cancellation moves to REFUND_PENDING until a full refund is verified.
+        If checkout, authorisation, or capture is pending, the cancellation waits
+        in WAITING_PAYMENT_RESOLUTION while the service closes checkout and
+        verifies whether a charge occurred. An authorisation without capture
+        must be voided or verified expired. An unknown outcome keeps seats
+        reserved. If no charge occurred and no live authorisation remains, the
+        order becomes CANCELLED. If a charge occurred, the cancellation moves
+        to REFUND_PENDING until a full refund is verified.
         A fully refunded order becomes REFUNDED. If tickets were issued, the
         cancellation waits in WAITING_TICKET_REVOCATION until they are revoked.
         The cancellation becomes COMPLETED once the payment outcome is resolved,
@@ -971,9 +980,10 @@ components:
       type: object
       description: >-
         An order with its reserved seats, agreed prices, and current state.
-        Inventory & Orders reports payment progress from the Payments service.
-        Seats remain reserved after the original hold expires and while
-        the payment outcome is unknown.
+        Inventory & Orders reports verified payment progress from the Payments
+        service. CAPTURE_PENDING and VOID_PENDING are non-terminal. Seats
+        remain reserved after the original hold expires and while authorisation,
+        capture, closure, or refund outcomes are unresolved.
       properties:
         orderId: { type: string, minLength: 1 }
         customerId: { type: string, minLength: 1 }
@@ -987,9 +997,15 @@ components:
         total: { $ref: "#/components/schemas/Money" }
         state:
           type: string
+          description: >-
+            CAPTURE_PENDING means the order is confirmed and capture is
+            unresolved. VOID_PENDING means an authorisation is being voided;
+            seats remain reserved until the payment outcome is verified.
           enum:
             [
               PENDING_PAYMENT,
+              CAPTURE_PENDING,
+              VOID_PENDING,
               PAID,
               PAYMENT_FAILED,
               CANCELLATION_PENDING,
@@ -1001,13 +1017,23 @@ components:
         paymentId: { type: [string, "null"], minLength: 1 }
         paymentState:
           type: string
+          description: >-
+            SUCCEEDED means the provider capture has been verified. Pending
+            and unknown outcomes are not terminal and do not release seats.
           enum:
             [
               NOT_STARTED,
               SESSION_PENDING,
               PENDING,
+              AUTHORIZED,
+              CAPTURE_PENDING,
               SUCCEEDED,
               FAILED,
+              CAPTURE_FAILED,
+              VOID_PENDING,
+              VOIDED,
+              CLOSURE_PENDING,
+              CLOSED,
               CANCELLED,
               REFUND_PENDING,
               REFUNDED,

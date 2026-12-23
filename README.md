@@ -195,7 +195,10 @@ for configured branches and for pull requests targeting `main`. Its steps are:
 4. **Catalogue tests**: the tests of 5.1.
 5. **Inventory & Orders tests**: the tests of 5.2.
 6. **End-to-end suite** — Runs the automated tests described in section 5.3.
-7. **Reports and clean-up** — Uploads the Catalogue JaCoCo HTML report and prints the
+7. **Container security** — Checks that Inventory & Orders runs as a non-root user with a
+   read-only filesystem and dropped capabilities, then scans the exact image with Grype.
+   High and critical vulnerability findings fail the run.
+8. **Reports and clean-up** — Uploads the Catalogue JaCoCo HTML report and prints the
    Rust coverage summary in the job log. On failure, it collects and uploads the
    Docker Compose logs. The clean-up step runs even if an earlier step fails.
 
