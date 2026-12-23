@@ -112,6 +112,14 @@ paths:
             application/problem+json:
               schema:
                 "$ref": "#/components/schemas/Problem"
+              example:
+                type: https://api.example.com/problems/payment-already-exists
+                title: Payment already exists
+                status: 409
+                detail: A payment already exists for this order
+                instance: /payments
+                requestId: payments-example-payment-already-exists
+                code: payment_already_exists
         "415":
           "$ref": "#/components/responses/UnsupportedMediaType"
         "422":
@@ -626,7 +634,7 @@ components:
         AUTHORIZED means funds are reserved. CAPTURE_PENDING follows order confirmation.
         SUCCEEDED is the pivot and requires verified capture. FAILED denotes definitive failure before authorisation.
         CAPTURE_FAILED requires reconciliation or voiding the authorisation. VOID_PENDING and VOIDED track the void.
-        CLOSURE_PENDING and CLOSED track checkout closure. CANCELLED is retained for legacy records.
+        CLOSURE_PENDING and CLOSED track checkout closure.
         After capture, retry ticket issuance. If fulfilment is impossible, compensate with a separate full refund, never a void.
       properties:
         paymentId:
@@ -648,7 +656,6 @@ components:
             - PENDING
             - SUCCEEDED
             - FAILED
-            - CANCELLED
             - REFUND_PENDING
             - REFUNDED
             - REFUND_FAILED
@@ -878,6 +885,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            detail: Request body is not valid JSON
+            instance: /payments
+            requestId: payments-example-malformed-request
+            code: malformed_request
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -889,6 +904,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            detail: A valid service token is required
+            instance: /payments
+            requestId: payments-example-unauthorized
+            code: unauthorized
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -898,6 +921,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: The caller cannot create payments
+            instance: /payments
+            requestId: payments-example-forbidden
+            code: forbidden
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -907,6 +938,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/payment-not-found
+            title: Payment not found
+            status: 404
+            detail: The requested payment was not found
+            instance: /payments/pay_1
+            requestId: payments-example-payment-not-found
+            code: payment_not_found
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -918,6 +957,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/idempotency-key-in-progress
+            title: Request in progress
+            status: 409
+            detail: A closure request with this key is already in progress
+            instance: /payments/pay_1/closure
+            requestId: payments-example-idempotency-key-in-progress
+            code: idempotency_key_in_progress
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -927,6 +974,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported media type
+            status: 415
+            detail: Content-Type must be application/json
+            instance: /payments
+            requestId: payments-example-unsupported-media-type
+            code: unsupported_media_type
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -938,6 +993,18 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            detail: The payment amount must be positive
+            instance: /payments
+            requestId: payments-example-validation-failed
+            code: validation_failed
+            errors:
+              - field: amountInCents
+                code: invalid_value
+                detail: Must be at least 1
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -947,6 +1014,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/service-unavailable
+            title: Service unavailable
+            status: 503
+            detail: The webhook receipt could not be recorded temporarily
+            instance: /webhooks/payment-provider
+            requestId: payments-example-service-unavailable
+            code: service_unavailable
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
@@ -956,6 +1031,14 @@ components:
         application/problem+json:
           schema:
             "$ref": "#/components/schemas/Problem"
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /payments/pay_1
+            requestId: payments-example-internal-error
+            code: internal_error
       headers:
         X-Request-Id:
           "$ref": "#/components/headers/RequestId"
