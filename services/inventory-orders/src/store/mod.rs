@@ -74,6 +74,10 @@ pub(crate) async fn purge_expired_idempotency_keys(db: &sqlx::PgPool) -> Result<
         .execute(&mut *tx)
         .await?;
 
+    sqlx::query("DELETE FROM cancellation_idempotency WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+
     tx.commit().await
 }
 
