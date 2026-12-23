@@ -24,7 +24,8 @@ fn protected_routes(client: &Client) -> Vec<(&'static str, &'static str, String)
         ("DELETE", "/holds/hold_1", organiser.clone()),
         ("GET", "/orders", organiser.clone()),
         ("POST", "/orders", organiser.clone()),
-        ("GET", "/orders/ord_1", organiser),
+        ("GET", "/orders/ord_1", organiser.clone()),
+        ("GET", "/orders/ord_1/cancellation", organiser),
         (
             "GET",
             "/organiser/sessions/s1/sales-summary",

@@ -1,7 +1,7 @@
 //! Axum routes and middleware ordering (L10, L12).
 
 use crate::{
-    auth,
+    auth, cancellations,
     config::CorsConfig,
     cors,
     error::{self, Problem},
@@ -65,7 +65,24 @@ async fn limit_concurrent_requests(
 
 /// Restricts each role check to its protected routes (L10, L24).
 pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> Router {
+    // Keep cancellation writes disabled until the real adapter is connected.
+    router_with_ticketing(app, request_timeout, cors, None)
+}
+
+pub(crate) fn router_with_ticketing(
+    app: App,
+    request_timeout: Duration,
+    cors: &CorsConfig,
+    ticketing: Option<cancellations::ports::TicketingGate>,
+) -> Router {
     let verifier = app.verifier.clone();
+    let mut cancellation = get(cancellations::http::get);
+    if let Some(gate) = ticketing {
+        cancellation = cancellation
+            .post(cancellations::http::submit)
+            .layer::<_, std::convert::Infallible>(axum::Extension(gate))
+            .layer(DefaultBodyLimit::max(CUSTOMER_COMMAND_MAX_BYTES));
+    }
 
     let customer_routes = Router::new()
         .route(
@@ -81,10 +98,11 @@ pub(crate) fn router(app: App, request_timeout: Duration, cors: &CorsConfig) -> 
         )
         .route_layer(from_fn_with_state(verifier.clone(), auth::require_customer));
 
-    // Customers can read their own holds and orders. Administrators can read all (L24).
+    // Customers can read their own holds, orders and cancellations. Administrators can read all (L24).
     let read_routes = Router::new()
         .route("/holds/{id}", get(holds::http::get_hold))
         .route("/orders/{id}", get(orders::http::get))
+        .route("/orders/{id}/cancellation", cancellation)
         .route_layer(from_fn_with_state(
             verifier.clone(),
             auth::require_customer_or_admin,

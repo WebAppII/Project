@@ -25,7 +25,7 @@ pub(crate) fn version(headers: &HeaderMap) -> Result<()> {
 }
 
 /// Formats the representation version as a quoted entity tag (L11).
-fn etag(version: u32) -> String {
+pub(crate) fn etag(version: u32) -> String {
     format!("\"{version}\"")
 }
 

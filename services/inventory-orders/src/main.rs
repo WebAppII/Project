@@ -11,6 +11,7 @@
 // -----------------------------------------------------------------------------
 
 mod auth;
+mod cancellations;
 mod cleanup;
 mod config;
 mod cors;

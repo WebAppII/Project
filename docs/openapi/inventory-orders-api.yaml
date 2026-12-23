@@ -602,7 +602,6 @@ paths:
     get:
       tags: [Cancellations]
       operationId: getOrderCancellation
-      x-status: planned
       summary: Get cancellation progress
       description: >-
         The order owner or an administrator can retrieve the cancellation.

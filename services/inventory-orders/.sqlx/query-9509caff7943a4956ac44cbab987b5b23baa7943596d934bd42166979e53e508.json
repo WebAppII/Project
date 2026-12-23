@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO cancellation_idempotency\n             (caller_id, request_key, cancellation_id, response, expires_at)\n             VALUES ($1, $2, $3, $4, $5::timestamptz + interval '24 hours')\n             ON CONFLICT (caller_id, request_key) DO UPDATE SET\n                 cancellation_id = EXCLUDED.cancellation_id,\n                 response = EXCLUDED.response,\n                 expires_at = EXCLUDED.expires_at\n             WHERE cancellation_idempotency.expires_at <= clock_timestamp()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9509caff7943a4956ac44cbab987b5b23baa7943596d934bd42166979e53e508"
+}

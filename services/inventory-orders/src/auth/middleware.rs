@@ -41,6 +41,10 @@ pub(crate) async fn require_customer(
     }
 }
 
+/// Preserve the verified subject for administrator-initiated writes (L24).
+#[derive(Clone)]
+pub(crate) struct VerifiedAdmin(pub(crate) String);
+
 /// Allow administrators to read any hold or order. Customers can read only their own (L24).
 pub(crate) async fn require_customer_or_admin(
     State(verifier): State<JwtVerifier>,
@@ -62,6 +66,7 @@ pub(crate) async fn require_customer_or_admin(
     };
     let roles = claims.realm_access.roles;
     let scope = if roles.iter().any(|role| role == "ADMIN") {
+        request.extensions_mut().insert(VerifiedAdmin(subject));
         ReadScope::All
     } else if roles.iter().any(|role| role == "CUSTOMER") {
         let Some(customer) = CustomerId::new(subject) else {
