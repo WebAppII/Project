@@ -142,18 +142,21 @@ class SessionControllerWebTest : WebSliceTest() {
     @Test
     fun `publishing a session passes the version of If-Match and answers 202`() {
         val provisioning = SESSION.startProvisioning().copy(version = 2)
-        whenever(sessionPublications.publishSession(ORGANISER, SESSION.sessionId, IDEMPOTENCY_KEY, 1L))
+        val requestId = "catalogue-publication-request-1"
+        whenever(sessionPublications.publishSession(ORGANISER, SESSION.sessionId, IDEMPOTENCY_KEY, 1L, requestId))
             .thenReturn(IdempotentResult(provisioning, replayed = false))
 
         mvc.post("/sessions/{sessionId}/publication", "ses-1") {
             asOrganiser()
             idempotencyKey()
             header(HttpHeaders.IF_MATCH, "\"1\"")
+            header("X-Request-Id", requestId)
         }.andExpect {
             status { isAccepted() }
             header {
                 string(HttpHeaders.LOCATION, "/sessions/ses-1")
                 string(HttpHeaders.ETAG, "\"2\"")
+                string("X-Request-Id", requestId)
             }
             jsonPath("$.state") { value("PROVISIONING") }
         }

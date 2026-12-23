@@ -69,8 +69,18 @@ class InventoryOrdersClientConfig {
     /** Copies the correlation id of the current request or task onto the outbound call. */
     private fun correlationIdInterceptor() =
         ClientHttpRequestInterceptor { request, body, execution ->
-            MDC.get(REQUEST_ID_MDC_KEY)?.let { request.headers.set(REQUEST_ID_HEADER, it) }
-            execution.execute(request, body)
+            val correlationId =
+                checkNotNull(MDC.get(REQUEST_ID_MDC_KEY)) {
+                    "No correlation ID is available for the Inventory & Orders request"
+                }
+            request.headers.set(REQUEST_ID_HEADER, correlationId)
+
+            val response = execution.execute(request, body)
+            if (response.headers.getFirst(REQUEST_ID_HEADER) != correlationId) {
+                response.close()
+                error("Inventory & Orders returned a different X-Request-Id than the originating request")
+            }
+            response
         }
 
     private companion object {

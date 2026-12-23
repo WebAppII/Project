@@ -22,6 +22,9 @@ class SessionProvisioningOutboxEntity(
     @Column(name = "session_id", nullable = false, updatable = false, unique = true)
     val sessionId: String,
 
+    @Column(name = "correlation_id", nullable = false)
+    var correlationId: String,
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     var status: OutboxStatus,

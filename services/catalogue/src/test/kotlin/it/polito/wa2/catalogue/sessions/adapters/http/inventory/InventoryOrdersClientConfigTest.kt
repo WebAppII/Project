@@ -61,6 +61,7 @@ class InventoryOrdersClientConfigTest {
     @Test
     fun `the body sent on the wire matches the provisioning request of the inventory contract`() {
         val api = client(stub(201, CREATED_BODY))
+        MDC.put("requestId", DEFAULT_REQUEST_ID)
 
         api.provisionSessionInventory("ses_test", REQUEST, null)
 
@@ -79,6 +80,7 @@ class InventoryOrdersClientConfigTest {
     @Test
     fun `a server error of Inventory is reported to the caller as a failure`() {
         val api = client(stub(500, """{"type":"about:blank","title":"Internal Server Error","status":500}"""))
+        MDC.put("requestId", DEFAULT_REQUEST_ID)
 
         assertFailsWith<HttpServerErrorException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
     }
@@ -86,8 +88,17 @@ class InventoryOrdersClientConfigTest {
     @Test
     fun `a response slower than the read timeout is abandoned`() {
         val api = client(stub(201, CREATED_BODY, delay = Duration.ofSeconds(2)), readTimeout = Duration.ofMillis(200))
+        MDC.put("requestId", DEFAULT_REQUEST_ID)
 
         assertFailsWith<ResourceAccessException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+    }
+
+    @Test
+    fun `without a correlation id the call fails before reaching Inventory`() {
+        val api = client(stub(201, CREATED_BODY))
+
+        assertFailsWith<IllegalStateException> { api.provisionSessionInventory("ses_test", REQUEST, null) }
+        assertTrue(received.isEmpty())
     }
 
     // ---------------------------------------------------------------- helpers
@@ -116,6 +127,9 @@ class InventoryOrdersClientConfigTest {
             Thread.sleep(delay.toMillis())
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", if (status >= 400) "application/problem+json" else "application/json")
+                exchange.requestHeaders.getFirst("X-Request-Id")?.let {
+                    exchange.responseHeaders.add("X-Request-Id", it)
+                }
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
@@ -161,6 +175,8 @@ class InventoryOrdersClientConfigTest {
     }
 
     private companion object {
+        const val DEFAULT_REQUEST_ID = "catalogue-request-test"
+
         val REQUEST =
             ProvisionInventoryRequest(
                 1,

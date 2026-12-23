@@ -50,6 +50,7 @@ class SessionPublicationService(
         sessionId: SessionId,
         rawIdempotencyKey: String?,
         expectedVersion: Long,
+        correlationId: String,
     ): IdempotentResult<Session> {
         val scope =
             idempotentCommands.scope(
@@ -88,7 +89,7 @@ class SessionPublicationService(
                 }
                 throw ex
             }
-        outboxPort.enqueuePending(sessionId)
+        outboxPort.enqueuePending(sessionId, correlationId)
         idempotencyPort.saveResult(scope, requestHash, savedSession, validSince)
         return IdempotentResult(savedSession, replayed = false)
     }

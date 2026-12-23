@@ -100,6 +100,13 @@ class CrossServiceE2ETest {
     }
 
     @Test
+    fun `session publication keeps its correlation id through the outbox and Inventory call`() {
+        val correlationId = "e2e-provision-${UUID.randomUUID()}"
+
+        createAndPublishSession(listOf("seat_trace"), correlationId)
+    }
+
+    @Test
     fun `customer completes session provisioning hold and order workflow`() {
         val sessionId = createAndPublishSession(listOf("seat_a1", "seat_a2", "seat_a3"))
 
@@ -253,7 +260,7 @@ class CrossServiceE2ETest {
         }
     }
 
-    private fun createAndPublishSession(seatIds: List<String>): String {
+    private fun createAndPublishSession(seatIds: List<String>, correlationId: String? = null): String {
         val suffix = UUID.randomUUID().toString().take(8)
         val venue =
             send(
@@ -337,8 +344,12 @@ class CrossServiceE2ETest {
                 emptyMap<String, Any>(),
                 idempotencyKey = UUID.randomUUID().toString(),
                 ifMatch = etag,
+                requestId = correlationId,
             )
         assertEquals(202, published.statusCode(), published.body())
+        correlationId?.let {
+            assertEquals(it, published.headers().firstValue("X-Request-Id").orElse(null))
+        }
 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
         while (System.nanoTime() < deadline) {
@@ -360,6 +371,7 @@ class CrossServiceE2ETest {
         body: Any,
         idempotencyKey: String? = null,
         ifMatch: String? = null,
+        requestId: String? = null,
     ): HttpResponse<String> {
         val builder =
             HttpRequest
@@ -370,6 +382,7 @@ class CrossServiceE2ETest {
         if (token != null) builder.header("Authorization", "Bearer $token")
         idempotencyKey?.let { builder.header("Idempotency-Key", it) }
         ifMatch?.let { builder.header("If-Match", it) }
+        requestId?.let { builder.header("X-Request-Id", it) }
         val payload = mapper.writeValueAsString(body)
         builder.header("Content-Type", "application/json")
         builder.method(method, HttpRequest.BodyPublishers.ofString(payload))

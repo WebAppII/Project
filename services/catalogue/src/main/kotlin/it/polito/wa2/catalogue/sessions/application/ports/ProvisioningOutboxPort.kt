@@ -16,6 +16,7 @@ enum class OutboxStatus {
 data class ProvisioningOutboxTask(
     val outboxId: String,
     val sessionId: SessionId,
+    val correlationId: String,
     val attemptCount: Int,
 )
 
@@ -23,8 +24,8 @@ data class ProvisioningOutboxTask(
  * Outbound persistence port for enqueuing, claiming, and updating session provisioning outbox tasks.
  */
 interface ProvisioningOutboxPort {
-    /** Enqueues or resets a `PENDING` provisioning outbox task for [sessionId]. */
-    fun enqueuePending(sessionId: SessionId)
+    /** Enqueues or resets a `PENDING` provisioning outbox task for [sessionId] and its originating request. */
+    fun enqueuePending(sessionId: SessionId, correlationId: String)
 
     /**
      * Claims the next eligible task and marks it as `IN_PROGRESS` under a time-limited lease.

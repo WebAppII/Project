@@ -1,6 +1,7 @@
 package it.polito.wa2.catalogue.sessions.adapters.web
 
 import it.polito.wa2.catalogue.common.adapters.web.ApiHeaders
+import it.polito.wa2.catalogue.common.adapters.web.CorrelationIdFilter
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions
 import it.polito.wa2.catalogue.common.adapters.web.HttpPreconditions.etagOf
 import it.polito.wa2.catalogue.common.adapters.web.callerOf
@@ -17,6 +18,7 @@ import java.net.URI
 import java.security.Principal
 import java.time.Duration
 import java.time.Instant
+import org.slf4j.MDC
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -132,6 +134,10 @@ class SessionController(
                     sessionId = parseSessionId(sessionId),
                     rawIdempotencyKey = idempotencyKey,
                     expectedVersion = expectedVersion,
+                    correlationId =
+                        checkNotNull(MDC.get(CorrelationIdFilter.REQUEST_ID_MDC_KEY)) {
+                            "Correlation ID filter did not populate the request context"
+                        },
                 ).value
 
         // Both the first execution and a replay answer 202: the replay returns the recorded outcome

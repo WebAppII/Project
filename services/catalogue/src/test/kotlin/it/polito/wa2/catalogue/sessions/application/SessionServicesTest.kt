@@ -210,7 +210,7 @@ class SessionServicesTest {
             version: Long = 1,
             caller: Caller = owner,
             session: SessionId = sessionId,
-        ) = inTransaction { service.publishSession(caller, session, KEY, version) }
+        ) = inTransaction { service.publishSession(caller, session, KEY, version, "publication-request-1") }
 
         private fun storedSession(session: Session) = whenever(sessions.findById(sessionId)).thenReturn(session)
 
@@ -220,7 +220,7 @@ class SessionServicesTest {
 
             assertEquals(SessionStatus.PROVISIONING, published.value.state)
             assertFalse(published.replayed)
-            verify(outbox).enqueuePending(sessionId)
+            verify(outbox).enqueuePending(sessionId, "publication-request-1")
         }
 
         @Test
@@ -231,7 +231,7 @@ class SessionServicesTest {
 
             assertTrue(replay.replayed)
             assertSame(provisioningSession, replay.value)
-            verify(outbox, never()).enqueuePending(any())
+            verify(outbox, never()).enqueuePending(any(), any())
         }
 
         @Test
@@ -336,7 +336,7 @@ class SessionServicesTest {
                     provisioningWorker = CatalogueProperties.ProvisioningWorker(maxAttempts = MAX_ATTEMPTS),
                 ),
             )
-        private val task = ProvisioningOutboxTask("outbox-1", sessionId, 1)
+        private val task = ProvisioningOutboxTask("outbox-1", sessionId, "publication-request-1", 1)
 
         private fun inventoryFails(error: Exception) = doThrow(error).whenever(inventory).provisionSessionInventory(any(), any())
 
@@ -347,14 +347,20 @@ class SessionServicesTest {
         }
 
         @Test
-        fun `a due task sends the session to Inventory and marks it ready`() {
+        fun `a due task restores its correlation id for the Inventory call`() {
             whenever(outbox.claimNextPending()).thenReturn(task, null)
+            var receivedCorrelationId: String? = null
+            whenever(inventory.provisionSessionInventory(any(), any())).thenAnswer {
+                receivedCorrelationId = MDC.get("requestId")
+                Unit
+            }
 
             service.processPendingTasks()
 
             verify(inventory).provisionSessionInventory(provisioningSession, listOf(seat))
             verify(outbox).markCompleted(task.outboxId)
             assertEquals(SessionStatus.READY, savedState())
+            assertEquals(task.correlationId, receivedCorrelationId)
         }
 
         @Test

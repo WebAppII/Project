@@ -95,6 +95,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val reclaimed = assertNotNull(inTx { outboxPort.claimNextPending() })
 
         assertEquals(firstClaim.outboxId, reclaimed.outboxId)
+        assertEquals(firstClaim.correlationId, reclaimed.correlationId)
         assertEquals(1, reclaimed.attemptCount)
         assertEquals(
             "Lease expired: previous provisioning attempt was interrupted",
@@ -124,14 +125,25 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val session = dueTasks(1).single()
         val task = assertNotNull(inTx { outboxPort.claimNextPending() })
         assertEquals(OutboxStatus.FAILED, inTx { outboxPort.recordFailure(task.outboxId, "inventory down", 1) })
+        val retryCorrelationId = "retry-${session.value}"
 
-        inTx { outboxPort.enqueuePending(session) }
+        inTx { outboxPort.enqueuePending(session, retryCorrelationId) }
 
         val rows = jdbc.queryForList(
-            "select status, attempt_count, last_error from session_provisioning_outbox where session_id = ?",
+            "select status, attempt_count, last_error, correlation_id from session_provisioning_outbox where session_id = ?",
             session.value
         )
-        assertEquals(listOf(mapOf("status" to "PENDING", "attempt_count" to 0, "last_error" to null)), rows)
+        assertEquals(
+            listOf(
+                mapOf(
+                    "status" to "PENDING",
+                    "attempt_count" to 0,
+                    "last_error" to null,
+                    "correlation_id" to retryCorrelationId,
+                ),
+            ),
+            rows,
+        )
     }
 
     @Test
@@ -196,7 +208,7 @@ class ProvisioningOutboxIntegrationTest : PostgresIntegrationTest() {
         val event = anEvent()
         return List(count) {
             val sessionId = aSession(event, venue, plan).sessionId
-            inTx { outboxPort.enqueuePending(sessionId) }
+            inTx { outboxPort.enqueuePending(sessionId, "request-${sessionId.value}") }
             // The claim compares next_attempt_at with the database clock: moving it into the past keeps the
             // tests independent of any drift between the JVM clock and the clock of the Docker VM
             jdbc.update(
