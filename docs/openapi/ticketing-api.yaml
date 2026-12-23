@@ -6,6 +6,10 @@ info:
     API responsible for issuing and revoking tickets, managing entry
     credentials, recording scan attempts, and registering admissions.
     Ticketing issues one ticket per order item after receiving OrderPaid.
+    Ticketing preserves the correlation ID from OrderPaid when processing
+    retries and publishing TicketsIssued through the transactional outbox.
+    Event IDs and idempotency keys remain distinct from correlation IDs.
+    HTTP requests use X-Request-Id for tracing across services and logs.
     Error responses use RFC 9457 Problem Details.
 servers: [{ url: "http://localhost:8084", description: Axum }]
 security: [{ bearerAuth: [] }]
@@ -34,16 +38,20 @@ paths:
         If order ownership is not yet known, Ticketing calls
         GET /internal/orders/{orderId}/ticket-context with a timeout,
         using its service JWT and the customerId from the verified customer JWT.
+        Ticketing forwards the current HTTP request's X-Request-Id to
+        Inventory & Orders and reuses it on retries of this call.
         Returns 404 if the order does not exist or belongs to another customer.
         While issuance is PENDING, the client must use a polling interval
         of at least 2 seconds.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/RequestId" }
         - { $ref: "#/components/parameters/OrderId" }
       responses:
         "200":
           description: The current issuance state and the order's tickets.
           headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Cache-Control:
               {
                 description: Ticket responses use no-store.,
@@ -71,11 +79,13 @@ paths:
         Returns 404 if the ticket does not exist or belongs to another customer.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/RequestId" }
         - { $ref: "#/components/parameters/TicketId" }
       responses:
         "200":
           description: Ticket details and entry token.
           headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Cache-Control:
               {
                 description: Ticket responses use no-store.,
@@ -123,6 +133,7 @@ paths:
         when the credential and session checks pass.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/RequestId" }
         - { $ref: "#/components/parameters/TicketId" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
       requestBody:
@@ -135,6 +146,7 @@ paths:
         "201":
           description: The scan attempt has been recorded. The outcome indicates whether entry was granted.
           headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Location:
               {
                 description: Relative URI used to retrieve the recorded scan,
@@ -180,11 +192,13 @@ paths:
         not exist or is outside the operator's authorised scope.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/RequestId" }
         - { $ref: "#/components/parameters/ScanId" }
       responses:
         "200":
           description: The recorded scan attempt and its outcome.
           headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Cache-Control:
               {
                 description: Scan responses use no-store.,
@@ -221,11 +235,13 @@ paths:
         is outside the operator's authorised scope.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
+        - { $ref: "#/components/parameters/RequestId" }
         - { $ref: "#/components/parameters/TicketId" }
       responses:
         "200":
           description: The recorded admission for the ticket.
           headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
             Cache-Control:
               {
                 description: Admission responses use no-store.,
@@ -257,6 +273,14 @@ components:
       description: JWT access token issued by Keycloak.
 
   parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: >-
+        Optional correlation ID. Ticketing preserves a valid value and
+        generates a new ID if the header is missing or invalid.
+      schema: { $ref: "#/components/schemas/CorrelationId" }
     ApiVersion:
       name: X-API-Version
       in: header
@@ -302,7 +326,21 @@ components:
       description: Identifier of the order.
       schema: { type: string, minLength: 1 }
 
+  headers:
+    RequestId:
+      description: Correlation ID used for this request, including error responses.
+      required: true
+      schema: { $ref: "#/components/schemas/CorrelationId" }
+
   schemas:
+    CorrelationId:
+      type: string
+      description: Identifier used to correlate requests, logs and downstream work.
+      minLength: 1
+      maxLength: 128
+      pattern: "^[A-Za-z0-9._-]+$"
+      examples: [ticketing-example-123]
+
     FieldError:
       type: object
       description: A validation error associated with a request field.
@@ -321,6 +359,9 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         instance: { type: string, format: uri-reference }
+        requestId:
+          $ref: "#/components/schemas/CorrelationId"
+          description: Matches the X-Request-Id response header when present.
         code: { type: string }
         errors:
           { type: array, items: { $ref: "#/components/schemas/FieldError" } }
@@ -432,48 +473,132 @@ components:
   responses:
     MalformedRequest:
       description: The request cannot be read, a header is malformed or the API version is unsupported.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            requestId: ticketing-example-400
+            detail: Request body is not valid JSON
+            instance: /tickets/tkt_1/scans
+            code: malformed_request
 
     Unauthorized:
       description: A supplied token is invalid, or a protected operation has no valid token.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            requestId: ticketing-example-401
+            detail: A valid bearer token is required
+            instance: /tickets/tkt_1
+            code: unauthorized
 
     Forbidden:
       description: The authenticated caller lacks the required role or ownership.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            requestId: ticketing-example-403
+            detail: The caller is not authorised to scan tickets for this session
+            instance: /tickets/tkt_1/scans
+            code: forbidden
 
     NotFound:
       description: The resource does not exist or is not visible to the caller.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/ticket-not-found
+            title: Ticket not found
+            status: 404
+            requestId: ticketing-example-404
+            detail: The requested ticket was not found
+            instance: /tickets/tkt_1
+            code: ticket_not_found
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/idempotency-key-in-progress
+            title: Request in progress
+            status: 409
+            requestId: ticketing-example-409
+            detail: A scan request with this key is already in progress
+            instance: /tickets/tkt_1/scans
+            code: idempotency_key_in_progress
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported media type
+            status: 415
+            requestId: ticketing-example-415
+            detail: Content-Type must be application/json
+            instance: /tickets/tkt_1/scans
+            code: unsupported_media_type
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            requestId: ticketing-example-422
+            detail: The session identifier must not be empty
+            instance: /tickets/tkt_1/scans
+            code: validation_failed
+            errors:
+              - field: sessionId
+                code: invalid_value
+                detail: Must not be empty
 
     UnexpectedError:
       description: Other errors use the same Problem format.
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            requestId: ticketing-example-500
+            detail: An unexpected internal error occurred
+            instance: /tickets/tkt_1
+            code: internal_error
