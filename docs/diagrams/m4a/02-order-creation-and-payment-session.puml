@@ -36,7 +36,7 @@ end note
 loop While session creation is pending and order is eligible
     IO->IO: Claim StartPayment work with a recoverable lease\nCommit claim before calling Payments
 
-    IO-[#004DFF]>PAY: <color:#004DFF>POST /payments with timeout</color>\n<color:#004DFF>Headers:</color>\n<color:#004DFF>Authorization: Bearer service JWT</color>\n<color:#004DFF>X-Request-Id from StartPayment</color>\n<color:#004DFF>Idempotency-Key</color>\n<color:#004DFF>Content-Type: application/json</color>\n<color:#004DFF>Body:</color>\n<color:#004DFF>orderId, customerId, amountInCents,</color>\n<color:#004DFF>currency (EUR), checkoutDeadline</color>
+    IO-[#004DFF]>PAY: <color:#004DFF>POST /payments with timeout</color>\n<color:#004DFF>Body: orderId, customerId, amount in EUR cents, checkoutDeadline</color>\n<color:#004DFF>X-Request-Id from StartPayment</color>\n<color:#004DFF>Header: Idempotency-Key</color>
 
     PAY-[#004DFF]>PAY: <color:#004DFF>Create or retrieve payment attempt</color>\n<color:#004DFF>Persist order link, correlation ID and provider work in the outbox</color>\n<color:#004DFF>Commit before contacting the provider</color>
 
