@@ -251,6 +251,10 @@ impl CancellationTransaction for sqlx::Transaction<'static, sqlx::Postgres> {
         Ok(())
     }
 
+    async fn rollback(self) -> Result<(), ServiceError> {
+        Ok(sqlx::Transaction::rollback(self).await?)
+    }
+
     async fn commit(self) -> Result<(), ServiceError> {
         Ok(sqlx::Transaction::commit(self).await?)
     }

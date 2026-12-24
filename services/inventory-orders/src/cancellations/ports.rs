@@ -94,6 +94,9 @@ pub(crate) trait CancellationTransaction {
         cancellation: &Cancellation,
     ) -> Result<(), ServiceError>;
 
+    /// Wait for rollback to release the request lock before an immediate retry.
+    async fn rollback(self) -> Result<(), ServiceError>;
+
     /// Commit the cancellation, order update and replay record together.
     async fn commit(self) -> Result<(), ServiceError>;
 }

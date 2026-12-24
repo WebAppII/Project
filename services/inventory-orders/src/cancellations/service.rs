@@ -113,6 +113,28 @@ pub(super) async fn accept_cancellation(
     matches_version: impl FnOnce(u32) -> bool + Send,
     tickets: TicketDecision,
 ) -> Result<Acceptance, ServiceError> {
+    let mut tx = store.begin_cancellation().await?;
+    let result = match accept_in_transaction(&mut tx, command, matches_version, tickets).await {
+        Ok(result) => result,
+        Err(error) => {
+            // Dropping a SQLx transaction only queues rollback. A retry may use another connection.
+            tx.rollback().await?;
+            return Err(error);
+        }
+    };
+    tx.commit().await?;
+    if matches!(result, Acceptance::Created(_)) {
+        tracing::info!(event = "cancellation_requested", order_id = %command.order_id, "Cancellation committed");
+    }
+    Ok(result)
+}
+
+async fn accept_in_transaction(
+    tx: &mut impl CancellationTransaction,
+    command: &CancellationCommand,
+    matches_version: impl FnOnce(u32) -> bool + Send,
+    tickets: TicketDecision,
+) -> Result<Acceptance, ServiceError> {
     let (caller, scope) = match &command.caller {
         CancellationCaller::Customer(id) => (id.as_str(), ReadScope::Own(id.clone())),
         CancellationCaller::Administrator(subject) => (subject.as_str(), ReadScope::All),
@@ -120,7 +142,6 @@ pub(super) async fn accept_cancellation(
     let id = command.order_id;
     let key = &command.key;
     let reason = &command.input.reason;
-    let mut tx = store.begin_cancellation().await?;
     if !tx.try_lock_request(caller, key).await? {
         return Err(ServiceError::CancellationInProgress);
     }
@@ -131,7 +152,6 @@ pub(super) async fn accept_cancellation(
         .ok_or(ServiceError::OrderNotFound)?;
     if let Some(previous) = tx.find_previous_cancellation(caller, key).await? {
         let response = replay_cancellation(previous, id, reason)?;
-        tx.commit().await?;
         return Ok(Acceptance::Replayed(response));
     }
     if !matches_version(order.version) {
@@ -147,10 +167,7 @@ pub(super) async fn accept_cancellation(
     match tickets {
         TicketDecision::Used => return Err(ServiceError::TicketAlreadyUsed),
         TicketDecision::Cleared(checked) if checked == id => {}
-        _ => {
-            tx.commit().await?;
-            return Ok(Acceptance::AwaitingTicketCheck);
-        }
+        _ => return Ok(Acceptance::AwaitingTicketCheck),
     }
 
     let cid = tx
@@ -166,8 +183,6 @@ pub(super) async fn accept_cancellation(
     tx.save_order(&order).await?;
     tx.save_cancellation_idempotency(caller, key, &cancellation)
         .await?;
-    tx.commit().await?;
-    tracing::info!(event = "cancellation_requested", order_id = %id, "Cancellation committed");
     Ok(Acceptance::Created(cancellation))
 }
 
