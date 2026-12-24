@@ -286,7 +286,7 @@ and for pull requests targeting `main`. Its steps are:
 9. **Clean-up**: uploads the Docker Compose logs if a step failed, and always removes the stack.
 
 Coverage is reported but no threshold fails the build: it is used to find untested code, not as a
-target. Any failed step fails the whole run.
+target. Any failed step in the build-and-test job fails the whole run.
 
 On pull requests targeting `main`, the [OpenAPI compatibility workflow](.github/workflows/openapi-compatibility.yml)
 also compares the Catalogue and Inventory & Orders contracts with the base of the pull request, and fails on
