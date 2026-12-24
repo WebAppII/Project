@@ -72,36 +72,36 @@ The following table defines the only valid payment state transitions.
 A fact that matches none of them is retained for reconciliation
 and does not change the current state.
 
-| From | Verified event or condition | To |
-| --- | --- | --- |
-| `NOT_STARTED` | Payments accepts `POST /payments` | `SESSION_PENDING` |
-| `NOT_STARTED` | Cancellation or saga deadline. `StartPayment` is withdrawn, no payment creation request remains in flight, and a lookup by `orderId` confirms that no payment exists. | `CLOSED` |
-| `SESSION_PENDING` | Hosted checkout is available | `PENDING` |
-| `SESSION_PENDING`, `PENDING` | Definitive failure without a charge | `FAILED` |
-| `SESSION_PENDING`, `PENDING` | Cancellation, or checkout or saga deadline | `CLOSURE_PENDING` |
-| `PENDING`, `CLOSURE_PENDING` | Authorisation verified | `AUTHORIZED` |
-| `CLOSURE_PENDING` | Checkout closed, no charge and no live authorisation | `CLOSED` |
-| `AUTHORIZED` | Order eligible: confirm it and request capture | `CAPTURE_PENDING` |
-| `AUTHORIZED` | Order cannot be confirmed: request a void | `VOID_PENDING` |
-| `CAPTURE_PENDING` | Capture verified | `SUCCEEDED` |
-| `CAPTURE_PENDING` | Capture definitively failed | `CAPTURE_FAILED` |
-| `CAPTURE_FAILED` | Void requested | `VOID_PENDING` |
-| `VOID_PENDING` | Void or authorisation expiry verified, no capture occurred or in flight | `VOIDED` |
-| `CLOSURE_PENDING`, `VOID_PENDING` | Capture found by reconciliation | `SUCCEEDED` |
-| `SUCCEEDED` | Eligible customer cancellation or definitively impossible fulfilment | `REFUND_PENDING` |
-| `REFUND_PENDING` | Refund verified / definitively failed | `REFUNDED` / `REFUND_FAILED` |
-| `REFUND_FAILED` | Operator intervention followed by verification of a successful full refund | `REFUNDED` |
+| From                              | Verified event or condition                                                                                                                                           | To                           |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `NOT_STARTED`                     | Payments accepts `POST /payments`                                                                                                                                     | `SESSION_PENDING`            |
+| `NOT_STARTED`                     | Cancellation or saga deadline. `StartPayment` is withdrawn, no payment creation request remains in flight, and a lookup by `orderId` confirms that no payment exists. | `CLOSED`                     |
+| `SESSION_PENDING`                 | Hosted checkout is available                                                                                                                                          | `PENDING`                    |
+| `SESSION_PENDING`, `PENDING`      | Definitive failure without a charge                                                                                                                                   | `FAILED`                     |
+| `SESSION_PENDING`, `PENDING`      | Cancellation, or checkout or saga deadline                                                                                                                            | `CLOSURE_PENDING`            |
+| `PENDING`, `CLOSURE_PENDING`      | Authorisation verified                                                                                                                                                | `AUTHORIZED`                 |
+| `CLOSURE_PENDING`                 | Checkout closed, no charge and no live authorisation                                                                                                                  | `CLOSED`                     |
+| `AUTHORIZED`                      | Order eligible: confirm it and request capture                                                                                                                        | `CAPTURE_PENDING`            |
+| `AUTHORIZED`                      | Order cannot be confirmed: request a void                                                                                                                             | `VOID_PENDING`               |
+| `CAPTURE_PENDING`                 | Capture verified                                                                                                                                                      | `SUCCEEDED`                  |
+| `CAPTURE_PENDING`                 | Capture definitively failed                                                                                                                                           | `CAPTURE_FAILED`             |
+| `CAPTURE_FAILED`                  | Void requested                                                                                                                                                        | `VOID_PENDING`               |
+| `VOID_PENDING`                    | Void or authorisation expiry verified, no capture occurred or in flight                                                                                               | `VOIDED`                     |
+| `CLOSURE_PENDING`, `VOID_PENDING` | Capture found by reconciliation                                                                                                                                       | `SUCCEEDED`                  |
+| `SUCCEEDED`                       | Eligible customer cancellation or definitively impossible fulfilment                                                                                                  | `REFUND_PENDING`             |
+| `REFUND_PENDING`                  | Refund verified / definitively failed                                                                                                                                 | `REFUNDED` / `REFUND_FAILED` |
+| `REFUND_FAILED`                   | Operator intervention followed by verification of a successful full refund                                                                                            | `REFUNDED`                   |
 
 Every waiting state has a persisted deadline. Durations are configuration
 values to be set in M4b. An expired deadline triggers the action below; it
 never proves an outcome or releases seats by itself.
 
-| Waiting state | Deadline | On expiry |
-| --- | --- | --- |
-| `NOT_STARTED` | Saga | Withdraw `StartPayment`, resolve any in-flight payment creation request and look up the payment by `orderId`. Reconcile any uncertain outcome. |
-| `SESSION_PENDING`, `PENDING` | Checkout or saga, whichever is first | Request checkout closure and reconcile. |
-| `AUTHORIZED` | Saga | Reconcile the authorisation and request a void if the saga deadline has expired before order confirmation and the authorisation is still active. |
-| `CAPTURE_PENDING`, `CLOSURE_PENDING`, `VOID_PENDING`, `REFUND_PENDING` | One per operation | Query the provider, then retry with the same key if the operation is still outstanding. Escalate to an operator after bounded recovery. |
+| Waiting state                                                          | Deadline                             | On expiry                                                                                                                                        |
+| ---------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `NOT_STARTED`                                                          | Saga                                 | Withdraw `StartPayment`, resolve any in-flight payment creation request and look up the payment by `orderId`. Reconcile any uncertain outcome.   |
+| `SESSION_PENDING`, `PENDING`                                           | Checkout or saga, whichever is first | Request checkout closure and reconcile.                                                                                                          |
+| `AUTHORIZED`                                                           | Saga                                 | Reconcile the authorisation and request a void if the saga deadline has expired before order confirmation and the authorisation is still active. |
+| `CAPTURE_PENDING`, `CLOSURE_PENDING`, `VOID_PENDING`, `REFUND_PENDING` | One per operation                    | Query the provider, then retry with the same key if the operation is still outstanding. Escalate to an operator after bounded recovery.          |
 
 `CAPTURE_FAILED` and `SUCCEEDED` are not waiting states. The first moves to
 `VOID_PENDING` in the transaction that records the failure; the second ends
@@ -109,32 +109,32 @@ the payment, and Ticketing retries issuance from `OrderPaid`.
 
 The states of the reference orchestrator (L30) correspond to:
 
-| Reference state | M4a state |
-| --- | --- |
-| `created` | `NOT_STARTED` |
-| `pending-payment` | `SESSION_PENDING`, `PENDING`, `AUTHORIZED` |
-| `confirmed` | `CAPTURE_PENDING` |
-| `compensating` | `CLOSURE_PENDING`, `CAPTURE_FAILED`, `VOID_PENDING`, `REFUND_PENDING`, `REFUND_FAILED` (awaiting an operator) |
-| `completed` | `SUCCEEDED`, with the order `PAID` and `OrderPaid` committed to the outbox. This completes the payment orchestration. Ticketing completes fulfilment asynchronously by issuing the tickets. |
-| `failed` | `FAILED`, `CLOSED`, `VOIDED`, `REFUNDED` |
+| Reference state   | M4a state                                                                                                                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `created`         | `NOT_STARTED`                                                                                                                                                                               |
+| `pending-payment` | `SESSION_PENDING`, `PENDING`, `AUTHORIZED`                                                                                                                                                  |
+| `confirmed`       | `CAPTURE_PENDING`                                                                                                                                                                           |
+| `compensating`    | `CLOSURE_PENDING`, `CAPTURE_FAILED`, `VOID_PENDING`, `REFUND_PENDING`, `REFUND_FAILED` (awaiting an operator)                                                                               |
+| `completed`       | `SUCCEEDED`, with the order `PAID` and `OrderPaid` committed to the outbox. This completes the payment orchestration. Ticketing completes fulfilment asynchronously by issuing the tickets. |
+| `failed`          | `FAILED`, `CLOSED`, `VOIDED`, `REFUNDED`                                                                                                                                                    |
 
 ### Public order state
 
 The public order state exposes the business outcome of the purchase:
 
-| Saga condition | Public order state |
-| --- | --- |
-| Awaiting payment or authorisation | `PENDING_PAYMENT` |
-| Capture pending after order confirmation | `PENDING_PAYMENT` |
-| Closure or void pending without a customer cancellation | `PENDING_PAYMENT` |
-| Customer cancellation accepted and awaiting payment resolution | `CANCELLATION_PENDING` |
-| Capture verified for an eligible confirmed order | `PAID` |
-| Definitive payment failure without a customer cancellation or charge | `PAYMENT_FAILED` |
-| Checkout expired and verified closed, without a customer cancellation or charge | `PAYMENT_FAILED` |
-| Customer cancellation completed without a charge | `CANCELLED` |
-| Charge verified and full refund required or in progress | `REFUND_PENDING` |
-| Full refund verified | `REFUNDED` |
-| Refund definitively failed; an operator must resolve it | `REFUND_FAILED` |
+| Saga condition                                                                  | Public order state     |
+| ------------------------------------------------------------------------------- | ---------------------- |
+| Awaiting payment or authorisation                                               | `PENDING_PAYMENT`      |
+| Capture pending after order confirmation                                        | `PENDING_PAYMENT`      |
+| Closure or void pending without a customer cancellation                         | `PENDING_PAYMENT`      |
+| Customer cancellation accepted and awaiting payment resolution                  | `CANCELLATION_PENDING` |
+| Capture verified for an eligible confirmed order                                | `PAID`                 |
+| Definitive payment failure without a customer cancellation or charge            | `PAYMENT_FAILED`       |
+| Checkout expired and verified closed, without a customer cancellation or charge | `PAYMENT_FAILED`       |
+| Customer cancellation completed without a charge                                | `CANCELLED`            |
+| Charge verified and full refund required or in progress                         | `REFUND_PENDING`       |
+| Full refund verified                                                            | `REFUNDED`             |
+| Refund definitively failed; an operator must resolve it                         | `REFUND_FAILED`        |
 
 A pending customer cancellation takes precedence over `PENDING_PAYMENT`.
 Once a charge is verified, the refund states take precedence over
@@ -228,22 +228,22 @@ illustrated in [seat selection and hold management](../diagrams/m4a/01-seat-sele
 [payment processing and fulfilment](../diagrams/m4a/03-payment-processing-and-order-fullfillment.pdf),
 and [failure handling and compensation](../diagrams/m4a/04-failure-handling-and-compensation.pdf).
 
-| Reference step | Reference compensation | M4a decision | Assessment |
-| --- | --- | --- | --- |
-| 1. Hold seat, with a TTL | Hold expires by itself | Hold expires after 600 seconds. Checkout transfers its claims to the order, which the TTL no longer releases. | Aligned until checkout; then the saga releases the seats, because a charge may exist. |
-| 2. Create order, guarded by the seat arbiter | Cancel order | Order, claims and `StartPayment` commit together; seat claims are unique per session and seat. On compensation before capture, the order is retained as `PAYMENT_FAILED` or `CANCELLED`, depending on the cause. | Aligned. |
-| 3. Authorise, with an idempotency key | Void | Hosted checkout authorises only. A live authorisation is voided and an open checkout is closed. | Aligned; checkout closure is an addition required by the hosted page. |
-| 4. Confirm order | Cancel order | Confirmation commits `CAPTURE_PENDING` and `CaptureRequested` together. If capture definitively fails, reconcile the payment and void any live authorisation before closing the order. | Aligned; confirmation is not a separate public state. |
-| 5. Capture (pivot) | None: retry forward | Reconcile uncertain capture outcomes and retry with the same key when appropriate. Verified capture is the pivot. Only then can the order become `PAID`. Subsequent fulfilment failures trigger forward recovery. | Aligned. |
-| 6. Issue ticket, through the outbox | None: retry until done, or escalate | Retry, then escalate. A full refund is allowed only in the cases defined under "Pivot and compensation". | **Extension:** the reference flow has no refund branch. It is needed for late captures and for tickets that cannot be issued. |
+| Reference step                               | Reference compensation              | M4a decision                                                                                                                                                                                                      | Assessment                                                                                                                    |
+| -------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 1. Hold seat, with a TTL                     | Hold expires by itself              | Hold expires after 600 seconds. Checkout transfers its claims to the order, which the TTL no longer releases.                                                                                                     | Aligned until checkout; then the saga releases the seats, because a charge may exist.                                         |
+| 2. Create order, guarded by the seat arbiter | Cancel order                        | Order, claims and `StartPayment` commit together; seat claims are unique per session and seat. On compensation before capture, the order is retained as `PAYMENT_FAILED` or `CANCELLED`, depending on the cause.  | Aligned.                                                                                                                      |
+| 3. Authorise, with an idempotency key        | Void                                | Hosted checkout authorises only. A live authorisation is voided and an open checkout is closed.                                                                                                                   | Aligned; checkout closure is an addition required by the hosted page.                                                         |
+| 4. Confirm order                             | Cancel order                        | Confirmation commits `CAPTURE_PENDING` and `CaptureRequested` together. If capture definitively fails, reconcile the payment and void any live authorisation before closing the order.                            | Aligned; confirmation is not a separate public state.                                                                         |
+| 5. Capture (pivot)                           | None: retry forward                 | Reconcile uncertain capture outcomes and retry with the same key when appropriate. Verified capture is the pivot. Only then can the order become `PAID`. Subsequent fulfilment failures trigger forward recovery. | Aligned.                                                                                                                      |
+| 6. Issue ticket, through the outbox          | None: retry until done, or escalate | Retry, then escalate. A full refund is allowed only in the cases defined under [Pivot and compensation](#pivot-and-compensation).                                                                                 | **Extension:** the reference flow has no refund branch. It is needed for late captures and for tickets that cannot be issued. |
 
-| Reference rule | M4a decision | Assessment |
-| --- | --- | --- |
-| The orchestrator persists saga state with the order | Inventory & Orders owns both and resumes through recoverable leases. | Aligned; more detailed states, mapped above. |
-| Every waiting state has a deadline, then retries or compensates | Recovery depends on the current saga state. Reconcile unknown financial outcomes before retrying or compensating. | Aligned. A timeout alone does not establish the outcome. |
-| Every arrow carries the correlation ID, every provider call an idempotency key, every transition an outbox row | `X-Request-Id` is persisted with work and events; each operation has its own key; commands and outcomes use outboxes and inboxes. | Aligned. Session creation uses REST, started from a durable outbox task. |
-| Capture at issuance, so that earlier failures need only a void | Capture after confirmation and before issuance, as in the reference flow. | Aligned with the sequence in slides 18–19. Asynchronous issuance leaves a gap after capture. Forward recovery covers this gap, with refunds only in the exceptional cases described above. |
-| Saga-state metric and alert on the oldest non-terminal saga | Correlation IDs and persisted saga state support tracing and recovery. | The team has excluded dedicated saga metrics and alerts from the M4a scope. |
+| Reference rule                                                                                                 | M4a decision                                                                                                                      | Assessment                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The orchestrator persists saga state with the order                                                            | Inventory & Orders owns both and resumes through recoverable leases.                                                              | Aligned; more detailed states, mapped above.                                                                                                                                               |
+| Every waiting state has a deadline, then retries or compensates                                                | Recovery depends on the current saga state. Reconcile unknown financial outcomes before retrying or compensating.                 | Aligned. A timeout alone does not establish the outcome.                                                                                                                                   |
+| Every arrow carries the correlation ID, every provider call an idempotency key, every transition an outbox row | `X-Request-Id` is persisted with work and events; each operation has its own key; commands and outcomes use outboxes and inboxes. | Aligned. Session creation uses REST, started from a durable outbox task.                                                                                                                   |
+| Capture at issuance, so that earlier failures need only a void                                                 | Capture after confirmation and before issuance, as in the reference flow.                                                         | Aligned with the sequence in slides 18–19. Asynchronous issuance leaves a gap after capture. Forward recovery covers this gap, with refunds only in the exceptional cases described above. |
+| Saga-state metric and alert on the oldest non-terminal saga                                                    | Correlation IDs and persisted saga state support tracing and recovery.                                                            | The team has excluded dedicated saga metrics and alerts from the M4a scope.                                                                                                                |
 
 ## Rejected
 
