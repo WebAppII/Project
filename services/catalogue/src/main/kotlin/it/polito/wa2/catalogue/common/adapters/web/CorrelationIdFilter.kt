@@ -37,8 +37,9 @@ class CorrelationIdFilter : OncePerRequestFilter() {
         }
     }
 
-    /** Rejects caller-provided ids that could inject content into logs or headers. */
-    private fun isSafeChar(c: Char) = c.isLetterOrDigit() || c == '-' || c == '_' || c == '.'
+    /** Accepts the same ASCII characters as Inventory & Orders to preserve correlation across services. */
+    private fun isSafeChar(c: Char): Boolean =
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_' || c == '.'
 
     companion object {
         const val REQUEST_ID_HEADER = "X-Request-Id"

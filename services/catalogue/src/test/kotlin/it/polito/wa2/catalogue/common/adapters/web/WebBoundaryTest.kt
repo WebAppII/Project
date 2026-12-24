@@ -125,6 +125,29 @@ class WebBoundaryTest {
     }
 
     @Test
+    fun `correlation filter replaces non ASCII identifiers before propagation`() {
+        // Arrange
+        val filter = CorrelationIdFilter()
+        val request = MockHttpServletRequest().apply {
+            addHeader(CorrelationIdFilter.REQUEST_ID_HEADER, "client-café-123")
+        }
+        val response = MockHttpServletResponse()
+        var idSeenInChain: String? = null
+
+        // Act
+        filter.doFilter(request, response) { _, _ ->
+            idSeenInChain = MDC.get(CorrelationIdFilter.REQUEST_ID_MDC_KEY)
+        }
+
+        // Assert
+        val generated = assertNotNull(response.getHeader(CorrelationIdFilter.REQUEST_ID_HEADER))
+        assertEquals(36, generated.length)
+        assertEquals(generated, java.util.UUID.fromString(generated).toString())
+        assertEquals(generated, idSeenInChain)
+        assertEquals(null, MDC.get(CorrelationIdFilter.REQUEST_ID_MDC_KEY))
+    }
+
+    @Test
     fun `correlation filter preserves only safe ids and always clears MDC`() {
         // Arrange
         val filter = CorrelationIdFilter()
