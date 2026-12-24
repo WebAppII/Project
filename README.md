@@ -323,10 +323,10 @@ After the first run, add `SKIP_SEED=1` before any of these commands to skip load
 
 The full versions work as follows:
 
-| Mode     | Traffic                                               | Result                                                                                                       |
-| -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `spike`  | 2 req/s for one minute, then 200 req/s for 10 minutes | Passes if, at the peak, p95 < 200 ms, p99 < 300 ms, failed requests < 0.1% and no iterations are dropped     |
-| `stress` | From 50 to 1 000 req/s, 50 more every minute          | Reports p95 and p99 of each step. Stops when over 5% of the requests fail, so it normally ends with an error |
+| Mode     | Traffic                                                                                        | Result                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `spike`  | 2 req/s for one minute, then 200 req/s for 10 minutes, with 10-second ramps up and down        | Passes if peak p95 < 200 ms and p99 < 300 ms, overall failed requests < 0.1%, successful checks > 99.9% and no iterations are dropped. |
+| `stress` | From 50 to 1 000 req/s in increments of 50, with a 5-second ramp and a 60-second hold per step | Reports p95 and p99 of each step. After the first 30 seconds, the test can stop automatically if the overall failure rate reaches 5%.  |
 
 The targets are our own choice, to be revised with the results of the `stress` runs. The k6 summary is written to
 `tests/load/results/`. During the test the script raises the rate limits of the HTTP edge ([Section 4](#4-implemented-apis)), since all
