@@ -46,14 +46,14 @@ The running components are:
 Docker with Compose is enough to start the backend. The other tools are used
 for the health checks in [Section 3](#3-check-that-everything-is-up) and the automated tests in [Section 6](#6-run-the-automated-tests).
 
-| Tool                                                                      | Needed for                                                                                                                               | Check with                       |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                                                                                               | `docker compose version`         |
-| `curl` and `jq`                                                           | [Section 3](#3-check-that-everything-is-up) (`curl` is also required for [section 6.3](#63-end-to-end-suite-both-services-and-keycloak)) | `curl --version`, `jq --version` |
-| Python 3                                                                  | [Section 6.3](#63-end-to-end-suite-both-services-and-keycloak) (prepare the Keycloak realm for E2E tests)                                | `python3 --version`              |
-| JDK 21                                                                    | [Section 6](#6-run-the-automated-tests) (Catalogue tests, end-to-end suite)                                                              | `java -version`                  |
-| Rust 1.94 via `rustup`                                                    | [Section 6.2](#62-inventory--orders-unit-postgresql-integration-and-contract-tests) (Inventory & Orders tests)                           | `cargo --version`                |
-| k6 1.0 or later                                                           | [Section 6.5](#65-load-test-catalogue-public-reads) (load test)                                                                          | `k6 version`                     |
+| Tool                                                                      | Needed for                                                                                                            | Check with                       |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                                                                            | `docker compose version`         |
+| `curl` and `jq`                                                           | Section 3 (health checks). `curl` is also required for sections 6.3, 6.4 and 6.5 (E2E, rate limiting and load tests). | `curl --version`, `jq --version` |
+| Python 3                                                                  | Sections 6.3 and 6.4 (prepare the Keycloak realm for E2E tests and validate rate-limit responses).                    | `python3 --version`              |
+| JDK 21                                                                    | [Section 6](#6-run-the-automated-tests) (Catalogue tests, end-to-end suite)                                           | `java -version`                  |
+| Rust 1.94 via `rustup`                                                    | [Section 6.2](#62-inventory--orders-unit-postgresql-integration-and-contract-tests) (Inventory & Orders tests)        | `cargo --version`                |
+| k6 1.0 or later                                                           | [Section 6.5](#65-load-test-catalogue-public-reads) (load test)                                                       | `k6 version`                     |
 
 The commands of this guide are bash commands: run them in the terminal on Linux and macOS, and in
 Git Bash on Windows.
