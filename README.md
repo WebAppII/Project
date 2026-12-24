@@ -193,7 +193,7 @@ In short:
 - The provider first **authorises** the amount and captures it only after the order is confirmed.
 - Verified capture is the **pivot**. Before it, compensation closes checkout when applicable and voids any
   live authorisation when safe. After it, ticket issuance is retried or escalated. Exceptional refunds are
-  handled as separate operations, as described in ADR-005.
+  handled as separate operations, as described in [ADR-005](docs/adr/005-payment-flow.md).
 - A **timeout does not establish a payment failure**. Seats remain reserved while the financial outcome is
   unknown, and reconciliation determines the actual provider state.
 
