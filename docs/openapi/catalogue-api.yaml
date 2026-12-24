@@ -1560,9 +1560,17 @@ components:
       description: >-
         The client exceeded its request budget (code rate_limited). The HTTP edge counts the requests of each
         client address over 10 seconds, reads and writes separately, and answers this without reaching
-        Catalogue. The request may be sent again after the delay in Retry-After.
+        Catalogue. The edge echoes a single valid X-Request-Id or generates one if missing,
+        invalid or repeated. The response header and the problem requestId match.
+        The request may be sent again after the delay in Retry-After.
       headers:
         {
+          X-Request-Id:
+            {
+              description: "Correlation ID matching requestId in the problem document.",
+              required: true,
+              schema: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._-]+$" },
+            },
           Retry-After:
             {
               description: "Seconds to wait before sending the request again (delay-seconds, RFC 9110 §10.2.3).",
@@ -1572,7 +1580,10 @@ components:
         }
       content:
         application/problem+json:
-          schema: { $ref: "#/components/schemas/Problem" }
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/Problem" }
+              - { type: object, required: [requestId] }
           example:
             type: https://api.example.com/problems/rate-limited
             title: Too many requests
@@ -1580,6 +1591,7 @@ components:
             detail: "Too many requests from this client: retry after 10 seconds"
             instance: /events
             code: rate_limited
+            requestId: edge-test_1.2
 
     ServiceUnavailable:
       description: >-
