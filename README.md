@@ -180,17 +180,22 @@ set with `CATALOGUE_EDGE_READ_LIMIT` and `CATALOGUE_EDGE_WRITE_LIMIT` when the s
 
 ## 5. Payment saga design
 
-[ADR-005](docs/adr/005-payment-flow.md) records the decisions, the payment states and the rejected alternatives.
+[ADR-005](docs/adr/005-payment-flow.md) documents the payment saga, its states, compensations, recovery
+mechanisms, rejected alternatives and comparison with the reference purchase saga presented in L30.
+
 In short:
 
 - **Inventory & Orders orchestrates** the saga from the persisted state of the order. Payments owns payment
-  attempts, refunds and the calls to the provider; Ticketing issues the tickets.
-- The payment session is created with a synchronous call to Payments. Capture, void, refund and the verified
-  outcomes travel through a **message broker**, with an outbox and an inbox on each side.
-- The provider first **authorises** the amount, and captures it only after the order is confirmed.
-- The verified capture is the **pivot**. Before it, compensation closes the checkout and voids the authorisation;
-  after it, ticket issuance is retried and, if it is impossible, the customer gets a full refund.
-- A timeout is **not a failure**: the seats stay reserved until the outcome is verified with the provider.
+  attempts, refunds and the calls to the provider. Ticketing issues the tickets.
+- Inventory & Orders synchronously requests the creation of a payment attempt through `POST /payments`.
+  Payments creates the provider checkout session asynchronously. Capture, void, refund and verified outcomes
+  travel through a **message broker**, using transactional outboxes and inboxes.
+- The provider first **authorises** the amount and captures it only after the order is confirmed.
+- Verified capture is the **pivot**. Before it, compensation closes checkout when applicable and voids any
+  live authorisation when safe. After it, ticket issuance is retried or escalated. Exceptional refunds are
+  handled as separate operations, as described in ADR-005.
+- A timeout does not establish a payment failure. Seats remain reserved while the financial outcome is
+  unknown, and reconciliation determines the actual provider state.
 
 The diagrams show in blue what M4a changes with respect to M2:
 
