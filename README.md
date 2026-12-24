@@ -7,11 +7,11 @@ into an order. M4a consists of three parts:
 
 1. **Payment saga design.** The path from a `PENDING_PAYMENT` order to a paid order with tickets is designed,
    with its failure handling and compensation: [ADR-005](docs/adr/005-payment-flow.md), four sequence diagrams
-   and the Payments and Ticketing contracts. See [section 5](#5-payment-saga-design).
+   and the Payments and Ticketing contracts. See [Section 5](#5-payment-saga-design).
 2. **Catalogue and Inventory & Orders.** Catalogue manages venues, seating plans, events and
    sessions, and provisions the inventory of each published session. Inventory & Orders manages seat
    availability, holds, orders and sales summaries. At most one active hold or order can reserve a seat at a
-   time, even under concurrent requests. See [section 4](#4-implemented-apis).
+   time, even under concurrent requests. See [Section 4](#4-implemented-apis).
 3. **Correlation IDs.** Every request to the two services has an `X-Request-Id`, supplied by the caller or
    generated, which is returned in the response and written in the logs. It also follows the background work: the
    ID of a publication request reaches Inventory & Orders with the provisioning call, and the ID of an order
@@ -44,16 +44,16 @@ The running components are:
 ## 1. Prerequisites
 
 Docker with Compose is enough to start the backend. The other tools are used
-for the health checks in section 3 and the automated tests in section 6.
+for the health checks in [Section 3](#3-check-that-everything-is-up) and the automated tests in [Section 6](#6-run-the-automated-tests).
 
-| Tool                                                                      | Needed for                                             | Check with                       |
-| ------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------- |
-| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                             | `docker compose version`         |
-| `curl` and `jq`                                                           | Section 3 (`curl` is also required for section 6.3)    | `curl --version`, `jq --version` |
-| Python 3                                                                  | Section 6.3 (prepare the Keycloak realm for E2E tests) | `python3 --version`              |
-| JDK 21                                                                    | section 6 (Catalogue tests, end-to-end suite)          | `java -version`                  |
-| Rust 1.94 via `rustup`                                                    | Section 6.2 (Inventory & Orders tests)                 | `cargo --version`                |
-| k6 1.0 or later                                                           | Section 6.5 (load test)                                | `k6 version`                     |
+| Tool                                                                      | Needed for                                                                                                                               | Check with                       |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Docker Desktop (Windows, macOS) or Docker Engine (Linux), with Compose v2 | everything                                                                                                                               | `docker compose version`         |
+| `curl` and `jq`                                                           | [Section 3](#3-check-that-everything-is-up) (`curl` is also required for [section 6.3](#63-end-to-end-suite-both-services-and-keycloak)) | `curl --version`, `jq --version` |
+| Python 3                                                                  | [Section 6.3](#63-end-to-end-suite-both-services-and-keycloak) (prepare the Keycloak realm for E2E tests)                                | `python3 --version`              |
+| JDK 21                                                                    | [Section 6](#6-run-the-automated-tests) (Catalogue tests, end-to-end suite)                                                              | `java -version`                  |
+| Rust 1.94 via `rustup`                                                    | [Section 6.2](#62-inventory--orders-unit-postgresql-integration-and-contract-tests) (Inventory & Orders tests)                           | `cargo --version`                |
+| k6 1.0 or later                                                           | [Section 6.5](#65-load-test-catalogue-public-reads) (load test)                                                                          | `k6 version`                     |
 
 The commands of this guide are bash commands: run them in the terminal on Linux and macOS, and in
 Git Bash on Windows.
@@ -78,7 +78,7 @@ docker compose -f infra/compose/compose.yaml up -d --build --wait
 The command builds the two service images and starts the backend. It waits for
 containers with health checks to become healthy and for `http-edge` to be running. The first run downloads the base images and compiles both services, so it
 takes several minutes; later runs take seconds.
- 
+
 The `infra/compose/.env` file contains credentials for the local stack; these are temporary values ​​intended solely for local development and the CI runner, and the file is ignored by Git. `compose.yaml` has no default for the secrets (database passwords, Keycloak
 admin password, client secrets), and the Keycloak realm reads the client secrets from the environment at
 import, so no secret is written in the compose file or in the realm: without the `.env` file Compose
@@ -199,17 +199,17 @@ In short:
 
 The diagrams show in blue what M4a changes with respect to M2:
 
-| Step                                 | Diagram                                                                                                                                                         |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Seat selection, hold and checkout    | [PDF](docs/diagrams/m4a/01-seat-selection-and-hold-management.pdf) |
-| Order creation and payment session   | [PDF](docs/diagrams/m4a/02-order-creation-and-payment-session.pdf) |
-| Authorisation, capture and tickets   | [PDF](docs/diagrams/m4a/03-payment-processing-and-order-fullfillment.pdf) |
-| Failure handling and compensation    | [PDF](docs/diagrams/m4a/04-failure-handling-and-compensation.pdf)|
+| Step                               | Diagram                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| Seat selection, hold and checkout  | [PDF](docs/diagrams/m4a/01-seat-selection-and-hold-management.pdf)        |
+| Order creation and payment session | [PDF](docs/diagrams/m4a/02-order-creation-and-payment-session.pdf)        |
+| Authorisation, capture and tickets | [PDF](docs/diagrams/m4a/03-payment-processing-and-order-fullfillment.pdf) |
+| Failure handling and compensation  | [PDF](docs/diagrams/m4a/04-failure-handling-and-compensation.pdf)         |
 
 ## 6. Run the automated tests
 
 The database tests of both services start their own PostgreSQL 18 in Docker with Testcontainers, so
-Docker must be running; they do not use the stack of section 2.
+Docker must be running; they do not use the stack of [Section 2](#2-start-the-backend).
 
 ### 6.1 Catalogue (unit, PostgreSQL integration and contract tests)
 
@@ -241,7 +241,7 @@ The run ends with `test result: ok`. The same tests with a coverage summary, as 
 
 The suite logs in with username and password, which the default Keycloak realm does not allow. It therefore runs
 on a separate stack, with its own databases and a temporary realm that allows it. The two stacks use the same
-ports: stop the one of section 2 first (section 7).
+ports: stop the one of [Section 2](#2-start-the-backend) first ([Section 7](#7-stop-and-clean-up)).
 
 Run these commands from the repository root, all in the same terminal:
 
@@ -277,11 +277,11 @@ and for pull requests targeting `main`. Its steps are:
 1. **Set-up**: installs the toolchains needed to build and test both services.
 2. **Rust static checks**: checks the formatting with `cargo fmt` and treats Clippy warnings as errors.
 3. **Stack**: starts the backend with Docker Compose, with the realm for the end-to-end tests.
-4. **Catalogue tests**: the tests of section 6.1.
-5. **Inventory & Orders tests**: the tests of section 6.2, with the coverage summary in the job log.
+4. **Catalogue tests**: the tests of [Section 6.1](#61-catalogue-unit-postgresql-integration-and-contract-tests).
+5. **Inventory & Orders tests**: the tests of [Section 6.2](#62-inventory--orders-unit-postgresql-integration-and-contract-tests), with the coverage summary in the job log.
 6. **Coverage report**: uploads the JaCoCo HTML report of Catalogue.
-7. **End-to-end suite**: the tests of section 6.3.
-8. **Rate limit**: [edge-rate-limit.sh](tests/edge-rate-limit.sh) checks the HTTP edge (section 4): writes over
+7. **End-to-end suite**: the tests of [Section 6.3](#63-end-to-end-suite-both-services-and-keycloak).
+8. **Rate limit**: [edge-rate-limit.sh](tests/edge-rate-limit.sh) checks the HTTP edge ([Section 4](#4-implemented-apis)): writes over
    the budget get a `429` problem document with `Retry-After`, while reads still pass.
 9. **Clean-up**: uploads the Docker Compose logs if a step failed, and always removes the stack.
 
@@ -292,15 +292,15 @@ On pull requests targeting `main`, the [OpenAPI compatibility workflow](.github/
 also compares the Catalogue and Inventory & Orders contracts with the base of the pull request, and fails on
 breaking changes.
 
-The CI workflow holds a separate `load-test` job, which runs nightly and on demand only: see section 6.5.
+The CI workflow holds a separate `load-test` job, which runs nightly and on demand only: see [Section 6.5](#65-load-test-catalogue-public-reads).
 
 ### 6.5 Load test (Catalogue public reads)
 
 The [load test](tests/load/catalogue-reads.js) uses k6 to simulate customers browsing the catalogue: event list,
 event, sessions and prices. It first [loads test data](tests/load/seed-catalogue.sql): 2 000 events and 4 000
-sessions. The data stays in the Catalogue database until `down -v` (section 7).
+sessions. The data stays in the Catalogue database until `down -v` ([Section 7](#7-stop-and-clean-up)).
 
-With the stack of section 2 running, from the repository root:
+With the stack of [Section 2](#2-start-the-backend) running, from the repository root:
 
 ```bash
 bash tests/load/run-load.sh                                 # spike: sudden peak of traffic, checked against the targets
@@ -323,13 +323,13 @@ After the first run, add `SKIP_SEED=1` before any of these commands to skip load
 
 The full versions work as follows:
 
-| Mode     | Traffic                                                      | Result                                                                                                    |
-| -------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `spike`  | 2 req/s for one minute, then 200 req/s for 10 minutes        | Passes if, at the peak, p95 < 200 ms, p99 < 300 ms, failed requests < 0.1% and no iterations are dropped  |
-| `stress` | From 50 to 1 000 req/s, 50 more every minute                 | Reports p95 and p99 of each step. Stops when over 5% of the requests fail, so it normally ends with an error |
+| Mode     | Traffic                                               | Result                                                                                                       |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `spike`  | 2 req/s for one minute, then 200 req/s for 10 minutes | Passes if, at the peak, p95 < 200 ms, p99 < 300 ms, failed requests < 0.1% and no iterations are dropped     |
+| `stress` | From 50 to 1 000 req/s, 50 more every minute          | Reports p95 and p99 of each step. Stops when over 5% of the requests fail, so it normally ends with an error |
 
 The targets are our own choice, to be revised with the results of the `stress` runs. The k6 summary is written to
-`tests/load/results/`. During the test the script raises the rate limits of the HTTP edge (section 4), since all
+`tests/load/results/`. During the test the script raises the rate limits of the HTTP edge ([Section 4](#4-implemented-apis)), since all
 the traffic comes from one address, and restores them at the end.
 
 In CI, the `load-test` job runs `spike` every night at 02:00 UTC, once the workflow is on `main`. Either mode can
@@ -343,7 +343,7 @@ docker compose -f infra/compose/compose.yaml down        # stop, keeping the dat
 docker compose -f infra/compose/compose.yaml down -v     # stop and delete the databases
 ```
 
-For the stack of section 6.3, run them with `COMPOSE_PROJECT_NAME=m4a-e2e` set.
+For the stack of [Section 6.3](#63-end-to-end-suite-both-services-and-keycloak), run them with `COMPOSE_PROJECT_NAME=m4a-e2e` set.
 
 After `down -v`, the next start begins with empty databases, plus the demo data of Catalogue. Keycloak has no
 volume: its realm is imported again after every `down`.
