@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "milestone/m3", "milestone/m4", tests]
+  pull_request:
+    branches: [main]
+  # Load tests take too long for the merge path, so they run nightly and on demand, never on push (L22).
+  # GitHub runs scheduled workflows from the default branch only: the schedule applies once this file is on main.
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      load_test:
+        description: "Load test of the Catalogue public reads: none, spike (the test with targets) or stress (steps up the rate to find the knee of the latency curve)"
+        type: choice
+        options: [none, spike, stress]
+        default: none
+
+jobs:
+  # Formatting, unit, PostgreSQL integration, contract and E2E tests of both services, with coverage reports.
+  # Skipped by the nightly schedule, which only runs the load test.
+  build-and-test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      # Compile Rust queries against committed SQLx metadata (L17).
+      SQLX_OFFLINE: "true"
+      CATALOGUE_URL: http://localhost:8081
+      INVENTORY_URL: http://localhost:8082
+      KEYCLOAK_URL: http://localhost:8080
+      KEYCLOAK_REALM: ticketing
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The compiler version and its components come from services/inventory-orders/rust-toolchain.toml:
+      # rustup applies it to every cargo command run from the crate folder (L08, "pin everything")
+      - name: Set up Rust
+        working-directory: services/inventory-orders
+        run: rustup toolchain install
+
+      - name: Install Rust coverage tool
+        working-directory: services/inventory-orders
+        run: cargo install cargo-llvm-cov --locked
+
+      - name: Check Rust formatting
+        working-directory: services/inventory-orders
+        run: cargo fmt -- --check
+
+      # From the crate folder, so that clippy.toml applies. Cargo.toml denies unwrap() outside tests (L08)
+      - name: Lint Rust code
+        working-directory: services/inventory-orders
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Locate Docker Compose file
+        id: compose
+        run: |
+          if [ -f "compose.yaml" ]; then
+            echo "file=compose.yaml" >> "$GITHUB_OUTPUT"
+          elif [ -f "docker-compose.yml" ]; then
+            echo "file=docker-compose.yml" >> "$GITHUB_OUTPUT"
+          elif [ -f "infra/compose/compose.yaml" ]; then
+            echo "file=infra/compose/compose.yaml" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No compose.yaml found (expected compose.yaml or infra/compose/compose.yaml)"
+            exit 1
+          fi
+
+      # compose.yaml has no default for the secrets: the throwaway values of .env.example serve the ephemeral
+      # stack of this runner, as in README, section 2 (L24)
+      - name: Create the env file of the local stack
+        run: cp .env.example infra/compose/.env
+
+      - name: Prepare Keycloak realm for E2E tests
+        run: |
+          realm_dir="$RUNNER_TEMP/ticketing-keycloak-e2e"
+          python3 tests/prepare-keycloak-e2e.py "$realm_dir"
+          printf 'KEYCLOAK_REALM_IMPORT_DIR=%s\n' "$realm_dir" >> "$GITHUB_ENV"
+
+      - name: Start stack with Docker Compose (DBs + Keycloak + Catalogue + Inventory)
+        run: docker compose -f "${{ steps.compose.outputs.file }}" up -d --build
+
+      - name: Run Kotlin unit and PostgreSQL integration tests
+        working-directory: services/catalogue
+        run: bash ./gradlew test --no-daemon
+
+      # From the crate folder, so that .cargo/config.toml (four test threads) applies.
+      # Coverage is a diagnostic, not a target (L21): the summary is printed and no threshold fails the build.
+      - name: Run Rust tests with a coverage report
+        working-directory: services/inventory-orders
+        run: >-
+          cargo llvm-cov --locked
+          --summary-only
+          -- --include-ignored
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-reports
+          path: services/catalogue/build/reports/jacoco/test/html/
+          if-no-files-found: ignore
+
+      - name: Run Kotlin cross-service end-to-end tests
+        run: bash tests/run-e2e.sh
+
+      # Last, since it exhausts the write budget of the runner address for 10 seconds
+      - name: Check the rate limit of the HTTP edge
+        run: bash tests/edge-rate-limit.sh
+
+      - name: Collect Docker Compose logs on failure
+        if: failure()
+        run: |
+          mkdir -p logs
+          docker compose -f "${{ steps.compose.outputs.file }}" logs --no-color > logs/compose.log || true
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m3-integration-logs
+          path: logs/
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose -f "${{ steps.compose.outputs.file }}" down -v
+
+  # k6 load test of the Catalogue public reads (tests/load, L22): spike every night, either mode on demand.
+  # Never on push or pull request, so it stays off the merge path. Its own runner and a fresh stack, so the
+  # measure is not affected by the data and the load of the other tests.
+  load-test:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.load_test != 'none')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      MODE: ${{ github.event_name == 'schedule' && 'spike' || inputs.load_test }}
+      # Pinned, so that runs stay comparable: a new k6 release is adopted by changing this line
+      K6_VERSION: "1.0.0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install k6
+        run: |
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz" \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP" "k6-v${K6_VERSION}-linux-amd64/k6"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/k6" version
+
+      # compose.yaml has no default for the secrets: the throwaway values of .env.example serve the ephemeral
+      # stack of this runner, as in README, section 2 (L24)
+      - name: Create the env file of the local stack
+        run: cp .env.example infra/compose/.env
+
+      - name: Start stack with Docker Compose
+        run: docker compose -f infra/compose/compose.yaml up -d --build --wait
+
+      # The stress run is expected to end by exceeding its error budget: that is how it finds capacity,
+      # so only the spike run can fail the workflow
+      - name: Run the ${{ env.MODE }} load test of the Catalogue public reads
+        continue-on-error: ${{ env.MODE == 'stress' }}
+        run: bash tests/load/run-load.sh
+
+      - name: Upload the k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-${{ env.MODE }}
+          path: tests/load/results/
+          if-no-files-found: ignore
+
+      - name: Collect Docker Compose logs on failure
+        if: failure()
+        run: |
+          mkdir -p logs
+          docker compose -f infra/compose/compose.yaml logs --no-color > logs/compose.log || true
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-logs
+          path: logs/
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose -f infra/compose/compose.yaml down -v

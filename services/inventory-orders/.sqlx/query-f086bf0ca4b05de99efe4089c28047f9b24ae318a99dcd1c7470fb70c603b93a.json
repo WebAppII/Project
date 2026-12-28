@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT session_id, seat_ids\n             FROM holds\n             WHERE id=$1 AND customer_id=$2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "seat_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "seat_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f086bf0ca4b05de99efe4089c28047f9b24ae318a99dcd1c7470fb70c603b93a"
+}

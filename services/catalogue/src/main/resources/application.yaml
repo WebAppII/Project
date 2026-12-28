@@ -1,0 +1,120 @@
+server:
+  port: ${CATALOGUE_SERVER_PORT:8081}
+  shutdown: graceful
+
+spring:
+  # Run Spring MVC requests on virtual threads (L04).
+  threads:
+    virtual:
+      enabled: true
+  application:
+    name: catalogue
+
+  security:
+    oauth2:
+      client:
+        registration:
+          inventory-orders:
+            provider: keycloak
+            client-id: ${CATALOGUE_CLIENT_ID:catalogue-service}
+            # Secrets have no default: a missing variable stops the start-up instead of using a known value (L01, L24)
+            client-secret: ${CATALOGUE_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8080/realms/ticketing/protocol/openid-connect/token}
+
+  datasource:
+    url: ${CATALOGUE_DB_URL:jdbc:postgresql://localhost:5432/catalogue}
+    username: ${CATALOGUE_DB_USERNAME:catalogue}
+    password: ${CATALOGUE_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: catalogue-pool
+      maximum-pool-size: ${CATALOGUE_DB_MAX_POOL_SIZE:10}
+      connection-timeout: ${CATALOGUE_DB_CONN_TIMEOUT_MS:5000}
+      # Log connections held for more than 30 seconds (L17).
+      leak-detection-threshold: 30000
+      data-source-properties:
+        # Every statement on every pooled connection, lock waits included, is cancelled by PostgreSQL past
+        # this budget (L13: a timeout on every outbound call, SQL included). An invalid value fails the start-up.
+        # Longer work raises it for its own transaction only, with SET LOCAL or set_config(..., true): the idempotency
+        # purge does, and so must a migration that needs more time.
+        options: -c statement_timeout=${CATALOGUE_DB_STATEMENT_TIMEOUT_MS:1000}
+
+  jpa:
+    # The persistence context must not outlive the service transaction (L17)
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema; Hibernate only checks the mappings at boot (L20)
+      ddl-auto: validate
+
+  sql:
+    init:
+      mode: never
+
+  flyway:
+    enabled: ${CATALOGUE_FLYWAY_ENABLED:true}
+    # The schema only; the Compose stack appends its demo data folder (infra/compose/fixtures)
+    locations: ${CATALOGUE_FLYWAY_LOCATIONS:classpath:db/migration}
+    baseline-on-migrate: false
+
+  mvc:
+    # Framework failures are emitted as RFC 9457 problem documents too (L13)
+    problemdetails:
+      enabled: true
+
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Only the probes: the other endpoints describe the internals of the service (OWASP API8, L24)
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when_authorized
+      # Check the database for readiness and the process for liveness (L07).
+      group:
+        readiness:
+          include: readinessState,db
+        liveness:
+          include: livenessState
+
+logging:
+  pattern:
+    # Correlation id (X-Request-Id, or the outbox id for background work) on every log line
+    level: "%5p [%X{requestId:-}]"
+
+catalogue:
+  inventory-orders:
+    base-url: ${INVENTORY_ORDERS_BASE_URL:http://localhost:8082}
+    connect-timeout: ${INVENTORY_ORDERS_CONNECT_TIMEOUT_MS:2000}
+    read-timeout: ${INVENTORY_ORDERS_READ_TIMEOUT_MS:5000}
+  provisioning-worker:
+    fixed-delay-ms: ${CATALOGUE_PROVISIONING_POLL_MS:1000}
+    max-attempts: ${CATALOGUE_PROVISIONING_MAX_ATTEMPTS:5}
+    # Lease of a claimed task; must exceed the Inventory & Orders connect + read timeouts
+    lease: ${CATALOGUE_PROVISIONING_LEASE_MS:30000}
+    max-backoff: ${CATALOGUE_PROVISIONING_MAX_BACKOFF_MS:60000}
+  cors:
+    # Comma-separated origin patterns of the browser frontend; set to empty behind the API gateway
+    allowed-origin-patterns: ${CATALOGUE_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
+  http:
+    # Largest accepted request body; bigger bodies get 413 while being read (L12)
+    max-request-body: ${CATALOGUE_MAX_REQUEST_BODY:1MB}
+  idempotency:
+    retention: ${CATALOGUE_IDEMPOTENCY_RETENTION:PT24H}
+    purge-fixed-delay-ms: ${CATALOGUE_IDEMPOTENCY_PURGE_MS:3600000}
+    purge-statement-timeout: ${CATALOGUE_IDEMPOTENCY_PURGE_TIMEOUT:PT30S}
+
+keycloak:
+  issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8080/realms/ticketing}
+  jwk-set-uri: ${KEYCLOAK_JWKS_URI:http://localhost:8080/realms/ticketing/protocol/openid-connect/certs}
+  catalogue-audience: ${KEYCLOAK_CATALOGUE_AUDIENCE:catalogue-api}

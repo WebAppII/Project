@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(sum(cardinality(seat_ids)),0) AS \"count!\"\n           FROM holds\n           WHERE session_id=$1\n             AND customer_id=$2\n             AND NOT converted\n             AND NOT released\n             AND expires_at > $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7b97f36680465e4129c8c3424da5d81f1ffce08bab7ff9f295f66c669509d778"
+}

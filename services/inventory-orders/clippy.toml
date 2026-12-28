@@ -1,0 +1,2 @@
+# unwrap() is allowed only in tests (L08).
+allow-unwrap-in-tests = true

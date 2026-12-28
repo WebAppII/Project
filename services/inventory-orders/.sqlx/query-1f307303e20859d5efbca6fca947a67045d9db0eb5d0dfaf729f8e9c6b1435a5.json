@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE seat_claims SET expires_at=NULL WHERE session_id=$1 AND hold_id=$2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f307303e20859d5efbca6fca947a67045d9db0eb5d0dfaf729f8e9c6b1435a5"
+}

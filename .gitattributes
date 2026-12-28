@@ -1,0 +1,3 @@
+# sqlx checksums the exact bytes of each migration, embedded at build time: a CRLF checkout
+# (core.autocrlf on Windows) would no longer match the checksum recorded by an LF build
+services/inventory-orders/migrations/*.sql text eol=lf

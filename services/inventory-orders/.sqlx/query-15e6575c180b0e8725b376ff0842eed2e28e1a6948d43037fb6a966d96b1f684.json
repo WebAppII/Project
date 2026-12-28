@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT converted, released, expires_at,\n                      clock_timestamp() AS \"checked_at!\"\n               FROM holds\n               WHERE id=$1 AND customer_id=$2\n               FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "converted",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "converted"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "released",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "released"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "holds",
+            "name": "expires_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "checked_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "15e6575c180b0e8725b376ff0842eed2e28e1a6948d43037fb6a966d96b1f684"
+}

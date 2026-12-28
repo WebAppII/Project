@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO inventory (session_id, configuration) VALUES ($1, $2) ON CONFLICT (session_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a1720fc096fa349dc499042e2a12df68e585fc3f1366977f45e2bf7eaeb13bf"
+}

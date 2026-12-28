@@ -1,0 +1,4 @@
+# Each database test starts its own PostgreSQL container (L22, Lab03b).
+# Limit parallel tests to reduce Docker load and connection timeouts.
+[env]
+RUST_TEST_THREADS = "4"

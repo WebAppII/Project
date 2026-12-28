@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO seat_claims (session_id, seat_id, hold_id, expires_at)\n         SELECT $1::text, unnest($2::text[]), $3::bigint, $4::timestamptz",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "daead0b6bb75ce2c6663b3815672146a5fb8a856c8f82c2028c9e08681c59571"
+}

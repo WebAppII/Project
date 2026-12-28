@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH visible_session AS (\n                SELECT session_id\n                FROM inventory\n                WHERE session_id = $1\n                  AND (\n                      $2::text IS NULL\n                      OR configuration ->> 'organiserId' = $2\n                  )\n            ),\n            seat_counts AS (\n                SELECT\n                    s.session_id,\n                    COUNT(*) FILTER (\n                        WHERE c.hold_id IS NULL\n                    ) AS free_seats,\n                    COUNT(*) FILTER (\n                        WHERE c.hold_id IS NOT NULL\n                          AND (o.response ->> 'state')\n                              IS DISTINCT FROM 'PAID'\n                    ) AS held_seats,\n                    COUNT(*) FILTER (\n                        WHERE o.response ->> 'state' = 'PAID'\n                    ) AS sold_seats\n                FROM visible_session v\n                JOIN inventory_seats s\n                  ON s.session_id = v.session_id\n                LEFT JOIN seat_claims c\n                  ON c.session_id = s.session_id\n                 AND c.seat_id = s.seat_id\n                 AND (\n                     c.expires_at IS NULL\n                     OR c.expires_at > statement_timestamp()\n                 )\n                LEFT JOIN orders o\n                  ON o.hold_id = c.hold_id\n                GROUP BY s.session_id\n            ),\n            paid_orders AS (\n                SELECT\n                    h.session_id,\n                    SUM(\n                        replace(\n                            o.response -> 'total' ->> 'amount',\n                            '.',\n                            ''\n                        )::numeric\n                    ) AS gross_cents\n                FROM visible_session v\n                JOIN holds h\n                  ON h.session_id = v.session_id\n                JOIN orders o\n                  ON o.hold_id = h.id\n                WHERE o.response ->> 'state' = 'PAID'\n                GROUP BY h.session_id\n            )\n            SELECT\n                COALESCE(s.free_seats, 0) AS \"free_seats!\",\n                COALESCE(s.held_seats, 0) AS \"held_seats!\",\n                COALESCE(s.sold_seats, 0) AS \"sold_seats!\",\n                COALESCE(p.gross_cents, 0)::text AS \"gross_cents!\",\n                statement_timestamp() AS \"as_of!\"\n            FROM visible_session v\n            LEFT JOIN seat_counts s\n              ON s.session_id = v.session_id\n            LEFT JOIN paid_orders p\n              ON p.session_id = v.session_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "free_seats!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "held_seats!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "sold_seats!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "gross_cents!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "as_of!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "7eacf7b7054a97c015ae11755dd60841c45d98c0d3b3b545258ee493c91fb5e6"
+}

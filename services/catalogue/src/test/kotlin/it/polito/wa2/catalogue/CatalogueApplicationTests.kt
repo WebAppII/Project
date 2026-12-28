@@ -10,6 +10,11 @@ class CatalogueApplicationTests {
 
     @Test
     fun contextLoads() {
+        // Arrange: Spring uses the test configuration.
+
+        // Act: Spring loads the application context.
+
+        // Assert: startup must complete without an exception.
     }
 
 }

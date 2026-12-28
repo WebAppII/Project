@@ -13,10 +13,22 @@ security: [{ bearerAuth: [] }]
 tags:
   - { name: Inventory, description: Seat availability for a specific session. }
   - { name: Holds, description: Temporary seat reservations before checkout. }
-  - { name: Orders, description: Order creation and tracking of purchase status. }
-  - { name: Cancellations, description: Order cancellation requests and their progress. }
-  - { name: Sales, description: Session sales summaries for authorised organisers. }
-  - { name: Internal, description: Service-to-service operations for preparing session inventory. }
+  - {
+      name: Orders,
+      description: Order creation and tracking of purchase status.,
+    }
+  - {
+      name: Cancellations,
+      description: Order cancellation requests and their progress.,
+    }
+  - {
+      name: Sales,
+      description: Session sales summaries for authorised organisers.,
+    }
+  - {
+      name: Internal,
+      description: Service-to-service operations for preparing session inventory.,
+    }
 
 paths:
   /internal/sessions/{sessionId}/inventory:
@@ -42,21 +54,29 @@ paths:
         "201":
           description: Session inventory created and ready.
           headers:
-            Location: { description: Relative URI of the created inventory,
-                        required: true, schema: { type: string } }
-            Cache-Control: { description: Caching policy., schema: { type: string } }
+            Location:
+              {
+                description: Relative URI of the created inventory,
+                required: true,
+                schema: { type: string },
+              }
+            Cache-Control:
+              { description: Caching policy., schema: { type: string } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InventoryConfiguration" }
-              example: { sessionId: ses_1, configurationVersion: 3, state: READY }
+              example:
+                { sessionId: ses_1, configurationVersion: 3, state: READY }
         "200":
           description: The same inventory configuration already exists and is ready.
           headers:
-            Cache-Control: { description: Caching policy., schema: { type: string } }
+            Cache-Control:
+              { description: Caching policy., schema: { type: string } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/InventoryConfiguration" }
-              example: { sessionId: ses_1, configurationVersion: 3, state: READY }
+              example:
+                { sessionId: ses_1, configurationVersion: 3, state: READY }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -64,30 +84,72 @@ paths:
         "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /sessions/{sessionId}/seats:
     get:
-      tags: ["Inventory"]
-      operationId: "getSessionSeats"
-      summary: "Get seat availability"
-      description: "Public paginated availability with optional sector filter. Allocation is only decided by createHold; concurrent buyers may change availability."
+      tags: [Inventory]
+      operationId: getSessionSeats
+      summary: Get seat availability
+      description: >-
+        Public paginated availability with optional sector filtering.
+        Availability may change between requests. Only createHold reserves seats.
+        An invalid pagination cursor returns 400.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/SessionId" }
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
-        - { name: "sector", in: "query", required: false, schema: { type: "string" }, description: "Filter by sector." }
+        - {
+            name: sector,
+            in: query,
+            required: false,
+            schema: { type: string },
+            description: Filter by sector.,
+          }
       responses:
         "200":
-          description: "Operation completed."
+          description: Operation completed.
           content:
-            application/json: { schema: { $ref: "#/components/schemas/SeatMapPage" } }
-          headers: { Cache-Control: { schema: { type: "string" }, description: "Caching policy." } }
+            application/json:
+              schema: { $ref: "#/components/schemas/SeatMapPage" }
+              example:
+                {
+                  sessionId: ses_1,
+                  configurationVersion: 3,
+                  items:
+                    [
+                      {
+                        seatId: seat_a1,
+                        sector: Main,
+                        row: A,
+                        number: "1",
+                        status: HELD,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                      {
+                        seatId: seat_a2,
+                        sector: Main,
+                        row: A,
+                        number: "2",
+                        status: FREE,
+                        price: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  nextCursor: null,
+                  limit: 2,
+                }
+          headers:
+            {
+              Cache-Control:
+                { schema: { type: string }, description: Caching policy. },
+            }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
       security: []
 
@@ -118,31 +180,55 @@ paths:
         "201":
           description: The selected seats are temporarily reserved.
           headers:
-            Location: { description: Relative URI of the created hold,
-                        required: true, schema: { type: string } }
-            Cache-Control: { description: Hold responses use no-store.,
-                             schema: { type: string }, example: no-store }
+            Location:
+              {
+                description: Relative URI of the created hold,
+                required: true,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Hold responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Hold" }
-              example: { holdId: hold_1, customerId: usr_anna, sessionId: ses_1,
-                         items: [
-                           { seatId: seat_a1, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } },
-                           { seatId: seat_a2, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } }
-                         ],
-                         total: { amount: "16.00", currency: EUR }, state: ACTIVE,
-                         createdAt: "2027-07-10T20:00:00+02:00",
-                         expiresAt: "2027-07-10T20:10:00+02:00", version: 1 }
+              example:
+                {
+                  holdId: hold_1,
+                  customerId: usr_anna,
+                  sessionId: ses_1,
+                  items:
+                    [
+                      {
+                        seatId: seat_a1,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                      {
+                        seatId: seat_a2,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  total: { amount: "16.00", currency: EUR },
+                  state: ACTIVE,
+                  createdAt: "2027-07-10T20:00:00+02:00",
+                  expiresAt: "2027-07-10T20:10:00+02:00",
+                  version: 1,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/SalesClosed" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /holds/{holdId}:
@@ -158,28 +244,55 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/HoldId" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
       responses:
+        "304":
+          $ref: "#/components/responses/NotModified"
         "200":
           description: The hold with its current state and expiry time.
           headers:
-            Cache-Control: { description: Hold responses use no-store.,
-                             schema: { type: string }, example: no-store }
+            Cache-Control:
+              {
+                description: Hold responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
+            ETag:
+              description: Entity tag for the returned hold representation.
+              schema: { type: string }
+              example: '"1"'
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Hold" }
-              example: { holdId: hold_1, customerId: usr_anna, sessionId: ses_1,
-                         items: [
-                           { seatId: seat_a1, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } },
-                           { seatId: seat_a2, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } }
-                         ],
-                         total: { amount: "16.00", currency: EUR }, state: ACTIVE,
-                         createdAt: "2027-07-10T20:00:00+02:00",
-                         expiresAt: "2027-07-10T20:10:00+02:00", version: 1 }
+              example:
+                {
+                  holdId: hold_1,
+                  customerId: usr_anna,
+                  sessionId: ses_1,
+                  items:
+                    [
+                      {
+                        seatId: seat_a1,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                      {
+                        seatId: seat_a2,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  total: { amount: "16.00", currency: EUR },
+                  state: ACTIVE,
+                  createdAt: "2027-07-10T20:00:00+02:00",
+                  expiresAt: "2027-07-10T20:10:00+02:00",
+                  version: 1,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
     delete:
@@ -189,22 +302,31 @@ paths:
       description: >-
         Only the customer who created the hold can release it.
         Releasing an ACTIVE hold sets its state to RELEASED and frees its seats.
-        Releasing a RELEASED or EXPIRED hold returns 204 without further changes.
+        Releasing a RELEASED or EXPIRED hold returns 204 without further
+        changes when the optional precondition is satisfied.
         Releasing a CONVERTED hold returns 409.
         Returns 404 if the hold does not exist or belongs to another customer.
+        Returns 412 if the supplied If-Match precondition fails.
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/HoldId" }
+        - { $ref: "#/components/parameters/OptionalIfMatch" }
       responses:
         "204":
           description: The hold has been released or has already ended.
           headers:
-            Cache-Control: { description: Hold responses use no-store.,
-                            schema: { type: string }, example: no-store }
+            Cache-Control:
+              {
+                description: Hold responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /orders:
@@ -234,10 +356,18 @@ paths:
         "201":
           description: The order has been created and is awaiting payment.
           headers:
-            Location: { description: Relative URI used to retrieve the created order,
-                        required: true, schema: { type: string } }
-            Cache-Control: { description: Order responses use no-store.,
-                             schema: { type: string }, example: no-store }
+            Location:
+              {
+                description: Relative URI used to retrieve the created order,
+                required: true,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Order responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrderCreated" }
@@ -247,8 +377,10 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
         "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
     get:
@@ -267,26 +399,47 @@ paths:
         "200":
           description: A page of the customer's orders.
           headers:
-            Cache-Control: { description: Order responses use no-store.,
-                             schema: { type: string }, example: no-store }
+            Cache-Control:
+              {
+                description: Order responses use no-store.,
+                schema: { type: string },
+                example: no-store,
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrderPage" }
               example:
                 items:
-                  - { orderId: ord_1, customerId: usr_anna,
-                      sessionId: ses_1, holdId: hold_1,
-                      items: [
-                        { orderItemId: item_1, seatId: seat_a1, priceTierId: tier_1,
-                          unitPrice: { amount: "8.00", currency: EUR } },
-                        { orderItemId: item_2, seatId: seat_a2, priceTierId: tier_1,
-                          unitPrice: { amount: "8.00", currency: EUR } }
-                      ],
-                      total: { amount: "16.00", currency: EUR }, state: PAID,
-                      paymentId: pay_1, paymentState: SUCCEEDED,
-                      checkoutUrl: null, checkoutExpiresAt: null,
+                  - {
+                      orderId: ord_1,
+                      customerId: usr_anna,
+                      sessionId: ses_1,
+                      holdId: hold_1,
+                      items:
+                        [
+                          {
+                            orderItemId: item_1,
+                            seatId: seat_a1,
+                            priceTierId: tier_1,
+                            unitPrice: { amount: "8.00", currency: EUR },
+                          },
+                          {
+                            orderItemId: item_2,
+                            seatId: seat_a2,
+                            priceTierId: tier_1,
+                            unitPrice: { amount: "8.00", currency: EUR },
+                          },
+                        ],
+                      total: { amount: "16.00", currency: EUR },
+                      state: PAID,
+                      paymentId: pay_1,
+                      paymentState: SUCCEEDED,
+                      checkoutUrl: null,
+                      checkoutExpiresAt: null,
                       createdAt: "2027-07-10T20:05:00+02:00",
-                      updatedAt: "2027-07-10T20:07:00+02:00", version: 2 }
+                      updatedAt: "2027-07-10T20:07:00+02:00",
+                      version: 2,
+                    }
                 nextCursor: null
                 limit: 50
         "400": { $ref: "#/components/responses/MalformedRequest" }
@@ -311,40 +464,73 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ApiVersion" }
         - { $ref: "#/components/parameters/OrderId" }
+        - { $ref: "#/components/parameters/IfNoneMatch" }
       responses:
+        "304":
+          $ref: "#/components/responses/NotModified"
         "200":
           description: The current order state and checkout details.
           headers:
-            Retry-After: { description: Suggested delay in seconds while work is pending.,
-                           schema: { type: string } }
-            Cache-Control: { description: Order responses use no-store.,
-                             schema: { type: string } }
+            Retry-After:
+              {
+                description: Suggested delay in seconds while work is pending.,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Order responses use no-store.,
+                schema: { type: string },
+              }
+            ETag:
+              description: Entity tag for the returned order representation.
+              schema: { type: string }
+              example: '"1"'
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Order" }
-              example: { orderId: ord_1, customerId: usr_anna,
-                         sessionId: ses_1, holdId: hold_1,
-                         items: [
-                           { orderItemId: item_1, seatId: seat_a1, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } },
-                           { orderItemId: item_2, seatId: seat_a2, priceTierId: tier_1,
-                             unitPrice: { amount: "8.00", currency: EUR } }
-                         ],
-                         total: { amount: "16.00", currency: EUR },
-                         state: PENDING_PAYMENT, paymentId: pay_1,
-                         paymentState: SESSION_PENDING,
-                         checkoutUrl: null, checkoutExpiresAt: null,
-                         createdAt: "2027-07-10T20:05:00+02:00",
-                         updatedAt: "2027-07-10T20:05:02+02:00", version: 2 }
+              example:
+                {
+                  orderId: ord_1,
+                  customerId: usr_anna,
+                  sessionId: ses_1,
+                  holdId: hold_1,
+                  items:
+                    [
+                      {
+                        orderItemId: item_1,
+                        seatId: seat_a1,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                      {
+                        orderItemId: item_2,
+                        seatId: seat_a2,
+                        priceTierId: tier_1,
+                        unitPrice: { amount: "8.00", currency: EUR },
+                      },
+                    ],
+                  total: { amount: "16.00", currency: EUR },
+                  state: PENDING_PAYMENT,
+                  paymentId: pay_1,
+                  paymentState: SESSION_PENDING,
+                  checkoutUrl: null,
+                  checkoutExpiresAt: null,
+                  createdAt: "2027-07-10T20:05:00+02:00",
+                  updatedAt: "2027-07-10T20:05:02+02:00",
+                  version: 2,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceOverloaded" }
         default: { $ref: "#/components/responses/UnexpectedError" }
 
   /orders/{orderId}/cancellation:
     post:
       tags: [Cancellations]
       operationId: requestOrderCancellation
+      x-status: planned
       summary: Request full order cancellation
       description: >-
         The order owner or an administrator can request full cancellation
@@ -378,18 +564,30 @@ paths:
         "202":
           description: Cancellation request accepted. Consult the URI in Location for progress.
           headers:
-            Location: { description: Relative URI used to retrieve the cancellation,
-                        required: true, schema: { type: string } }
-            Cache-Control: { description: Cancellation responses use no-store.,
-                             schema: { type: string } }
+            Location:
+              {
+                description: Relative URI used to retrieve the cancellation,
+                required: true,
+                schema: { type: string },
+              }
+            Cache-Control:
+              {
+                description: Cancellation responses use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Cancellation" }
-              example: { cancellationId: can_1, orderId: ord_1,
-                         reason: I can no longer attend.,
-                         state: REQUESTED, seatsReleased: false,
-                         createdAt: "2027-07-09T20:00:00+02:00",
-                         updatedAt: "2027-07-09T20:00:00+02:00" }
+              example:
+                {
+                  cancellationId: can_1,
+                  orderId: ord_1,
+                  reason: I can no longer attend.,
+                  state: REQUESTED,
+                  seatsReleased: false,
+                  createdAt: "2027-07-09T20:00:00+02:00",
+                  updatedAt: "2027-07-09T20:00:00+02:00",
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -419,16 +617,24 @@ paths:
         "200":
           description: The current cancellation state and seat release status.
           headers:
-            Cache-Control: { description: Cancellation responses use no-store.,
-                             schema: { type: string } }
+            Cache-Control:
+              {
+                description: Cancellation responses use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Cancellation" }
-              example: { cancellationId: can_1, orderId: ord_1,
-                         reason: I can no longer attend.,
-                         state: REFUND_PENDING, seatsReleased: false,
-                         createdAt: "2027-07-09T20:00:00+02:00",
-                         updatedAt: "2027-07-09T20:01:00+02:00" }
+              example:
+                {
+                  cancellationId: can_1,
+                  orderId: ord_1,
+                  reason: I can no longer attend.,
+                  state: REFUND_PENDING,
+                  seatsReleased: false,
+                  createdAt: "2027-07-09T20:00:00+02:00",
+                  updatedAt: "2027-07-09T20:01:00+02:00",
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -452,14 +658,23 @@ paths:
         "200":
           description: Seat counts and gross sales for the session.
           headers:
-            Cache-Control: { description: Sales summaries use no-store.,
-                             schema: { type: string } }
+            Cache-Control:
+              {
+                description: Sales summaries use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SalesSummary" }
-              example: { sessionId: ses_1, freeSeats: 0, heldSeats: 0, soldSeats: 2,
-                         grossSales: { amount: "16.00", currency: EUR },
-                         asOf: "2027-07-10T20:07:00+02:00" }
+              example:
+                {
+                  sessionId: ses_1,
+                  freeSeats: 0,
+                  heldSeats: 0,
+                  soldSeats: 2,
+                  grossSales: { amount: "16.00", currency: EUR },
+                  asOf: "2027-07-10T20:07:00+02:00",
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -491,13 +706,22 @@ paths:
         "200":
           description: Verified order ownership context for Ticketing.
           headers:
-            Cache-Control: { description: Order context responses use no-store.,
-                             schema: { type: string } }
+            Cache-Control:
+              {
+                description: Order context responses use no-store.,
+                schema: { type: string },
+              }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TicketOrderContext" }
-              example: { orderId: ord_1, customerId: usr_anna, sessionId: ses_1,
-                         state: PAID, expectedTicketCount: 2 }
+              example:
+                {
+                  orderId: ord_1,
+                  customerId: usr_anna,
+                  sessionId: ses_1,
+                  state: PAID,
+                  expectedTicketCount: 2,
+                }
         "400": { $ref: "#/components/responses/MalformedRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -529,7 +753,8 @@ components:
       required: false
       description: >-
         Opaque nextCursor returned by the previous page.
-        Omit it to request the first page. An invalid cursor returns 422.
+        Omit it to request the first page.
+        See the operation's responses for invalid cursor errors.
       schema: { type: string }
 
     Limit:
@@ -557,6 +782,15 @@ components:
         in the same transaction.
       schema: { type: string, format: uuid }
 
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: >-
+        A list of entity tags or *. A weak match against the visible
+        representation returns 304 without a body.
+      schema: { type: string }
+      example: '"1"'
     IfMatch:
       name: If-Match
       in: header
@@ -568,6 +802,18 @@ components:
         For operations using an idempotency key, a matching completed request
         returns its stored response before the ETag check.
       schema: { type: string }
+
+    OptionalIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: >-
+        Optional strong ETag obtained from a previous GET response.
+        At least one supplied strong ETag must match the current
+        representation. The wildcard * matches any existing representation.
+        A failed precondition returns 412.
+      schema: { type: string }
+      example: '"1"'
 
     HoldId:
       name: holdId
@@ -595,7 +841,12 @@ components:
       type: object
       description: EUR amount represented as a decimal string with two fractional digits.
       properties:
-        amount: { type: string, pattern: '^(0|[1-9][0-9]*)\.[0-9]{2}$', examples: ["24.00"] }
+        amount:
+          {
+            type: string,
+            pattern: '^(0|[1-9][0-9]*)\.[0-9]{2}$',
+            examples: ["24.00"],
+          }
         currency: { type: string, const: EUR }
       required: [amount, currency]
       additionalProperties: false
@@ -618,8 +869,15 @@ components:
         status: { type: integer, minimum: 400, maximum: 599 }
         detail: { type: string }
         instance: { type: string, format: uri-reference }
+        requestId:
+          type: string
+          description: Correlation identifier returned in the X-Request-Id response header.
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9._-]+$"
         code: { type: string }
-        errors: { type: array, items: { $ref: "#/components/schemas/FieldError" } }
+        errors:
+          { type: array, items: { $ref: "#/components/schemas/FieldError" } }
       required: [type, title, status, code, instance]
 
     SeatAvailability:
@@ -643,8 +901,16 @@ components:
       properties:
         sessionId: { type: string, minLength: 1 }
         configurationVersion: { type: integer, minimum: 1 }
-        items: { type: array, items: { $ref: "#/components/schemas/SeatAvailability" } }
-        nextCursor: { type: [string, "null"], description: Opaque cursor. Null on the last page. }
+        items:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/SeatAvailability" },
+          }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
         limit: { type: integer, minimum: 1, maximum: 100 }
       required: [sessionId, configurationVersion, items, nextCursor, limit]
 
@@ -695,8 +961,18 @@ components:
         createdAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         version: { type: integer, minimum: 1 }
-      required: [holdId, customerId, sessionId, items, total, state,
-                 createdAt, expiresAt, version]
+      required:
+        [
+          holdId,
+          customerId,
+          sessionId,
+          items,
+          total,
+          state,
+          createdAt,
+          expiresAt,
+          version,
+        ]
 
     OrderCreateRequest:
       type: object
@@ -744,21 +1020,54 @@ components:
         total: { $ref: "#/components/schemas/Money" }
         state:
           type: string
-          enum: [PENDING_PAYMENT, PAID, PAYMENT_FAILED, CANCELLATION_PENDING,
-                 CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED]
+          enum:
+            [
+              PENDING_PAYMENT,
+              PAID,
+              PAYMENT_FAILED,
+              CANCELLATION_PENDING,
+              CANCELLED,
+              REFUND_PENDING,
+              REFUNDED,
+              REFUND_FAILED,
+            ]
         paymentId: { type: [string, "null"], minLength: 1 }
         paymentState:
           type: string
-          enum: [NOT_STARTED, SESSION_PENDING, PENDING, SUCCEEDED, FAILED,
-                 CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED]
+          enum:
+            [
+              NOT_STARTED,
+              SESSION_PENDING,
+              PENDING,
+              SUCCEEDED,
+              FAILED,
+              CANCELLED,
+              REFUND_PENDING,
+              REFUNDED,
+              REFUND_FAILED,
+            ]
         checkoutUrl: { type: [string, "null"], format: uri }
         checkoutExpiresAt: { type: [string, "null"], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         version: { type: integer, minimum: 1 }
-      required: [orderId, customerId, sessionId, holdId, items, total, state,
-                 paymentId, paymentState, checkoutUrl, checkoutExpiresAt,
-                 createdAt, updatedAt, version]
+      required:
+        [
+          orderId,
+          customerId,
+          sessionId,
+          holdId,
+          items,
+          total,
+          state,
+          paymentId,
+          paymentState,
+          checkoutUrl,
+          checkoutExpiresAt,
+          createdAt,
+          updatedAt,
+          version,
+        ]
 
     CancellationRequest:
       type: object
@@ -781,13 +1090,28 @@ components:
         reason: { type: string, minLength: 1 }
         state:
           type: string
-          enum: [REQUESTED, WAITING_PAYMENT_RESOLUTION, REFUND_PENDING,
-                 WAITING_TICKET_REVOCATION, COMPLETED, FAILED]
+          enum:
+            [
+              REQUESTED,
+              WAITING_PAYMENT_RESOLUTION,
+              REFUND_PENDING,
+              WAITING_TICKET_REVOCATION,
+              COMPLETED,
+              FAILED,
+            ]
         seatsReleased: { type: boolean }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-      required: [cancellationId, orderId, reason, state, seatsReleased,
-                 createdAt, updatedAt]
+      required:
+        [
+          cancellationId,
+          orderId,
+          reason,
+          state,
+          seatsReleased,
+          createdAt,
+          updatedAt,
+        ]
 
     InventorySeat:
       type: object
@@ -825,8 +1149,18 @@ components:
           type: array
           minItems: 1
           items: { $ref: "#/components/schemas/InventorySeat" }
-      required: [configurationVersion, eventId, organiserId, venueId, planId,
-                 salesOpenAt, salesCloseAt, startsAt, seats]
+      required:
+        [
+          configurationVersion,
+          eventId,
+          organiserId,
+          venueId,
+          planId,
+          salesOpenAt,
+          salesCloseAt,
+          startsAt,
+          seats,
+        ]
       additionalProperties: false
 
     InventoryConfiguration:
@@ -843,7 +1177,11 @@ components:
       description: A page of orders belonging to the authenticated customer.
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Order" } }
-        nextCursor: { type: [string, "null"], description: Opaque cursor. Null on the last page. }
+        nextCursor:
+          {
+            type: [string, "null"],
+            description: Opaque cursor. Null on the last page.,
+          }
         limit: { type: integer, minimum: 1, maximum: 100 }
       required: [items, nextCursor, limit]
 
@@ -872,81 +1210,217 @@ components:
         sessionId: { type: string, minLength: 1 }
         state:
           type: string
-          enum: [PENDING_PAYMENT, PAID, PAYMENT_FAILED, CANCELLATION_PENDING,
-                 CANCELLED, REFUND_PENDING, REFUNDED, REFUND_FAILED]
+          enum:
+            [
+              PENDING_PAYMENT,
+              PAID,
+              PAYMENT_FAILED,
+              CANCELLATION_PENDING,
+              CANCELLED,
+              REFUND_PENDING,
+              REFUNDED,
+              REFUND_FAILED,
+            ]
         expectedTicketCount: { type: integer, minimum: 1, maximum: 10 }
       required: [orderId, customerId, sessionId, state, expectedTicketCount]
 
   responses:
+    NotModified:
+      description: The visible representation matches If-None-Match. No response body.
+      headers:
+        ETag:
+          required: true
+          schema: { type: string }
+          example: '"1"'
+        Cache-Control:
+          required: true
+          schema: { type: string, enum: [no-store] }
     MalformedRequest:
       description: The request cannot be read, a header is malformed or the API version is unsupported.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/malformed-request
+            title: Malformed request
+            status: 400
+            detail: Request body is not valid JSON
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-400
+            code: malformed_request
 
     Unauthorized:
       description: A supplied token is invalid, or a protected operation has no valid token.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unauthorized
+            title: Authentication required
+            status: 401
+            detail: A valid bearer token is required
+            instance: /holds/hold_1
+            requestId: inventory-example-401
+            code: unauthorized
 
     Forbidden:
       description: The authenticated caller lacks the required role or ownership.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: The customer role is required
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-403
+            code: forbidden
 
     NotFound:
       description: The resource does not exist or is not visible to the caller.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/hold-not-found
+            title: Hold not found
+            status: 404
+            detail: Hold not found
+            instance: /holds/hold_1
+            requestId: inventory-example-404
+            code: hold_not_found
 
     Conflict:
       description: The operation conflicts with current resource state, or the same idempotency key is being processed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/seat-already-reserved
+            title: Seat already reserved
+            status: 409
+            detail: At least one seat is already reserved
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-409
+            code: seat_already_reserved
 
     SalesClosed:
       description: The session sales window is closed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/sales-closed
+            title: Sales closed
+            status: 410
+            detail: Sales window is closed
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-410
+            code: sales_closed
 
     PreconditionFailed:
       description: If-Match does not match the current resource version.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-failed
+            title: Precondition failed
+            status: 412
+            detail: The supplied ETag does not match the current resource version
+            instance: /holds/hold_1
+            requestId: inventory-example-412
+            code: precondition_failed
 
     ContentTooLarge:
       description: The inventory setup request body exceeds the supported size.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/content-too-large
+            title: Content too large
+            status: 413
+            detail: Request body is too large
+            instance: /internal/sessions/session_1/inventory
+            requestId: inventory-example-413
+            code: content_too_large
 
     UnsupportedMediaType:
       description: The body is not sent as application/json.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported media type
+            status: 415
+            detail: Content-Type must be application/json
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-415
+            code: unsupported_media_type
 
     ValidationFailed:
       description: Request values or references are invalid, or an idempotency key was reused with different data.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/validation-failed
+            title: Validation failed
+            status: 422
+            detail: Supply 1 to 10 distinct seats
+            instance: /sessions/session_1/holds
+            requestId: inventory-example-422
+            code: validation_failed
+            errors:
+              - field: seatIds
+                code: invalid_value
+                detail: must contain 1 to 10 distinct, non-empty seat IDs
 
     PreconditionRequired:
       description: The required If-Match header is absent.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/precondition-required
+            title: Precondition required
+            status: 428
+            detail: Supply the current order ETag in If-Match
+            instance: /orders/ord_1/cancellation
+            requestId: inventory-example-428
+            code: precondition_required
 
     UnexpectedError:
       description: Other errors use the same Problem format.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/internal-error
+            title: Internal server error
+            status: 500
+            detail: An unexpected internal error occurred
+            instance: /holds/hold_1
+            requestId: inventory-example-500
+            code: internal_error
 
+    ServiceOverloaded:
+      description: The service is at capacity. Retry after the indicated delay.
+      headers:
+        Retry-After:
+          description: Suggested delay before retrying, in seconds.
+          schema: { type: integer, example: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/service-overloaded
+            title: Service overloaded
+            status: 503
+            detail: Too many requests are already in progress
+            instance: /holds/hold_1
+            requestId: inventory-example-503
+            code: service_overloaded

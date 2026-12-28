@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM seat_claims\n         WHERE session_id=$1 AND seat_id=ANY($2) AND expires_at <= $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e72ad5cdb9b098296e9dd67baefc6fbb4840447a4f1a4002e7f5bd487d2b9624"
+}
